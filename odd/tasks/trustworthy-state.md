@@ -17,7 +17,7 @@ Branch: `feat/trustworthy-state` (from main @ 2.1.0) · Delivery: one PR per rel
 | ID | Specs | Route | Status | Commit |
 | --- | --- | --- | --- | --- |
 | T1 | S1–S4 | delegated writer A (parallel; app/git/registry/mcp tools/cmd status+doctor) | done | c84ff52 |
-| T3 | S6 | delegated writer (context backstop) | in progress | — |
+| T3 | S6 | delegated writer (context backstop) | done | 6bab06a |
 | T2 | S5 | delegated writer B (parallel; mcpinstall + cmd mcp_install/mcp_doctor) + follow-up writer (SetCommand) | done | 70f1e5f |
 
 ## Log
@@ -29,3 +29,4 @@ Branch: `feat/trustworthy-state` (from main @ 2.1.0) · Delivery: one PR per rel
 - L5 Native review in two parts. Part 1 (main..70f1e5f) approved. Part 2 (70f1e5f..93a1c5d) required a correction: CRITICAL R1 — the fetch error printed the origin URL and git output verbatim, leaking credentials (https://user:token@host). Fixed in d6a0d3e (`RedactURLCredentials`, RED→GREEN TestStateFetchErrorRedactsRemoteCredentials). First targeted validation was killed by a transport timeout; re-queried the same lineage, retried, approved and acknowledged. Follow-up: docs/instructions still said "precondition" for fetch failures → corrected to git.
 - L6 Open advisory notes (not fixed): `doctor --fix` runs `git worktree prune` in each source repo, which also prunes non-flutree worktrees whose folders are missing; removing a root registry entry whose folder is gone leaves its package entries; merged-branch detection relies on a reflog heuristic.
 - L7 (2026-11-27, user): "Si" — fix review notes 1 and 2 before block 2. Parent noted `complete` has the same repo-wide prune since 2.0.0 (complete_service.go PruneWorktrees).
+- L8 T3 (6bab06a): `git worktree remove --force <path>` removes only that missing worktree (verified on git 2.56.1: another missing worktree stays prunable); GitPort.PruneWorktrees → RemoveWorktreeMetadata; doctor fix action `remove_worktree_metadata` (doctor JSON is unreleased, so no contract break). RED 5 → GREEN; parent removed leftover "git worktree prune" text in help, MCP tool, instructions and docs/mcp.md. Suite green in both locales.
