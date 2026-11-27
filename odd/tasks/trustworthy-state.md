@@ -10,11 +10,14 @@ Branch: `feat/trustworthy-state` (from main @ 2.1.0) · Delivery: one PR per rel
 - S5 — "`flutree mcp install` and `doctor` always write and check a stable binary path (`/opt/homebrew/bin/flutree`, `/usr/local/bin/flutree`, or the resolved symlink on PATH), never a `Cellar/<version>` path. `doctor` detects a versioned path in existing MCP client configs and offers to fix it." Evidence: internal/infra/mcpinstall/exec.go:16 resolves symlinks (EvalSymlinks) into Cellar.
 - Constraints from the prompt: "Ask before any breaking change to an existing flag, command, JSON field or MCP tool contract. Prefer additive changes plus deprecation warnings." Every touched command gets a regression test; CLI help, MCP descriptions/instructions, README and CHANGELOG updated. No push, PR or release.
 
+- S6 — Review follow-ups approved by the user ("Si"): (1) `doctor --fix` and `complete` must not run a repository-wide `git worktree prune`, which also prunes non-flutree worktrees whose folders are missing; they remove only the git worktree metadata of flutree-managed worktrees whose folder is gone. (2) `doctor --fix` never leaves orphaned package registry entries: a root entry whose folder is gone is removed together with its package entries only when those folders are gone too; if any package folder still exists, nothing is removed for that workspace and the report suggests `flutree complete <ws> --force`.
+
 ## Tasks
 
 | ID | Specs | Route | Status | Commit |
 | --- | --- | --- | --- | --- |
 | T1 | S1–S4 | delegated writer A (parallel; app/git/registry/mcp tools/cmd status+doctor) | done | c84ff52 |
+| T3 | S6 | delegated writer (context backstop) | in progress | — |
 | T2 | S5 | delegated writer B (parallel; mcpinstall + cmd mcp_install/mcp_doctor) + follow-up writer (SetCommand) | done | 70f1e5f |
 
 ## Log
@@ -25,3 +28,4 @@ Branch: `feat/trustworthy-state` (from main @ 2.1.0) · Delivery: one PR per rel
 - L4 T1 (c84ff52): RED 30 tests on a base copy → GREEN; writer edited outside its surface (cmd/flutree/mcp.go Doctor wiring; tools-list contract tests 15→16; one ahead/behind test now pushes the base). Parent reverted an unrequested JSON change: fetch-failure category went git→precondition; restored `git`/exit 1 and distinguished cases by message. Suite green in both locales, Windows build ok, e2e gate ok.
 - L5 Native review in two parts. Part 1 (main..70f1e5f) approved. Part 2 (70f1e5f..93a1c5d) required a correction: CRITICAL R1 — the fetch error printed the origin URL and git output verbatim, leaking credentials (https://user:token@host). Fixed in d6a0d3e (`RedactURLCredentials`, RED→GREEN TestStateFetchErrorRedactsRemoteCredentials). First targeted validation was killed by a transport timeout; re-queried the same lineage, retried, approved and acknowledged. Follow-up: docs/instructions still said "precondition" for fetch failures → corrected to git.
 - L6 Open advisory notes (not fixed): `doctor --fix` runs `git worktree prune` in each source repo, which also prunes non-flutree worktrees whose folders are missing; removing a root registry entry whose folder is gone leaves its package entries; merged-branch detection relies on a reflog heuristic.
+- L7 (2026-11-27, user): "Si" — fix review notes 1 and 2 before block 2. Parent noted `complete` has the same repo-wide prune since 2.0.0 (complete_service.go PruneWorktrees).
