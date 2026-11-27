@@ -778,7 +778,7 @@ With `--json`, commands print machine-readable results on stdout and errors as a
 
 `code` equals the process exit code. Create and add-repo results include `sdk_setup` entries.
 
-A remote that cannot be reached while syncing (network, authentication, unknown host, a path that is not a repository) is a `precondition` error that names the repository and the remote and carries git's own output as the hint. It is never confused with "the branch does not exist on origin", which is a normal answer. A repository with no `origin` remote at all keeps its previous behavior (the sync fails with the base-sync git error).
+A remote that cannot be reached while syncing (network, authentication, unknown host, a path that is not a repository) is a `git` error (exit code 1, message ending in "fetch failed.") that names the repository and the remote and carries git's own output as the hint. It is never confused with "the branch does not exist on origin", which is a normal answer. A repository with no `origin` remote at all keeps its previous behavior (the sync fails with the base-sync git error).
 
 ## Exit Codes
 

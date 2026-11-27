@@ -261,7 +261,7 @@ Dirty worktree on complete:
 - Fix: commit or stash changes, or use `--force` deliberately.
 
 Sync failed while creating or attaching (`create` with sync, `add-repo --sync-policy always`, MCP `sync_with_remote`):
-- Error category: `precondition` when the remote cannot be reached (network, authentication, unknown host, a path that is not a repository). The message names the repository and the remote; the hint carries git's output.
+- Error category: `git` (exit code 1, message ending in "fetch failed.") when the remote cannot be reached (network, authentication, unknown host, a path that is not a repository). The message names the repository and the remote; the hint carries git's output.
 - A branch that is absent on a reachable origin is not an error: the worktree is created from the base. A repository with no `origin` remote keeps its previous behavior (the base-sync `git` error).
 - Fix: check the network and credentials, or run without remote sync.
 
