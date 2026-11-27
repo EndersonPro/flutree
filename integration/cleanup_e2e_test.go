@@ -254,7 +254,10 @@ func TestPruneJSONSchema(t *testing.T) {
 	}
 }
 
-func TestPruneYesRemovesBrokenWorkspaceWhoseSourceRepoIsGone(t *testing.T) {
+// A broken worktree whose folder is still on disk cannot be inspected by git
+// (its source repo is gone), so it may hold the only copy of uncommitted or
+// unpushed work: --yes keeps it, and only an explicit --select removes it.
+func TestPruneBrokenWorkspaceWithFolderNeedsSelect(t *testing.T) {
 	home := t.TempDir()
 	broken := newPruneWS(t, home, "orphaned")
 	healthy := newPruneWS(t, home, "keep-me")
@@ -264,17 +267,26 @@ func TestPruneYesRemovesBrokenWorkspaceWhoseSourceRepoIsGone(t *testing.T) {
 
 	_, doc := pruneJSON(t, home, "--dry-run")
 	c := pruneCandidate(t, doc, "orphaned")
-	if c == nil || c["status"] != "broken" || c["safe"] != true {
-		t.Fatalf("a workspace whose source repo is gone is a safe, broken candidate: %v", doc["candidates"])
+	if c == nil || c["status"] != "broken" || c["safe"] != false {
+		t.Fatalf("a broken workspace with its folder present is a candidate but not safe: %v", doc["candidates"])
+	}
+	if lose, _ := c["would_lose"].(map[string]any); lose == nil || lose["unverified_worktrees"] == nil {
+		t.Errorf("it must report its worktrees as unverified: %v", c)
 	}
 	if pruneCandidate(t, doc, "keep-me") != nil {
 		t.Error("a healthy fresh workspace is not a candidate")
 	}
 
-	res, doc := pruneJSON(t, home, "--yes")
+	res, _ := pruneJSON(t, home, "--yes")
+	res.requireCode(t, 0)
+	if !exists(broken.wt) || !broken.registered(t) {
+		t.Fatal("--yes must not delete a broken workspace whose folder may hold unverified work")
+	}
+
+	res, doc = pruneJSON(t, home, "--yes", "--select", "orphaned")
 	res.requireCode(t, 0)
 	if exists(broken.wt) || exists(broken.container) || broken.registered(t) {
-		t.Error("the broken workspace folder, its container and its registry entry must be gone")
+		t.Error("with --select the broken workspace folder, its container and its registry entry must be gone")
 	}
 	if !exists(healthy.wt) || !healthy.registered(t) {
 		t.Error("an unrelated healthy workspace must be untouched")
@@ -417,7 +429,9 @@ func TestPruneNeverDeletesBrokenFoldersOutsideTheWorktreesRoot(t *testing.T) {
 		{"name": "evil", "branch": "b2", "path": filepath.Join(link, "root", "app"), "repo_root": missingRepo, "status": "active"},
 	}})
 
-	res, doc := pruneJSON(t, home, "--yes")
+	// --yes alone keeps broken folders (unverified); select them explicitly
+	// so the removal path, and its guards, are exercised.
+	res, doc := pruneJSON(t, home, "--yes", "--select", "elsewhere", "--select", "evil")
 	res.requireCode(t, 1)
 	if !exists(filepath.Join(outside, "root", "app", "keep.txt")) {
 		t.Fatal("prune deleted a folder outside the worktrees root")

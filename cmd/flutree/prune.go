@@ -37,7 +37,7 @@ func newPruneCmd() *cobra.Command {
 			"when it is broken or missing, or when it is older than cleanup.stale_days (default 60; override once with --stale-days). " +
 			"Age is the created_at of the registry entry, else the modification time of the workspace folder.\n\n" +
 			"Without --yes and without a terminal it is a dry run: it prints the report and exits 0. In a terminal it offers a numbered selection. " +
-			"--yes removes only the safe candidates: broken or missing ones, and those with no uncommitted changes and nothing unmerged. " +
+			"--yes removes only the safe candidates: missing ones, and those with no uncommitted changes and nothing unmerged. A broken workspace whose folder still exists cannot be verified and needs --select. " +
 			"A dirty or unmerged workspace is never removed unless named with --select, and the report lists what would be lost first (uncommitted files, unmerged commits). " +
 			"Healthy worktrees go through the same flow as `flutree complete`; broken ones, which git cannot remove, have their folder and registry entry deleted, " +
 			"only inside ~/Documents/worktrees and without following symlinks. Branches are never deleted.\n\n" +

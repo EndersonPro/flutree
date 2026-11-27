@@ -575,7 +575,7 @@ flutree prune [--dry-run] [--yes] [--select <workspace>...] [--stale-days N] [--
 A workspace is a candidate when its branch is merged into `origin/<base>` in every repository (the local base when there is no origin ref), when it is broken or missing (for example its source clone was deleted), or when it is older than the stale threshold. For each candidate the report shows size, age, dirty state, merge state and the reasons.
 
 - Without `--yes` and without a terminal, `prune` is a dry run: it prints the report and exits `0`. In a terminal it offers a numbered selection and asks for confirmation.
-- `--yes` removes only the **safe** candidates: broken or missing ones, and those with no uncommitted changes and nothing unmerged.
+- `--yes` removes only the **safe** candidates: missing ones, and those with no uncommitted changes and nothing unmerged. A **broken** workspace whose folder still exists cannot be checked by git, so it is reported as unverified and needs `--select <workspace>`.
 - A dirty or unmerged workspace is never removed unless named with `--select`. The report always lists what that would lose: uncommitted files and unmerged commits (worktrees whose base cannot be compared are flagged as unverified, never treated as safe).
 - Healthy worktrees go through the same flow as `flutree complete`. Broken worktrees, which `git worktree remove` cannot handle, have their folder and registry entry deleted, only inside `~/Documents/worktrees`, only for registry-managed paths and without following symlinks.
 - Branches are never deleted; use `flutree complete --delete-merged-branches` for that.

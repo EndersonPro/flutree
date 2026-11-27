@@ -212,7 +212,7 @@ Notes:
 `flutree prune [--dry-run] [--yes] [--select WORKSPACE]... [--stale-days N] [--json]` lists the workspaces that are merged into `origin/<base>` (or the local base without an origin ref), broken, missing or older than `cleanup.stale_days` (default 60), with size, age, dirty state and merge state.
 
 - Without `--yes` and without a terminal it is a dry run and exits `0`; in a terminal it offers a numbered selection.
-- `--yes` removes only the safe candidates (merged and clean, broken, missing). Dirty or unmerged workspaces need `--select <workspace>`, and the report lists the uncommitted files and unmerged commits that would be lost.
+- `--yes` removes only the safe candidates (merged and clean, or missing). A broken workspace whose folder still exists cannot be checked by git, so it may hold the only copy of uncommitted work: it is reported as unverified and needs `--select <workspace>`. Dirty or unmerged workspaces need `--select <workspace>`, and the report lists the uncommitted files and unmerged commits that would be lost.
 - Healthy worktrees are removed like `flutree complete`; broken ones (source clone gone) have their folder and registry entry deleted, only inside `~/Documents/worktrees` and without following symlinks. Branches are always kept.
 - `--json` prints `{schema: "flutree.prune/v1", dry_run, stale_days, candidates[], summary, removed[]}`.
 

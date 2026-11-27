@@ -229,6 +229,13 @@ func (s *PruneService) inspect(ws workspaceMembers, states map[string]worktreeSt
 			}
 			anyMerged = anyMerged || wt.Merged
 		}
+		// A broken worktree whose folder is still on disk cannot be inspected
+		// (git fails there), so it may hold the only copy of uncommitted or
+		// unpushed work: count it as unverified, never as safe. A missing
+		// worktree has no folder, so there is nothing left to lose.
+		if st.Status == domain.StatusBroken && pathExists(rec.Path) {
+			unverified++
+		}
 		c.Worktrees = append(c.Worktrees, wt)
 	}
 
@@ -258,8 +265,8 @@ func (s *PruneService) inspect(ws workspaceMembers, states map[string]worktreeSt
 
 	// A workspace is safe when removing it loses nothing: no uncommitted
 	// changes and no commit that is not in origin/<base>. A worktree whose base
-	// cannot be compared counts as unverified, never as safe. Broken and missing
-	// worktrees have nothing git can verify and are safe by definition.
+	// cannot be compared counts as unverified, never as safe; so does a broken
+	// worktree whose folder still exists. Missing worktrees are safe.
 	c.Safe = !c.Dirty && unmerged == 0 && unverified == 0
 	if !c.Safe {
 		c.WouldLose = &domain.PruneLoss{UncommittedFiles: dirtyFiles, UnmergedCommits: unmerged, Unverified: unverified}
@@ -398,4 +405,9 @@ func toSet(values []string) map[string]struct{} {
 		}
 	}
 	return out
+}
+
+func pathExists(path string) bool {
+	_, err := os.Lstat(path)
+	return err == nil
 }
