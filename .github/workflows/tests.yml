@@ -74,3 +74,60 @@ jobs:
         run: GOOS=windows GOARCH=amd64 go build ./cmd/flutree
       - name: Vet for Windows
         run: go vet ./...
+
+  # Extra OS jobs. The required status check is the ubuntu job named exactly
+  # `tests` above; never turn it into a matrix, that would rename the check.
+  tests-macos:
+    name: tests-macos
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Configure git identity
+        run: |
+          git config --global user.email "flutree@example.com"
+          git config --global user.name "Flutree Tests"
+          git config --global init.defaultBranch main
+
+      - name: Run tests
+        run: go test ./...
+
+  tests-windows:
+    name: tests-windows
+    runs-on: windows-latest
+    # Not a required check yet: several unit tests under internal/ still assume
+    # POSIX paths, sh scripts or symlinks (see "Operating systems" in CONTRIBUTING.md). Remove
+    # continue-on-error once the job is green.
+    continue-on-error: true
+
+    steps:
+      # Keep LF endings so tests that read repository files see the same bytes
+      # as on Linux.
+      - name: Disable git autocrlf
+        run: git config --global core.autocrlf false
+
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Configure git identity
+        run: |
+          git config --global user.email "flutree@example.com"
+          git config --global user.name "Flutree Tests"
+          git config --global init.defaultBranch main
+
+      - name: Run tests
+        run: go test ./...

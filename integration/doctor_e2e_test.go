@@ -1,5 +1,7 @@
 //go:build !windows
 
+// Not built on Windows: uses symlinks and chmod permission bits.
+
 package integration_test
 
 import (

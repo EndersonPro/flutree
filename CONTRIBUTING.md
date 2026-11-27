@@ -7,6 +7,7 @@ Thank you for your interest in contributing to `flutree`! All contributions are 
 - [Project Structure](#project-structure)
 - [Testing](#testing)
 - [Pull Requests](#pull-requests)
+- [Versioning and deprecation](#versioning-and-deprecation)
 - [Style Guides](#style-guides)
 - [Community](#community)
 
@@ -61,6 +62,12 @@ Enable it once per clone with `git config core.hooksPath .githooks`. Skip it onl
 - Use the helpers in `integration/e2e_helpers_test.go`: `runE2E` (separate stdout/stderr), `createWorkspace` (real `flutree create`), and `newFakeToolchain` (stub `flutter`/`dart` that record each call).
 - Keep every test hermetic: point `HOME` at `t.TempDir()` and never touch real repositories or user config.
 
+### Operating systems
+CI runs `go test ./...` on Linux (`tests`, the required check), macOS (`tests-macos`) and Windows (`tests-windows`).
+- Integration files that use `sh` fake scripts, a PTY or symlinks start with `//go:build !windows` and a one-line comment saying why. Prefer portable helpers (`portable_helpers_test.go`) for new tests that only need git and the CLI.
+- Build paths with `filepath`, use `os.PathListSeparator` for `PATH`, and resolve temp paths with `realPath` before comparing them (macOS temp dirs are symlinks).
+- `tests` must stay a single job named exactly `tests`: branch protection requires that name. Add OS coverage as separate jobs, never as a matrix on `tests`.
+
 ## Pull Requests
 
 ### Before Submitting
@@ -85,6 +92,15 @@ When creating your pull request, please include:
 - The problem being solved (if applicable)
 - How you tested the changes
 - Any breaking changes (if applicable)
+
+## Versioning and deprecation
+
+flutree follows semantic versioning; release-please computes the version from Conventional Commits and generates `CHANGELOG.md`. Do not edit the CHANGELOG by hand.
+
+- **Breaking changes** need a `BREAKING CHANGE:` footer in the commit and an entry in `docs/MIGRATION.md` that says what changed, who is affected and what to do.
+- **Flags** are deprecated for at least one minor version before removal. Use Cobra's `MarkDeprecated` (or a hidden alias) so the old form keeps working and prints a warning.
+- **JSON fields and MCP tool arguments** are only added. Never rename or remove one without a deprecation cycle; consumers must be able to ignore unknown fields.
+- The same applies to commands, exit codes and documented error messages.
 
 ## Style Guides
 

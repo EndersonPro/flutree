@@ -1,5 +1,7 @@
 //go:build !windows
 
+// Not built on Windows: drives MCP through cli_contract_test.go helpers (PTY, sh scripts).
+
 package integration_test
 
 import (

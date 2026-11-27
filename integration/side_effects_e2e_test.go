@@ -1,5 +1,7 @@
 //go:build !windows
 
+// Not built on Windows: uses sh fake toolchain scripts and a PTY.
+
 package integration_test
 
 import (
