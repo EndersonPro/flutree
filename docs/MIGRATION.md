@@ -89,6 +89,12 @@ old behavior may notice.
 - **What to do:** set `sync.update_local_base` to `never` to keep the old
   behavior.
 
+### `verify-remote` runs git non-interactively
+
+- **What changed:** the new `verify-remote` runs `pub get`/`analyze` with `GIT_TERMINAL_PROMPT=0`, so a git dependency that needs credentials fails instead of waiting. When you have no ssh selection of your own it also sets `GIT_SSH_COMMAND="ssh -o BatchMode=yes"`; an ssh `GIT_SSH_COMMAND` you set gains `-o BatchMode=yes`, and `GIT_SSH` or `core.sshCommand` (keys, ports, wrappers, plink) are left untouched.
+- **Who is affected:** anyone whose git dependencies need an interactive passphrase or host-key confirmation.
+- **What to do:** load the key in an ssh agent (or use a credential helper) before running `verify-remote`, so it can authenticate without prompting.
+
 ## 2.0.0
 
 2.0.0 moved the command layer to spf13/cobra and tightened the MCP safety

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -45,7 +46,7 @@ func (g *Gateway) RunPub(ctx context.Context, dir string, tool domain.PubTool, a
 
 	cmd := exec.CommandContext(ctx, command, args...)
 	cmd.Dir = dir
-	cmd.Env = nonInteractiveEnv(os.Environ())
+	cmd.Env = nonInteractiveEnv(os.Environ(), coreSSHCommand(dir))
 	configureProcessGroup(cmd)
 	cmd.WaitDelay = 5 * time.Second
 	var out tailBuffer
@@ -68,27 +69,58 @@ func (g *Gateway) RunPub(ctx context.Context, dir string, tool domain.PubTool, a
 	return result
 }
 
-// nonInteractiveEnv makes git fail instead of waiting for input: no HTTPS
-// credential prompt, and ssh in batch mode (no passphrase or host-key
-// prompt). A GIT_SSH_COMMAND the user already set is kept and only gains
-// -o BatchMode=yes.
-func nonInteractiveEnv(base []string) []string {
+// nonInteractiveEnv makes git fail instead of waiting for input, without
+// overriding how the user picks ssh. git ranks GIT_SSH_COMMAND above GIT_SSH
+// and core.sshCommand, so a GIT_SSH_COMMAND is only added when the user has
+// none of the three; an ssh GIT_SSH_COMMAND the user set gains
+// -o BatchMode=yes, and any other choice (GIT_SSH, core.sshCommand, a non-ssh
+// command such as plink) is left untouched. GIT_TERMINAL_PROMPT=0 always
+// disables the HTTPS credential prompt.
+func nonInteractiveEnv(base []string, coreSSH string) []string {
 	env := make([]string, 0, len(base)+2)
-	sshCmd := "ssh"
+	userCmd, hasGitSSH := "", false
 	for _, kv := range base {
 		switch {
 		case strings.HasPrefix(kv, "GIT_TERMINAL_PROMPT="):
 			continue
 		case strings.HasPrefix(kv, "GIT_SSH_COMMAND="):
-			if v := strings.TrimSpace(strings.TrimPrefix(kv, "GIT_SSH_COMMAND=")); v != "" {
-				sshCmd = v
-			}
+			userCmd = strings.TrimSpace(strings.TrimPrefix(kv, "GIT_SSH_COMMAND="))
 			continue
+		case strings.HasPrefix(kv, "GIT_SSH="):
+			hasGitSSH = strings.TrimSpace(strings.TrimPrefix(kv, "GIT_SSH=")) != ""
 		}
 		env = append(env, kv)
 	}
-	if !strings.Contains(sshCmd, "BatchMode") {
-		sshCmd += " -o BatchMode=yes"
+	env = append(env, "GIT_TERMINAL_PROMPT=0")
+	switch {
+	case userCmd != "":
+		if isSSHCommand(userCmd) && !strings.Contains(userCmd, "BatchMode") {
+			userCmd += " -o BatchMode=yes"
+		}
+		env = append(env, "GIT_SSH_COMMAND="+userCmd)
+	case hasGitSSH || strings.TrimSpace(coreSSH) != "":
+		// The user's ssh selection wins; adding GIT_SSH_COMMAND would hide it.
+	default:
+		env = append(env, "GIT_SSH_COMMAND=ssh -o BatchMode=yes")
 	}
-	return append(env, "GIT_TERMINAL_PROMPT=0", "GIT_SSH_COMMAND="+sshCmd)
+	return env
+}
+
+// isSSHCommand reports whether the command runs OpenSSH (so -o is valid).
+func isSSHCommand(cmd string) bool {
+	fields := strings.Fields(cmd)
+	if len(fields) == 0 {
+		return false
+	}
+	name := strings.ToLower(filepath.Base(fields[0]))
+	return name == "ssh" || name == "ssh.exe"
+}
+
+// coreSSHCommand returns git's core.sshCommand for dir, or "" when unset.
+func coreSSHCommand(dir string) string {
+	out, err := exec.Command("git", "-C", dir, "config", "--get", "core.sshCommand").Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
 }
