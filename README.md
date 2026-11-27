@@ -296,7 +296,7 @@ Detection never makes network calls: a client counts as present when its binary 
 | `prune` | Report the workspaces that are merged, broken, missing or stale, with size, age and what removal would lose. Read-only; `apply=true` removes the safe ones (plus any named in `select`) after confirmation. Branches are never deleted. |
 | `pubget` | Run `pub get` across the packages of a workspace. |
 | `clean_worktree` | Clean the managed worktree that contains the server's working directory. |
-| `get_config` | Read `scope.root`, `workspace.generate`, `sdk.manager` or `cleanup.stale_days`. |
+| `get_config` | Read `scope.root`, `workspace.generate`, `sdk.manager`, `cleanup.stale_days` or `sync.update_local_base`. |
 | `set_config` | Write one of those config keys. |
 | `get_version` | Return the flutree binary version. |
 
@@ -461,12 +461,14 @@ flutree config set <key> <value>
 | `workspace.generate` | `true` or `false` (default `true`): whether `create` writes a VSCode `.code-workspace` when neither `--workspace` nor `--no-workspace` is passed |
 | `sdk.manager` | `auto`, `fvm`, `puro` or `none` (default `auto`): Flutter SDK manager run in every new worktree |
 | `cleanup.stale_days` | Positive whole number (default `60`): age in days after which `list` flags a workspace as stale and `prune` offers it |
+| `sync.update_local_base` | `ask` (default), `always` or `never`: after a sync with origin, fast-forward the local base branch when safe (see [Updating the local base branch](#updating-the-local-base-branch)) |
 
 ```bash
 flutree config set scope.root ~/code
 flutree config get scope.root
 flutree config set sdk.manager fvm
 flutree config set cleanup.stale_days 30
+flutree config set sync.update_local_base always
 ```
 
 #### SDK setup
@@ -477,6 +479,15 @@ After `create` and `add-repo`, flutree prepares the Flutter SDK in the root and 
 - **puro**: reads `.puro.json` (`"env"`), from the source repository too since puro gitignores it, then runs `puro use <env>`.
 - `auto` (default) uses fvm when the repo pins an fvm version, otherwise puro. `fvm` or `puro` force one manager; `none` disables the step.
 - Repos without a pin are skipped. If the manager fails, the worktree is kept, a `[warning]` is printed on stderr and `sdk_setup` in `--json` output reports `failed` with the reason.
+
+#### After create: what stays clean
+
+- **SDK files.** A worktree that already pins the version and has the manager's local link (`.fvm/flutter_sdk` for fvm, `.dart_tool/flutter_sdk` for puro) skips the manager: `skipped: already pinned`. Otherwise, after the manager runs, any tracked file it rewrote (`.fvmrc`, `.vscode/settings.json`, `.fvm/fvm_config.json`, ...) is put back with `git checkout -- <file>` when only its formatting changed or it carries the same version (`restored_files` in `sdk_setup`). A real version change is kept and reported in `warnings` and as a `[warning]` on stderr. Untracked files the manager creates are never removed.
+- **Post-create check.** `create` and `add-repo` run `git status --porcelain` in every new worktree. Anything besides the files flutree owns (`pubspec_overrides.yaml`, copied root files) is a `[warning]` on stderr and `post_create_dirty` (`[{repo, path, files}]`) in `--json` output. It is only reported, never cleaned.
+
+#### Updating the local base branch
+
+When a sync fetches `origin/<base>` (`create` with sync, `add-repo --sync-policy always`, MCP `sync_with_remote`), flutree can also fast-forward the local `<base>` when that is safe: the local branch has no commits outside `origin/<base>`, and if it is checked out somewhere that checkout is clean (`git merge --ff-only` there; otherwise `git fetch origin <base>:<base>`). It never rebases, resets or forces. `sync.update_local_base` decides: `ask` (default, asks in a terminal; without one the update is skipped with a note), `always` or `never`. The outcome per repo (`updated N commits`, or `skipped` with the reason: diverged, dirty checkout, never, non-interactive) is shown in the output and in `local_base_updates` in `--json`. A failure here never fails the create.
 
 ### list
 
@@ -816,7 +827,7 @@ With `--json`, commands print machine-readable results on stdout and errors as a
 {"error": {"category": "input", "code": 2, "message": "...", "hint": "..."}}
 ```
 
-`code` equals the process exit code. Create and add-repo results include `sdk_setup` entries.
+`code` equals the process exit code. Create and add-repo results include `sdk_setup` entries (with `restored_files` and `warnings` when a tracked file was touched), `post_create_dirty` when a new worktree is not clean and `local_base_updates` when a sync ran.
 
 A remote that cannot be reached while syncing (network, authentication, unknown host, a path that is not a repository) is a `git` error (exit code 1, message ending in "fetch failed.") that names the repository and the remote and carries git's own output as the hint. It is never confused with "the branch does not exist on origin", which is a normal answer. A repository with no `origin` remote at all keeps its previous behavior (the sync fails with the base-sync git error).
 

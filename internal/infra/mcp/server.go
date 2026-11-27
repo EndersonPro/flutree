@@ -172,7 +172,7 @@ func buildCreateWorktreeTool() mcplib.Tool {
 		mcplib.WithString("scope", mcplib.Required(), mcplib.Description("Execution scope path.")),
 		mcplib.WithString("branch", mcplib.Description("Branch name to create.")),
 		mcplib.WithString("base_branch", mcplib.Required(), mcplib.Description("Git branch to base the new worktree on (e.g. 'main', 'develop'). Required — if the user has not specified one, ask them instead of guessing.")),
-		mcplib.WithBoolean("sync_with_remote", mcplib.Description("Fetch the base branch from origin and branch from origin/<base_branch> instead of the local ref. Recommended to get the latest changes before creating.")),
+		mcplib.WithBoolean("sync_with_remote", mcplib.Description("Fetch the base branch from origin and branch from origin/<base_branch> instead of the local ref. Recommended to get the latest changes before creating. After a successful fetch the local base branch may also be fast-forwarded when safe, per sync.update_local_base (ask|always|never, default ask); see local_base_updates in the result.")),
 		mcplib.WithBoolean("no_package", mcplib.Description("Skip package discovery.")),
 		mcplib.WithArray("packages", mcplib.Description("Package selectors.")),
 		mcplib.WithObject("package_base_branches", mcplib.Description("Per-package base branch overrides.")),
@@ -192,7 +192,7 @@ func buildAddRepoTool() mcplib.Tool {
 		mcplib.WithString("scope", mcplib.Description("Execution scope path.")),
 		mcplib.WithObject("package_branch_source", mcplib.Description("Per-package branch source overrides.")),
 		mcplib.WithObject("package_base", mcplib.Description("Per-package base branch overrides.")),
-		mcplib.WithString("sync_policy", mcplib.Description("Sync policy: auto|always|never (default auto).")),
+		mcplib.WithString("sync_policy", mcplib.Description("Sync policy: auto|always|never (default auto). When it syncs, the local base branch may also be fast-forwarded when safe, per sync.update_local_base; see local_base_updates in the result.")),
 		mcplib.WithBoolean("reuse_existing_branch", mcplib.Description("Reuse existing branches.")),
 		mcplib.WithArray("copy_root_files", mcplib.Description("Root files to copy.")),
 	)
@@ -230,17 +230,17 @@ func buildCleanWorktreeTool() mcplib.Tool {
 // buildGetConfigTool defines the tool schema for get_config.
 func buildGetConfigTool() mcplib.Tool {
 	return mcplib.NewTool("get_config",
-		mcplib.WithDescription("Read one flutree configuration value: scope.root (default folder to discover repositories), workspace.generate (true/false), sdk.manager (auto|fvm|puro|none) or cleanup.stale_days (days after which a workspace is stale, default 60). All of them at once: flutree://config."),
+		mcplib.WithDescription("Read one flutree configuration value: scope.root (default folder to discover repositories), workspace.generate (true/false), sdk.manager (auto|fvm|puro|none) cleanup.stale_days (days after which a workspace is stale, default 60) or sync.update_local_base (ask|always|never, default ask). All of them at once: flutree://config."),
 		mcplib.WithReadOnlyHintAnnotation(true), mcplib.WithDestructiveHintAnnotation(false),
-		mcplib.WithString("key", mcplib.Required(), mcplib.Description("Config key: scope.root, workspace.generate, sdk.manager or cleanup.stale_days.")),
+		mcplib.WithString("key", mcplib.Required(), mcplib.Description("Config key: scope.root, workspace.generate, sdk.manager, cleanup.stale_days or sync.update_local_base.")),
 	)
 }
 
 // buildSetConfigTool defines the tool schema for set_config.
 func buildSetConfigTool() mcplib.Tool {
 	return mcplib.NewTool("set_config",
-		mcplib.WithDescription("Persist one flutree configuration value. Only change configuration when the user asks for it. scope.root must be an existing directory; workspace.generate takes true|false; sdk.manager takes auto|fvm|puro|none; cleanup.stale_days takes a positive whole number of days."),
-		mcplib.WithString("key", mcplib.Required(), mcplib.Description("Config key: scope.root, workspace.generate, sdk.manager or cleanup.stale_days.")),
+		mcplib.WithDescription("Persist one flutree configuration value. Only change configuration when the user asks for it. scope.root must be an existing directory; workspace.generate takes true|false; sdk.manager takes auto|fvm|puro|none; cleanup.stale_days takes a positive whole number of days; sync.update_local_base takes ask|always|never."),
+		mcplib.WithString("key", mcplib.Required(), mcplib.Description("Config key: scope.root, workspace.generate, sdk.manager, cleanup.stale_days or sync.update_local_base.")),
 		mcplib.WithString("value", mcplib.Required(), mcplib.Description("New value to set.")),
 	)
 }

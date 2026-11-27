@@ -87,7 +87,7 @@ user and calls the tool again with the answers or `confirm=true`. `complete_work
 | `flutree://guide` | `text/markdown` | Layout, branches, `pubspec_overrides.yaml`, registry, SDK setup, config, flow and examples. |
 | `flutree://workspaces` | `application/json` | Array of `{name, branch, path, repo_root, status, reason?, package_count}` (same rows as `list_worktrees` with `global_scope=true`). |
 | `flutree://workspace/{name}` | `application/json` | The `workspace_status` object for `{name}`. An unknown name is a JSON-RPC error. |
-| `flutree://config` | `application/json` | `{"scope.root", "workspace.generate", "sdk.manager", "cleanup.stale_days"}` as strings (effective values; `scope.root` is empty when unset). |
+| `flutree://config` | `application/json` | `{"scope.root", "workspace.generate", "sdk.manager", "cleanup.stale_days", "sync.update_local_base"}` as strings (effective values; `scope.root` is empty when unset). |
 
 ## Tools
 
@@ -139,14 +139,14 @@ that every package base branch exists, then returns the plan.
 Same arguments as `plan_create`, plus:
 
 - `confirm` (bool, default false): creates only when true.
-- `sync_with_remote` (bool): fetch each base branch from origin and branch from `origin/<base>`.
+- `sync_with_remote` (bool): fetch each base branch from origin and branch from `origin/<base>`. After the fetch the local base branch may be fast-forwarded when safe, per `sync.update_local_base` (`ask` default: a client that can elicit is asked, otherwise the update is skipped with a note; `always`; `never`). Never rebases, resets or forces.
 - `reuse_existing_branch` (bool).
 
 Without `confirm=true` nothing is created and the result is
 `{"created": false, "status": "confirmation_required", "message", "plan"}`. With it, the workspace is
 created exactly as `flutree create` does (worktrees, `pubspec_overrides.yaml`, `.git/info/exclude`,
 registry, optional `.code-workspace`, fvm/puro setup, rollback on failure) and the result is
-`{"created": true, "status": "created", "result": {record, selected_packages, workspace_path, sdk_setup[], next_step}, "plan"}`.
+`{"created": true, "status": "created", "result": {record, selected_packages, workspace_path, sdk_setup[], post_create_dirty[]?, local_base_updates[]?, next_step}, "plan"}`. `sdk_setup[]` entries may carry `restored_files` and `warnings`; `post_create_dirty` is `[{repo, path, files}]` for new worktrees that are not clean besides the files flutree owns; `local_base_updates` is `[{repo, base, status: updated|up_to_date|skipped|failed, commits?, reason?}]`.
 
 ### workspace_status
 
@@ -188,5 +188,5 @@ Names and arguments are unchanged apart from the new optional `confirm` on `comp
 | `complete_worktree` | Destructive: removes the worktrees (branches stay). Refuses dirty worktrees unless `force`. Asks the user first (elicitation), or needs `confirm=true` after the agent asked. Check `workspace_status` first. Optional `delete_merged_branches=true` also deletes, after the worktrees are removed, each workspace branch merged into `origin/<base>` (`git branch -d`, never `-D`); the result adds `branches: [{repo_root, branch, status: deleted|kept, reason?, compared_to?}]`. |
 | `pubget` | `name`, `force`, `confirm` (only needed with `force=true`). |
 | `clean_worktree` | Acts on the managed worktree containing the server's working directory. |
-| `get_config` / `set_config` | Keys `scope.root`, `workspace.generate`, `sdk.manager`, `cleanup.stale_days`. |
+| `get_config` / `set_config` | Keys `scope.root`, `workspace.generate`, `sdk.manager`, `cleanup.stale_days`, `sync.update_local_base`. |
 | `get_version` | Binary version. |

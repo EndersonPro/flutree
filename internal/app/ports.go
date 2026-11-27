@@ -59,6 +59,38 @@ type GitPort interface {
 	RevParseGitDir(path string) error
 }
 
+// WorktreeStatusPort is the optional git capability behind the SDK file
+// restore and the post-create check. A git adapter without it simply skips both.
+type WorktreeStatusPort interface {
+	// StatusEntries parses `git status --porcelain` in path.
+	StatusEntries(path string) ([]domain.StatusEntry, error)
+	// HeadFile returns file (relative to the worktree root) as committed at HEAD.
+	HeadFile(path, file string) (content string, found bool, err error)
+	// RestoreFile runs `git checkout -- file` in path.
+	RestoreFile(path, file string) error
+}
+
+// LocalBasePort is the optional git capability behind sync.update_local_base.
+// A git adapter without it never moves a local branch.
+type LocalBasePort interface {
+	// LocalBaseState compares local <base> with origin/<base> (no network) and
+	// names the worktree that has <base> checked out.
+	LocalBaseState(repoRoot, base string) (domain.LocalBaseState, error)
+	// FastForwardLocalBase fast-forwards local <base> to origin/<base>: with
+	// `git merge --ff-only` in checkoutPath when a worktree has it checked
+	// out, else with `git fetch origin <base>:<base>`. Never rebases, resets
+	// or forces.
+	FastForwardLocalBase(repoRoot, base, checkoutPath string) error
+}
+
+// SDKStatePort is the optional SDK capability behind "skipped: already pinned".
+type SDKStatePort interface {
+	// AlreadyConfigured reports whether the worktree itself already pins
+	// version for manager and the manager's local link exists, so running it
+	// again would change nothing.
+	AlreadyConfigured(worktreePath string, manager domain.SDKManager, version string) bool
+}
+
 // SDKPort reads Flutter SDK pins and runs the SDK manager in a worktree.
 type SDKPort interface {
 	// Pins reads the pins declared in the worktree, falling back to the source

@@ -59,6 +59,34 @@ func (g *Gateway) Use(worktreePath string, manager domain.SDKManager, version st
 	return nil
 }
 
+// AlreadyConfigured reports whether the worktree itself (not the source
+// repository) pins version for manager and the manager's local link exists:
+// .fvm/flutter_sdk for fvm, .dart_tool/flutter_sdk for puro. Anything unclear
+// answers false so the manager runs.
+func (g *Gateway) AlreadyConfigured(worktreePath string, manager domain.SDKManager, version string) bool {
+	pins, err := g.Pins(worktreePath, "")
+	if err != nil || version == "" {
+		return false
+	}
+	var link string
+	switch manager {
+	case domain.SDKManagerFVM:
+		if pins.FVMVersion != version {
+			return false
+		}
+		link = filepath.Join(worktreePath, ".fvm", "flutter_sdk")
+	case domain.SDKManagerPuro:
+		if pins.PuroEnv != version {
+			return false
+		}
+		link = filepath.Join(worktreePath, ".dart_tool", "flutter_sdk")
+	default:
+		return false
+	}
+	_, err = os.Lstat(link)
+	return err == nil
+}
+
 type pinFile struct {
 	name string
 	key  string

@@ -39,7 +39,7 @@ func makeListWorktreesHandler(svc MCPServices) toolHandler {
 
 // makeCreateWorktreeHandler returns the handler for the create_worktree tool.
 func makeCreateWorktreeHandler(svc MCPServices) toolHandler {
-	return func(_ context.Context, req mcplib.CallToolRequest) (*mcplib.CallToolResult, error) {
+	return func(ctx context.Context, req mcplib.CallToolRequest) (*mcplib.CallToolResult, error) {
 		return withPanicRecovery(func() (*mcpCallToolResult, error) {
 			name := req.GetString("name", "")
 			rootRepo := req.GetString("root_repo", "")
@@ -99,6 +99,8 @@ func makeCreateWorktreeHandler(svc MCPServices) toolHandler {
 				NonInteractive:      true,
 				ReuseExistingBranch: reuseExistingBranch,
 				SyncWithRemote:      req.GetBool("sync_with_remote", false),
+
+				ConfirmLocalBaseUpdate: localBaseConfirmer(ctx),
 			}
 			result, err := svc.Create.Apply(plan, opts)
 			if err != nil {
@@ -111,7 +113,7 @@ func makeCreateWorktreeHandler(svc MCPServices) toolHandler {
 
 // makeAddRepoHandler returns the handler for the add_repo tool.
 func makeAddRepoHandler(svc MCPServices) toolHandler {
-	return func(_ context.Context, req mcplib.CallToolRequest) (*mcplib.CallToolResult, error) {
+	return func(ctx context.Context, req mcplib.CallToolRequest) (*mcplib.CallToolResult, error) {
 		return withPanicRecovery(func() (*mcpCallToolResult, error) {
 			input := domain.AddRepoInput{
 				WorkspaceName:       req.GetString("workspace_name", ""),
@@ -123,6 +125,8 @@ func makeAddRepoHandler(svc MCPServices) toolHandler {
 				ReuseExistingBranch: req.GetBool("reuse_existing_branch", false),
 				RootFiles:           req.GetStringSlice("copy_root_files", nil),
 				NonInteractive:      true,
+
+				ConfirmLocalBaseUpdate: localBaseConfirmer(ctx),
 			}
 			result, err := svc.AddRepo.Run(input)
 			if err != nil {

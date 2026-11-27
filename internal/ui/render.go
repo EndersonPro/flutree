@@ -72,6 +72,7 @@ func RenderCreateSuccess(result domain.CreateResult) {
 	}
 	writePackageOverrideSummary(&b, result.PackageOverrides)
 	writeSDKSummary(&b, result.SDKSetup)
+	writeLocalBaseSummary(&b, result.LocalBaseUpdates)
 	b.WriteString("\n")
 	b.WriteString(KeyValue("Next", result.NextStep))
 
@@ -79,33 +80,81 @@ func RenderCreateSuccess(result domain.CreateResult) {
 	fmt.Println(header)
 	fmt.Println(SuccessBox(b.String()))
 	warnSDKFailures(result.SDKSetup)
+	warnPostCreateDirty(result.PostCreateDirty)
 }
 
 // writeSDKSummary adds one "SDK" line listing the worktrees whose SDK manager
-// ran successfully ("<repo>: <manager> <version>").
+// ran successfully ("<repo>: <manager> <version>") and one "SDK skipped" line
+// for the worktrees that already pinned the version.
 func writeSDKSummary(b *strings.Builder, results []domain.SDKSetupResult) {
 	configured := []string{}
+	skipped := []string{}
 	for _, r := range results {
-		if r.Status == "configured" {
+		switch r.Status {
+		case "configured":
 			configured = append(configured, fmt.Sprintf("%s: %s %s", r.Repo, r.Manager, r.Version))
+		case "skipped":
+			skipped = append(skipped, fmt.Sprintf("%s: %s %s (%s)", r.Repo, r.Manager, r.Version, r.Message))
 		}
 	}
-	if len(configured) == 0 {
-		return
+	if len(configured) > 0 {
+		b.WriteString("\n")
+		b.WriteString(KeyValue("SDK", strings.Join(configured, ", ")))
 	}
-	b.WriteString("\n")
-	b.WriteString(KeyValue("SDK", strings.Join(configured, ", ")))
+	if len(skipped) > 0 {
+		b.WriteString("\n")
+		b.WriteString(KeyValue("SDK skipped", "already pinned - "+strings.Join(skipped, ", ")))
+	}
+	for _, r := range results {
+		if len(r.RestoredFiles) > 0 {
+			b.WriteString("\n")
+			b.WriteString(KeyValue("SDK restored "+r.Repo, strings.Join(r.RestoredFiles, ", ")+" (restored: only formatting or the same version changed)"))
+		}
+	}
 }
 
 // warnSDKFailures prints one stderr warning per worktree whose SDK manager
-// failed; the worktree itself was created and stays usable.
+// failed, and one per tracked file it changed for real; the worktree itself
+// was created and stays usable.
 func warnSDKFailures(results []domain.SDKSetupResult) {
 	for _, r := range results {
+		for _, w := range r.Warnings {
+			fmt.Fprintf(os.Stderr, "[warning] SDK setup in %s: %s\n", r.Repo, w)
+		}
 		if r.Status != "failed" {
 			continue
 		}
 		fmt.Fprintf(os.Stderr, "[warning] SDK setup failed for %s (%s %s): %s\n", r.Repo, r.Manager, r.Version, r.Message)
 		fmt.Fprintf(os.Stderr, "Hint: run the SDK manager manually in %s\n", r.Path)
+	}
+}
+
+// writeLocalBaseSummary lists what happened to each local base branch after a
+// sync: updated N commits, or skipped with the reason.
+func writeLocalBaseSummary(b *strings.Builder, updates []domain.LocalBaseUpdate) {
+	for _, u := range updates {
+		var line string
+		switch u.Status {
+		case domain.LocalBaseUpdated:
+			line = fmt.Sprintf("updated %d commits", u.Commits)
+		case domain.LocalBaseUpToDate:
+			line = "already up to date"
+		default:
+			line = u.Status
+			if u.Reason != "" {
+				line += ": " + u.Reason
+			}
+		}
+		b.WriteString("\n")
+		b.WriteString(KeyValue("Local "+u.Base+" ("+u.Repo+")", line))
+	}
+}
+
+// warnPostCreateDirty prints one stderr warning per new worktree that is not
+// clean after creation, besides the files flutree owns.
+func warnPostCreateDirty(dirty []domain.PostCreateDirty) {
+	for _, d := range dirty {
+		fmt.Fprintf(os.Stderr, "[warning] %s is not clean after creation (%s): %s\n", d.Repo, d.Path, strings.Join(d.Files, ", "))
 	}
 }
 
@@ -218,11 +267,13 @@ func RenderAddRepoSuccess(result domain.AddRepoResult) {
 	b.WriteString(KeyValue("Override updated", result.OverridePath))
 	writePackageOverrideSummary(&b, result.PackageOverrides)
 	writeSDKSummary(&b, result.SDKSetup)
+	writeLocalBaseSummary(&b, result.LocalBaseUpdates)
 
 	header := uiIconStyle.Render("✅") + uiSuccessHeader.Render("Repository Attached")
 	fmt.Println(header)
 	fmt.Println(SuccessBox(b.String()))
 	warnSDKFailures(result.SDKSetup)
+	warnPostCreateDirty(result.PostCreateDirty)
 }
 
 // listSize is the Size cell of `flutree list`; unmanaged worktrees have none.

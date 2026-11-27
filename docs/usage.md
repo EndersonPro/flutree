@@ -277,6 +277,9 @@ Sync failed while creating or attaching (`create` with sync, `add-repo --sync-po
 - A branch that is absent on a reachable origin is not an error: the worktree is created from the base. A repository with no `origin` remote keeps its previous behavior (the base-sync `git` error).
 - Fix: check the network and credentials, or run without remote sync.
 
+After `create` or `add-repo`, a `[warning]` about files:
+- `post_create_dirty` (`[{repo, path, files}]`) lists what `git status --porcelain` shows in a new worktree besides the files flutree owns. Typical cause: an SDK manager or tool wrote an untracked file; add it to `.gitignore`. `sdk_setup[].warnings` lists tracked files the SDK manager changed to another version (left untouched); `sdk_setup[].restored_files` lists the ones flutree put back with `git checkout`.
+
 Worktree shows `broken` or `missing`:
 - Run `flutree status <workspace>` to see which worktree and why, and `flutree doctor` for the whole picture. `flutree doctor --fix` removes registry entries whose folder is gone and prunes stale git worktree entries; it never deletes folders or branches.
 
@@ -291,7 +294,7 @@ Options:
 - `--repo TEXT`: repository selector to attach (repeatable): a name, package name, or a path to a Flutter repository, even outside `--scope`. When omitted in interactive TTY mode, `add-repo` opens the multiselect wizard.
 - `--package-branch-source TEXT`: per-repository target branch override in `<selector>=<branch>` format (repeatable).
 - `--package-base TEXT`: per-repository base branch override in `<selector>=<branch>` format (repeatable).
-- `--sync-policy TEXT`: sync behavior before creation: `auto` (interactive confirm, non-interactive false), `always`, `never`.
+- `--sync-policy TEXT`: sync behavior before creation: `auto` (interactive confirm, non-interactive false), `always`, `never`. When it syncs, `sync.update_local_base` decides whether the local base branch is fast-forwarded too.
 - `--reuse-existing-branch`: allow non-interactive branch reuse when target branch already exists.
 - `--copy-root-file TEXT`: extra root-level file/pattern copied into each attached worktree (repeatable).
 - `--non-interactive`: disable interactive wizard/prompts and enforce deterministic execution.
@@ -316,6 +319,7 @@ Supported keys:
 - `workspace.generate`: `true`/`false` (default `true`); whether `create` writes the VSCode `.code-workspace` when neither `--workspace` nor `--no-workspace` is passed.
 - `sdk.manager`: `auto`/`fvm`/`puro`/`none` (default `auto`); Flutter SDK manager run in every new worktree.
 - `cleanup.stale_days`: positive whole number (default `60`); age after which `list` flags a workspace as stale and `prune` offers it.
+- `sync.update_local_base`: `ask` (default) / `always` / `never`; after a sync with origin (`create` with sync, `add-repo --sync-policy always`, MCP `sync_with_remote`), fast-forward the local base branch when it is safe: no local commits outside `origin/<base>` and a clean checkout if it is checked out (`git merge --ff-only` there, else `git fetch origin <base>:<base>`). Never rebases, resets or forces. `ask` prompts in a terminal and is skipped (with a note) without one. The outcome is shown per repo and in `local_base_updates` (`--json`); a failure never fails the create.
 
 Examples:
 
@@ -324,6 +328,7 @@ flutree config set scope.root ~/code
 flutree config get scope.root
 flutree config set workspace.generate false
 flutree config set sdk.manager fvm
+flutree config set sync.update_local_base always
 ```
 
 Persistence file:

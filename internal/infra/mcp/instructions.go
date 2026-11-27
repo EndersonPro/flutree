@@ -14,9 +14,11 @@ MODEL
 - That file is listed in the root repository's .git/info/exclude (never committed; .gitignore is untouched).
 - A VSCode <name>.code-workspace file with the root and package folders is written in <name>/ unless workspace.generate is false.
 - Files matching .env and .env.* are copied from each source repo into its worktree (extra patterns: copy_root_files).
-- After creation flutree runs the Flutter SDK manager the repo pins: fvm (.fvmrc) or puro (.puro.json). Config key sdk.manager = auto (default, fvm first), fvm, puro or none.
+- After creation flutree runs the Flutter SDK manager the repo pins: fvm (.fvmrc) or puro (.puro.json). Config key sdk.manager = auto (default, fvm first), fvm, puro or none. A worktree that already pins the version skips the manager (status skipped, "already pinned"); tracked files the manager rewrote with the same version or only different formatting are restored with git checkout (sdk_setup[].restored_files), a real version change is kept and reported in sdk_setup[].warnings.
+- After create_workspace, create_worktree and add_repo, flutree checks git status in every new worktree. Anything besides the files flutree owns is reported in post_create_dirty ([{repo, path, files}]); tell the user.
+- With sync_with_remote=true (or add_repo sync_policy=always) flutree may also fast-forward the local base branch to origin/<base> when that is safe (no local commits outside origin, a checked-out copy must be clean; never rebase, reset or force). Config key sync.update_local_base = ask (default: the user is asked through elicitation, otherwise the update is skipped), always or never. The outcome is in local_base_updates ([{repo, base, status: updated|up_to_date|skipped|failed, commits, reason}]).
 - A registry (~/Documents/worktrees/.worktrees_registry.json) tracks every workspace; list_worktrees and flutree://workspaces read it.
-- Config keys: scope.root (default folder to discover repositories), workspace.generate (true/false), sdk.manager. Read them with get_config or flutree://config.
+- Config keys: scope.root (default folder to discover repositories), workspace.generate (true/false), sdk.manager, cleanup.stale_days, sync.update_local_base. Read them with get_config or flutree://config.
 
 RECOMMENDED FLOW
 1. Understand: read flutree://guide if you need details; call list_worktrees to see existing workspaces and get_config for scope.root.
@@ -132,6 +134,7 @@ dependency_overrides:
 | ` + "`scope.root`" + ` | Default folder searched for Flutter repos (empty = unset). |
 | ` + "`workspace.generate`" + ` | Write the ` + "`.code-workspace`" + ` file (default ` + "`true`" + `). |
 | ` + "`sdk.manager`" + ` | ` + "`auto`" + ` (default), ` + "`fvm`" + `, ` + "`puro`" + `, ` + "`none`" + `. |
+| ` + "`sync.update_local_base`" + ` | After a sync with origin, fast-forward the local base branch when safe: ` + "`ask`" + ` (default), ` + "`always`" + `, ` + "`never`" + `. |
 
 ## Recommended flow
 

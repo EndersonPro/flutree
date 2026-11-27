@@ -151,7 +151,7 @@ func buildCreateWorkspaceTool() mcplib.Tool {
 	}, createToolOptions()...)
 	opts = append(opts,
 		mcplib.WithBoolean("confirm", mcplib.Description("Must be true to create. Set it only after the user approved the plan returned by plan_create. Default false.")),
-		mcplib.WithBoolean("sync_with_remote", mcplib.Description("Fetch each base branch from origin and branch from origin/<base> instead of the local ref (needs network). Default false.")),
+		mcplib.WithBoolean("sync_with_remote", mcplib.Description("Fetch each base branch from origin and branch from origin/<base> instead of the local ref (needs network). Default false. After a successful fetch the local base branch may also be fast-forwarded when safe, per sync.update_local_base (ask|always|never, default ask); see local_base_updates in the result.")),
 		mcplib.WithBoolean("reuse_existing_branch", mcplib.Description("Reuse the branch when it already exists instead of failing. Default false.")),
 	)
 	return mcplib.NewTool("create_workspace", opts...)
@@ -377,6 +377,8 @@ func makeCreateWorkspaceHandler(svc MCPServices) toolHandler {
 				NonInteractive:      true,
 				ReuseExistingBranch: req.GetBool("reuse_existing_branch", false),
 				SyncWithRemote:      req.GetBool("sync_with_remote", false),
+
+				ConfirmLocalBaseUpdate: localBaseConfirmer(ctx),
 			})
 			if err != nil {
 				return toToolError(err), nil

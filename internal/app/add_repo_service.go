@@ -16,6 +16,15 @@ type AddRepoService struct {
 	prompt   PromptPort
 	sdk      SDKPort
 	sdkPref  func() (domain.SDKManager, error)
+	// localBasePolicy reads sync.update_local_base; nil disables the update.
+	localBasePolicy func() (string, error)
+}
+
+// WithLocalBasePolicy enables the offer to fast-forward the local base branch
+// after a sync with origin. policy is read on every run.
+func (s *AddRepoService) WithLocalBasePolicy(policy func() (string, error)) *AddRepoService {
+	s.localBasePolicy = policy
+	return s
 }
 
 // WithSDK enables SDK manager setup (fvm/puro) for attached worktrees.
@@ -316,16 +325,22 @@ func (s *AddRepoService) Run(input domain.AddRepoInput) (domain.AddRepoResult, e
 	targets := make([]sdkTarget, 0, len(newPlans))
 	for _, plan := range newPlans {
 		added = append(added, plan.Repo.Name)
-		targets = append(targets, sdkTarget{repo: plan.Repo.Name, path: plan.Path, sourceRoot: plan.Repo.RepoRoot})
+		targets = append(targets, sdkTarget{repo: plan.Repo.Name, path: plan.Path, sourceRoot: plan.Repo.RepoRoot, owned: ownedFiles(plan.Repo.RepoRoot, rootFilePatterns)})
 	}
+	sdkResults := setupSDKs(s.sdk, s.git, s.sdkPref, targets)
+	// Moving a local branch is the last step, once the worktrees exist: a
+	// failed add-repo never touches it.
+	localBase := updateLocalBases(s.git, s.localBasePolicy, input.ConfirmLocalBaseUpdate, createSvc.synced)
 	return domain.AddRepoResult{
 		WorkspaceName:  rootRecord.Name,
 		AddedRepos:     added,
 		OverridePath:   overridePath,
 		SelectedBranch: rootRecord.Branch,
-		SDKSetup:       setupSDKs(s.sdk, s.sdkPref, targets),
+		SDKSetup:       sdkResults,
 
 		PackageOverrides: packageOverrideResults,
+		PostCreateDirty:  postCreateDirty(s.git, targets),
+		LocalBaseUpdates: localBase,
 	}, nil
 }
 

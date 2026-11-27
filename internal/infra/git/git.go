@@ -317,6 +317,104 @@ func (g *Gateway) DirtyFileCount(path string) (int, error) {
 	return n, nil
 }
 
+// StatusEntries parses `git status --porcelain -z` in path. Paths are relative
+// to the worktree root and untracked directories are reported as one entry.
+func (g *Gateway) StatusEntries(path string) ([]domain.StatusEntry, error) {
+	out, err := g.run("", "-C", path, "status", "--porcelain", "-z")
+	if err != nil {
+		return nil, err
+	}
+	fields := strings.Split(out, "\x00")
+	entries := []domain.StatusEntry{}
+	for i := 0; i < len(fields); i++ {
+		f := fields[i]
+		if len(f) < 4 {
+			continue
+		}
+		code, file := f[:2], f[3:]
+		entries = append(entries, domain.StatusEntry{Code: code, Path: file})
+		// A rename or copy carries its source path as the next field.
+		if code[0] == 'R' || code[0] == 'C' || code[1] == 'R' || code[1] == 'C' {
+			i++
+		}
+	}
+	return entries, nil
+}
+
+// HeadFile returns the content of file (relative to the worktree root) at HEAD.
+// found is false when HEAD has no such file.
+func (g *Gateway) HeadFile(path, file string) (content string, found bool, err error) {
+	out, code, runErr := g.runExit(path, "show", "HEAD:"+file)
+	if code == 0 {
+		return out, true, nil
+	}
+	if code > 0 {
+		return "", false, nil
+	}
+	return "", false, runErr
+}
+
+// RestoreFile puts a tracked file back to its HEAD content (git checkout -- file).
+func (g *Gateway) RestoreFile(path, file string) error {
+	_, err := g.run(path, "checkout", "--", file)
+	return err
+}
+
+// LocalBaseState compares the local <base> branch with origin/<base> without
+// touching the network, and finds the worktree that has <base> checked out.
+func (g *Gateway) LocalBaseState(repoRoot, base string) (domain.LocalBaseState, error) {
+	base = strings.TrimSpace(base)
+	state := domain.LocalBaseState{}
+	if _, code, _ := g.runExit(repoRoot, "rev-parse", "--verify", "--quiet", "refs/heads/"+base); code == 0 {
+		state.LocalExists = true
+	}
+	if _, code, _ := g.runExit(repoRoot, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/"+base); code == 0 {
+		state.RemoteExists = true
+	}
+	if !state.LocalExists || !state.RemoteExists {
+		return state, nil
+	}
+	diff, err := g.run(repoRoot, "rev-list", "--left-right", "--count", "refs/heads/"+base+"...refs/remotes/origin/"+base)
+	if err != nil {
+		return state, err
+	}
+	parts := strings.Fields(diff)
+	if len(parts) != 2 {
+		return state, domain.NewError(domain.CategoryGit, 1, "Failed to parse branch divergence output.", "Branch: "+base+" | Output: "+strings.TrimSpace(diff), nil)
+	}
+	if state.Ahead, err = strconv.Atoi(parts[0]); err != nil {
+		return state, err
+	}
+	if state.Behind, err = strconv.Atoi(parts[1]); err != nil {
+		return state, err
+	}
+	entries, err := g.ListWorktrees(repoRoot)
+	if err != nil {
+		return state, err
+	}
+	for _, e := range entries {
+		if e.Branch == base {
+			state.CheckedOutAt = e.Path
+			break
+		}
+	}
+	return state, nil
+}
+
+// FastForwardLocalBase moves the local <base> to origin/<base> and nothing
+// else: `git merge --ff-only` inside the worktree that has it checked out, or
+// `git fetch origin <base>:<base>` (which git itself restricts to fast-forwards)
+// when no worktree has it. It never rebases, resets or forces.
+func (g *Gateway) FastForwardLocalBase(repoRoot, base, checkoutPath string) error {
+	base = strings.TrimSpace(base)
+	if checkoutPath != "" {
+		_, err := g.run(checkoutPath, "merge", "--ff-only", "refs/remotes/origin/"+base)
+		return err
+	}
+	_, err := g.run(repoRoot, "fetch", "origin", base+":"+base)
+	return err
+}
+
 func (g *Gateway) DiscoverFlutterRepos(scope string) ([]domain.DiscoveredFlutterRepo, error) {
 	scope = domain.NormalizePath(scope)
 	info, err := os.Stat(scope)
