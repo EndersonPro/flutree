@@ -19,8 +19,6 @@ type CreateService struct {
 	sdkPref  func() (domain.SDKManager, error)
 	// localBasePolicy reads sync.update_local_base; nil disables the update.
 	localBasePolicy func() (string, error)
-	// synced collects the base branches fetched during one Apply.
-	synced []syncedBase
 }
 
 // WithLocalBasePolicy enables the offer to fast-forward the local base branch
@@ -179,7 +177,9 @@ func (s *CreateService) BuildDryPlan(input domain.CreateInput) (domain.CreateDry
 }
 
 func (s *CreateService) Apply(plan domain.CreateDryPlan, options domain.CreateApplyOptions) (domain.CreateResult, error) {
-	s.synced = nil
+	// Bases fetched during this Apply; kept per call so concurrent Apply
+	// calls on a shared service (the MCP server) never mix them.
+	var synced []syncedBase
 	records, err := s.registry.ListRecords()
 	if err != nil {
 		return domain.CreateResult{}, err
@@ -226,7 +226,7 @@ func (s *CreateService) Apply(plan domain.CreateDryPlan, options domain.CreateAp
 		rollback()
 		return domain.CreateResult{}, domain.NewError(domain.CategoryPersistence, 5, "Failed to create root worktree directory.", plan.Root.Path, err)
 	}
-	madeBranch, err := s.createPlannedWorktree(plan.Root, options)
+	madeBranch, err := s.createPlannedWorktree(plan.Root, options, &synced)
 	if madeBranch {
 		createdBranches = append(createdBranches, branchRef{plan.Root.Repo.RepoRoot, plan.Root.Branch})
 	}
@@ -245,7 +245,7 @@ func (s *CreateService) Apply(plan domain.CreateDryPlan, options domain.CreateAp
 			rollback()
 			return domain.CreateResult{}, domain.NewError(domain.CategoryPersistence, 5, "Failed to create package worktree directory.", pkg.Path, err)
 		}
-		madeBranch, err := s.createPlannedWorktree(pkg, options)
+		madeBranch, err := s.createPlannedWorktree(pkg, options, &synced)
 		if madeBranch {
 			createdBranches = append(createdBranches, branchRef{pkg.Repo.RepoRoot, pkg.Branch})
 		}
@@ -329,7 +329,7 @@ func (s *CreateService) Apply(plan domain.CreateDryPlan, options domain.CreateAp
 	sdkResults := setupSDKs(s.sdk, s.git, s.sdkPref, targets)
 	// Moving a local branch is the last step, once the workspace exists: a
 	// failed create never touches it.
-	localBase := updateLocalBases(s.git, s.localBasePolicy, options.ConfirmLocalBaseUpdate, s.synced)
+	localBase := updateLocalBases(s.git, s.localBasePolicy, options.ConfirmLocalBaseUpdate, synced)
 	return domain.CreateResult{
 		Record:           rootRecord,
 		NextStep:         "cd " + plan.Root.Path,
@@ -345,7 +345,7 @@ func (s *CreateService) Apply(plan domain.CreateDryPlan, options domain.CreateAp
 // createPlannedWorktree creates the worktree for target. The boolean reports
 // that this call created the local branch (so a rollback may delete it); it is
 // true even when a later step of the call failed.
-func (s *CreateService) createPlannedWorktree(target domain.PlannedWorktree, options domain.CreateApplyOptions) (bool, error) {
+func (s *CreateService) createPlannedWorktree(target domain.PlannedWorktree, options domain.CreateApplyOptions, synced *[]syncedBase) (bool, error) {
 	exists, err := s.git.BranchExists(target.Repo.RepoRoot, target.Branch)
 	if err != nil {
 		return false, err
@@ -414,7 +414,9 @@ func (s *CreateService) createPlannedWorktree(target domain.PlannedWorktree, opt
 		if err != nil {
 			return false, err
 		}
-		s.synced = append(s.synced, syncedBase{repoRoot: target.Repo.RepoRoot, base: target.BaseBranch})
+		if synced != nil {
+			*synced = append(*synced, syncedBase{repoRoot: target.Repo.RepoRoot, base: target.BaseBranch})
+		}
 	}
 	if err := s.git.CreateWorktreeNew(target.Repo.RepoRoot, target.Path, target.Branch, startPoint); err != nil {
 		return false, err

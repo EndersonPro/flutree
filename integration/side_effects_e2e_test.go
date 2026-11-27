@@ -627,3 +627,27 @@ func TestSideEffectsCreateWithoutSyncDoesNotTouchLocalBranches(t *testing.T) {
 		t.Fatalf("no sync, no local_base_updates: %+v", out.LocalBaseUpdates)
 	}
 }
+
+// A manager link that points to a deleted SDK is not "already pinned": the
+// manager must run to repair it.
+func TestSideEffectsDanglingSDKLinkStillRunsTheManager(t *testing.T) {
+	home := t.TempDir()
+	scope := sdkScope(t, map[string]string{".fvmrc": `{"flutter": "3.24.0"}`}, nil, nil)
+	root := filepath.Join(scope, "root-app")
+	if err := os.MkdirAll(filepath.Join(root, ".fvm"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(t.TempDir(), "deleted-sdk"), filepath.Join(root, ".fvm", "flutter_sdk")); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, root, "add", ".fvm/flutter_sdk")
+	runGit(t, root, "commit", "-m", "dangling sdk link")
+	runGit(t, root, "push", "origin", "main")
+	tc := newFakeToolchain(t, 0)
+
+	createWithPackage(t, home, scope, tc.env(home)).requireCode(t, 0)
+
+	if got := sdkCalls(t, tc); len(got) != 1 {
+		t.Fatalf("a dangling manager link must not count as pinned; the manager must run, got %q", got)
+	}
+}

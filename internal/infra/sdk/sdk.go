@@ -83,7 +83,9 @@ func (g *Gateway) AlreadyConfigured(worktreePath string, manager domain.SDKManag
 	default:
 		return false
 	}
-	_, err = os.Lstat(link)
+	// Stat follows the link: a dangling link (its SDK was deleted) does not
+	// count as pinned, so the manager runs and repairs it.
+	_, err = os.Stat(link)
 	return err == nil
 }
 
