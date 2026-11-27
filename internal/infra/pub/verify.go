@@ -45,7 +45,7 @@ func (g *Gateway) RunPub(ctx context.Context, dir string, tool domain.PubTool, a
 
 	cmd := exec.CommandContext(ctx, command, args...)
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	cmd.Env = nonInteractiveEnv(os.Environ())
 	configureProcessGroup(cmd)
 	cmd.WaitDelay = 5 * time.Second
 	var out tailBuffer
@@ -66,4 +66,29 @@ func (g *Gateway) RunPub(ctx context.Context, dir string, tool domain.PubTool, a
 		result.Err = errors.New(command + " was not found in PATH")
 	}
 	return result
+}
+
+// nonInteractiveEnv makes git fail instead of waiting for input: no HTTPS
+// credential prompt, and ssh in batch mode (no passphrase or host-key
+// prompt). A GIT_SSH_COMMAND the user already set is kept and only gains
+// -o BatchMode=yes.
+func nonInteractiveEnv(base []string) []string {
+	env := make([]string, 0, len(base)+2)
+	sshCmd := "ssh"
+	for _, kv := range base {
+		switch {
+		case strings.HasPrefix(kv, "GIT_TERMINAL_PROMPT="):
+			continue
+		case strings.HasPrefix(kv, "GIT_SSH_COMMAND="):
+			if v := strings.TrimSpace(strings.TrimPrefix(kv, "GIT_SSH_COMMAND=")); v != "" {
+				sshCmd = v
+			}
+			continue
+		}
+		env = append(env, kv)
+	}
+	if !strings.Contains(sshCmd, "BatchMode") {
+		sshCmd += " -o BatchMode=yes"
+	}
+	return append(env, "GIT_TERMINAL_PROMPT=0", "GIT_SSH_COMMAND="+sshCmd)
 }
