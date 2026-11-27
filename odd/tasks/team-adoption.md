@@ -14,9 +14,10 @@ Branch: `feat/team-adoption` (stacked on `feat/cleanup-flow`) · Delivery: no pu
 
 | ID | Specs | Route | Status | Commit |
 | --- | --- | --- | --- | --- |
-| T1 | S1, S2 | delegated writer A (parallel; app/config/cmd/mcp, new integration test files only) | in progress | — |
-| T2 | S3, S4 | delegated writer B (parallel; .github/workflows, scripts, existing integration test build tags/skips, docs/MIGRATION.md, CONTRIBUTING.md) | in progress | — |
+| T1 | S1, S2 | delegated writer A (parallel; app/config/cmd/mcp, new integration test files only) | done | 590af6e |
+| T2 | S3, S4 | delegated writer B (parallel; .github/workflows, scripts, existing integration test build tags/skips, docs/MIGRATION.md, CONTRIBUTING.md) | done | e4d3922 |
 
 ## Log
 
 - L1 (2026-11-27, user): "Bloque 3".
+- L2 T1 (590af6e): ConfigResolver in internal/app/project_config.go; 27 new e2e tests (RED on a base copy → GREEN, real-dart git-ref verify ran). T2 (e4d3922): jobs tests (unchanged), lint, version-contract, windows-build, tests-macos, tests-windows (continue-on-error until first green); 6 integration files build on Windows, the rest `!windows` with reasons. Parent: added verify_remote to the two tool-list contract tests (17→18); suite green in both locales; GOOS=windows/darwin vet and Windows test compile ok. Unverified until CI runs: macOS/Windows jobs; wizard project defaults have no interactive e2e.
