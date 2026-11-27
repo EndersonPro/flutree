@@ -51,7 +51,7 @@ type configRunner interface {
 }
 
 // MCPServices holds all application-layer service interfaces that MCP tool
-// handlers invoke. All interface fields must be non-nil; BuildServer returns
+// handlers invoke. All interface fields must be non-nil (except Project, which is optional); BuildServer returns
 // an error listing every nil field so callers get an explicit failure rather
 // than an opaque panic at call time. withPanicRecovery remains as a last resort.
 //
@@ -69,6 +69,15 @@ type MCPServices struct {
 	Inspect  inspectRunner
 	Doctor   doctorRunner
 	Prune    pruneRunner
+	// Project reads the root repository's .flutree.yaml so plan_create and
+	// create_workspace can tell which inputs the file already provides. Optional:
+	// without it every input is required as before.
+	Project projectConfigReader
+}
+
+// projectConfigReader reads a repository's .flutree.yaml (nil when absent).
+type projectConfigReader interface {
+	LoadProjectConfig(repoRoot string) (*domain.ProjectConfig, error)
 }
 
 // BuildServer constructs and returns a fully registered MCP server, or an

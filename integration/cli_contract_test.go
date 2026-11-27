@@ -1,5 +1,7 @@
 //go:build !windows
 
+// Not built on Windows: uses a PTY and sh fake scripts.
+
 package integration_test
 
 import (
@@ -18,24 +20,6 @@ import (
 
 	"github.com/creack/pty"
 )
-
-// buildCLI returns the flutree binary under test. It is compiled once per
-// test run and shared by every e2e test (see TestMain in e2e_helpers_test.go).
-func buildCLI(t *testing.T) string {
-	t.Helper()
-	cliBuild.once.Do(func() {
-		cmd := exec.Command("go", "build", "-o", filepath.Join(cliBuild.dir, "flutree"), "./cmd/flutree")
-		cmd.Dir = projectRoot(t)
-		if out, err := cmd.CombinedOutput(); err != nil {
-			cliBuild.err = err
-			cliBuild.out = string(out)
-		}
-	})
-	if cliBuild.err != nil {
-		t.Fatalf("build failed: %v\n%s", cliBuild.err, cliBuild.out)
-	}
-	return filepath.Join(cliBuild.dir, "flutree")
-}
 
 type runResult struct {
 	code   int
@@ -172,53 +156,6 @@ func runCLIWithPTY(t *testing.T, bin, cwd string, env []string, scriptedInputs [
 	}
 
 	return runResult{code: 0, stdout: output}
-}
-
-func runGit(t *testing.T, cwd string, args ...string) string {
-	t.Helper()
-	cmd := exec.Command("git", args...)
-	cmd.Dir = cwd
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("git %v failed: %v\n%s", args, err, string(out))
-	}
-	return string(out)
-}
-
-func initRepo(t *testing.T, path string) {
-	t.Helper()
-	initRepoWithPackageName(t, path, "sample")
-}
-
-func initRepoWithPackageName(t *testing.T, path, packageName string) {
-	t.Helper()
-	if err := os.MkdirAll(path, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	runGit(t, path, "init")
-	runGit(t, path, "config", "user.email", "flutree@example.com")
-	runGit(t, path, "config", "user.name", "Flutree Tests")
-	if err := os.WriteFile(filepath.Join(path, "README.md"), []byte("seed\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(path, "pubspec.yaml"), []byte("name: "+packageName+"\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	runGit(t, path, "add", "README.md", "pubspec.yaml")
-	runGit(t, path, "commit", "-m", "init")
-	runGit(t, path, "checkout", "-B", "main")
-	remote := filepath.Join(t.TempDir(), "origin.git")
-	runGit(t, filepath.Dir(remote), "init", "--bare", remote)
-	runGit(t, path, "remote", "add", "origin", remote)
-	runGit(t, path, "push", "-u", "origin", "main")
-}
-
-func testEnv(home string) []string {
-	env := os.Environ()
-	env = append(env, "HOME="+home)
-	// Ensure terminal is wide enough for list table output in CI
-	env = append(env, "COLUMNS=200")
-	return env
 }
 
 func testEnvWithPath(home, pathValue string) []string {

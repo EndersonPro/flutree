@@ -140,6 +140,36 @@ func (s *ConfigService) Get(key string) (string, error) {
 	}
 }
 
+// GetWithSource is Get plus the layer that decided the value: the global
+// config when the key was set with `config set`, else the built-in default.
+func (s *ConfigService) GetWithSource(key string) (string, domain.ConfigSource, error) {
+	value, err := s.Get(key)
+	if err != nil {
+		return "", "", err
+	}
+	doc, err := s.config.Load()
+	if err != nil {
+		return "", "", err
+	}
+	set := false
+	switch strings.TrimSpace(key) {
+	case scopeRootKey:
+		set = strings.TrimSpace(doc.Scope.Root) != ""
+	case workspaceGenerateKey:
+		set = doc.Workspace.Generate != nil
+	case sdkManagerKey:
+		set = doc.SDK.Manager != ""
+	case staleDaysKey:
+		set = doc.Cleanup != nil && doc.Cleanup.StaleDays > 0
+	case updateLocalBaseKey:
+		set = doc.Sync != nil && doc.Sync.UpdateLocalBase != ""
+	}
+	if set {
+		return value, domain.ConfigSourceGlobal, nil
+	}
+	return value, domain.ConfigSourceDefault, nil
+}
+
 // UpdateLocalBase returns sync.update_local_base: whether a sync with origin
 // also fast-forwards the local base branch (ask | always | never, default ask).
 func (s *ConfigService) UpdateLocalBase() (string, error) {

@@ -53,8 +53,46 @@ func RenderCreateDryPlan(plan domain.CreateDryPlan) {
 		b.WriteString(uiBodyStyle.Render(filesTable))
 		b.WriteString("\n")
 	}
+	if line := configSourcesLine(plan.ConfigFile, plan.ConfigSources); line != "" {
+		b.WriteString(uiIconStyle.Render("⚙") + uiMutedStyle.Render(line))
+		b.WriteString("\n")
+	}
 	b.WriteString(safetyMsg)
 	fmt.Println(b.String())
+}
+
+// configSourcesLine is the one-line summary of which layer decided each value,
+// shown only when the root repository has a .flutree.yaml.
+func configSourcesLine(file string, sources domain.ConfigSources) string {
+	if file == "" || len(sources) == 0 {
+		return ""
+	}
+	groups := []struct {
+		source domain.ConfigSource
+		label  string
+	}{
+		{domain.ConfigSourceFlag, "flags"},
+		{domain.ConfigSourceProject, domain.ProjectConfigFileName},
+		{domain.ConfigSourceGlobal, "global config"},
+	}
+	parts := []string{}
+	for _, g := range groups {
+		keys := []string{}
+		for key, source := range sources {
+			if source == g.source {
+				keys = append(keys, key)
+			}
+		}
+		if len(keys) == 0 {
+			continue
+		}
+		sort.Strings(keys)
+		parts = append(parts, g.label+": "+strings.Join(keys, ", "))
+	}
+	if len(parts) == 0 {
+		return "Config " + file + " found; every value is a default."
+	}
+	return "Config decided by " + strings.Join(parts, "; ") + " (" + file + ")."
 }
 
 func RenderCreateSuccess(result domain.CreateResult) {

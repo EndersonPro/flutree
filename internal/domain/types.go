@@ -485,6 +485,10 @@ type CreateInput struct {
 	GenerateWorkspace bool
 	Yes               bool
 	NonInteractive    bool
+	// RequirePackageBase makes a package without a base branch (from
+	// PackageBaseBranch or .flutree.yaml) an input error instead of a prompt
+	// or the default. Agents set it: they must ask the user, never guess.
+	RequirePackageBase bool
 }
 
 type PlannedWorktree struct {
@@ -525,6 +529,17 @@ type CreateDryPlan struct {
 	PackageOverrides []PackageOverridePlan
 	WorkspacePath    string
 	WorkspaceFolders []string
+	// ConfigFile is the .flutree.yaml that took part in the plan ("" when the
+	// root repository has none). ConfigSources says which layer decided each
+	// value and is empty without a file; ConfigWarnings are its non-fatal
+	// findings (unknown keys).
+	ConfigFile     string
+	ConfigSources  ConfigSources
+	ConfigWarnings []string
+	// SDKManager and UpdateLocalBase are the settings resolved for Apply
+	// (project file over global config); empty means "read the global config".
+	SDKManager      SDKManager
+	UpdateLocalBase string
 }
 
 type CreateApplyOptions struct {
@@ -549,6 +564,11 @@ type CreateResult struct {
 	// LocalBaseUpdates reports the local base branches offered a fast-forward
 	// after a sync with origin.
 	LocalBaseUpdates []LocalBaseUpdate `json:"local_base_updates,omitempty"`
+	// ConfigSources says which layer decided each value; present only when the
+	// root repository has a .flutree.yaml.
+	ConfigSources ConfigSources `json:"config_sources,omitempty"`
+	// ConfigWarnings are the non-fatal findings of .flutree.yaml (unknown keys).
+	ConfigWarnings []string `json:"config_warnings,omitempty"`
 }
 
 type AddRepoSyncPolicy string
@@ -587,6 +607,11 @@ type AddRepoResult struct {
 	// LocalBaseUpdates reports the local base branches offered a fast-forward
 	// after a sync with origin.
 	LocalBaseUpdates []LocalBaseUpdate `json:"local_base_updates,omitempty"`
+	// ConfigSources says which layer decided each value; present only when the
+	// root repository has a .flutree.yaml.
+	ConfigSources ConfigSources `json:"config_sources,omitempty"`
+	// ConfigWarnings are the non-fatal findings of .flutree.yaml (unknown keys).
+	ConfigWarnings []string `json:"config_warnings,omitempty"`
 }
 
 type UpdateInput struct {

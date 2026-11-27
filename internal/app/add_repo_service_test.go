@@ -816,7 +816,7 @@ func TestResolvePackageBranchingUsesRepoRootFallbackKeys(t *testing.T) {
 		PackageBranchSource: map[string]string{"/tmp/core": "feature/core"},
 		PackageBaseBranch:   map[string]string{"/tmp/core": "release/1.0"},
 		NonInteractive:      true,
-	}, repo, "feature/login", false)
+	}, repo, "feature/login", false, nil)
 	if err != nil {
 		t.Fatalf("expected success, got=%v", err)
 	}

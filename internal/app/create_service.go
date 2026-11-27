@@ -19,6 +19,16 @@ type CreateService struct {
 	sdkPref  func() (domain.SDKManager, error)
 	// localBasePolicy reads sync.update_local_base; nil disables the update.
 	localBasePolicy func() (string, error)
+	// resolver layers .flutree.yaml between the flags and the global config;
+	// nil means "no project config" (the previous behavior).
+	resolver *ConfigResolver
+}
+
+// WithProjectConfig makes the service read the root repository's
+// .flutree.yaml. The resolver owns the precedence rules.
+func (s *CreateService) WithProjectConfig(resolver *ConfigResolver) *CreateService {
+	s.resolver = resolver
+	return s
 }
 
 // WithLocalBasePolicy enables the offer to fast-forward the local base branch
@@ -42,12 +52,6 @@ func NewCreateService(git GitPort, registry RegistryPort, prompt PromptPort) *Cr
 
 func (s *CreateService) BuildDryPlan(input domain.CreateInput) (domain.CreateDryPlan, error) {
 	normalizedName := normalizeWorktreeName(input.Name)
-	rootBranchInput := strings.TrimSpace(input.Branch)
-	if rootBranchInput == "" {
-		rootBranchInput = defaultBranchFor(normalizedName)
-	}
-	rootBranch := normalizeBranchName(rootBranchInput)
-	baseBranch := normalizeBranchName(input.BaseBranch)
 
 	// An explicit candidate set (chosen in the wizard) replaces discovery.
 	repos := dedupRepos(input.Repos)
@@ -72,6 +76,36 @@ func (s *CreateService) BuildDryPlan(input domain.CreateInput) (domain.CreateDry
 	if err != nil {
 		return domain.CreateDryPlan{}, err
 	}
+
+	// Flags > .flutree.yaml > global config > defaults, decided in one place.
+	settings := ResolvedSettings{Branch: strings.TrimSpace(input.Branch), BaseBranch: input.BaseBranch, RootFiles: input.RootFiles}
+	if s.resolver != nil {
+		settings, err = s.resolver.ResolveCreate(rootRepo, input)
+		if err != nil {
+			return domain.CreateDryPlan{}, err
+		}
+	}
+	rootBranchInput := settings.Branch
+	if rootBranchInput == "" {
+		rootBranchInput = defaultBranchFor(normalizedName)
+	}
+	rootBranch := normalizeBranchName(rootBranchInput)
+	baseBranch := normalizeBranchName(settings.BaseBranch)
+
+	// The file's default packages apply only without an explicit selection.
+	if len(packageSelectors) == 0 && !input.NoPackage && len(settings.PackageSelectors) > 0 {
+		var fileSelectors []string
+		repos, fileSelectors, _ = withPathRepos(s.git, repos, settings.PackageSelectors)
+		for i, sel := range fileSelectors {
+			if _, ok := findRepoBySelector(repos, sel); !ok {
+				return domain.CreateDryPlan{}, domain.NewError(domain.CategoryInput, 2,
+					"Unknown package '"+settings.PackageSelectors[i]+"' in "+settings.ConfigFile()+" (key 'packages').",
+					"Use a discovered repository name, package name or path, or remove it from the file.", nil)
+			}
+		}
+		packageSelectors = fileSelectors
+	}
+	filePackageBase := normalizeAssignmentKeys(s.git, repos, settings.PackageBase)
 
 	packages := []domain.DiscoveredFlutterRepo{}
 	if !input.NoPackage {
@@ -107,6 +141,14 @@ func (s *CreateService) BuildDryPlan(input domain.CreateInput) (domain.CreateDry
 			pkgBase, ok = packageBase[pkg.RepoRoot]
 		}
 		if !ok {
+			pkgBase, ok = lookupPackageBase(filePackageBase, pkg)
+		}
+		if !ok && input.RequirePackageBase {
+			return domain.CreateDryPlan{}, domain.NewError(domain.CategoryInput, 2,
+				"Missing base branch for package '"+pkg.Name+"'.",
+				"Ask the user for the base branch of '"+pkg.Name+"' and pass it in package_base as {\""+pkg.Name+"\": \"<branch>\"}.", nil)
+		}
+		if !ok {
 			pkgBase, err = s.prompt.AskText(
 				"Base branch for package '"+pkg.Name+"'",
 				"develop",
@@ -125,6 +167,9 @@ func (s *CreateService) BuildDryPlan(input domain.CreateInput) (domain.CreateDry
 		})
 	}
 	sort.Slice(packagePlans, func(i, j int) bool { return packagePlans[i].Repo.Name < packagePlans[j].Repo.Name })
+	for _, pkg := range packages {
+		markPackageBaseSource(settings.Sources, pkg, packageBase, filePackageBase)
+	}
 
 	// Fail before any side effect when a package base branch is missing.
 	for _, plan := range packagePlans {
@@ -167,12 +212,17 @@ func (s *CreateService) BuildDryPlan(input domain.CreateInput) (domain.CreateDry
 		ContainerPath:    container,
 		Root:             rootPlan,
 		Packages:         packagePlans,
-		RootFiles:        mergeRootFilePatterns(input.RootFiles),
+		RootFiles:        mergeRootFilePatterns(settings.RootFiles),
 		OverridePath:     overridePath,
 		OverrideContent:  overrideContent,
 		PackageOverrides: packageOverridePlans,
 		WorkspacePath:    workspacePath,
 		WorkspaceFolders: workspaceFolders,
+		ConfigFile:       settings.ConfigFile(),
+		ConfigSources:    settings.Sources,
+		ConfigWarnings:   settings.Warnings(),
+		SDKManager:       settings.SDKManager,
+		UpdateLocalBase:  settings.UpdateLocalBase,
 	}, nil
 }
 
@@ -326,10 +376,19 @@ func (s *CreateService) Apply(plan domain.CreateDryPlan, options domain.CreateAp
 		selected = append(selected, pkg.Repo.PackageName)
 		targets = append(targets, sdkTarget{repo: pkg.Repo.Name, path: pkg.Path, sourceRoot: pkg.Repo.RepoRoot, owned: ownedFiles(pkg.Repo.RepoRoot, plan.RootFiles)})
 	}
-	sdkResults := setupSDKs(s.sdk, s.git, s.sdkPref, targets)
+	sdkPref, basePolicy := s.sdkPref, s.localBasePolicy
+	if plan.SDKManager != "" {
+		manager := plan.SDKManager
+		sdkPref = func() (domain.SDKManager, error) { return manager, nil }
+	}
+	if plan.UpdateLocalBase != "" {
+		policy := plan.UpdateLocalBase
+		basePolicy = func() (string, error) { return policy, nil }
+	}
+	sdkResults := setupSDKs(s.sdk, s.git, sdkPref, targets)
 	// Moving a local branch is the last step, once the workspace exists: a
 	// failed create never touches it.
-	localBase := updateLocalBases(s.git, s.localBasePolicy, options.ConfirmLocalBaseUpdate, synced)
+	localBase := updateLocalBases(s.git, basePolicy, options.ConfirmLocalBaseUpdate, synced)
 	return domain.CreateResult{
 		Record:           rootRecord,
 		NextStep:         "cd " + plan.Root.Path,
@@ -339,6 +398,8 @@ func (s *CreateService) Apply(plan domain.CreateDryPlan, options domain.CreateAp
 		PackageOverrides: packageOverrideResults,
 		PostCreateDirty:  postCreateDirty(s.git, targets),
 		LocalBaseUpdates: localBase,
+		ConfigSources:    plan.ConfigSources,
+		ConfigWarnings:   plan.ConfigWarnings,
 	}, nil
 }
 

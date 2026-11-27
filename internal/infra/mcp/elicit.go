@@ -251,18 +251,22 @@ func elicitCreateInputs(ctx context.Context, svc MCPServices, req mcplib.CallToo
 	args := copyArguments(req)
 	scope := createScope(svc, req, rootRepo)
 
+	// What the root's .flutree.yaml already decides is not asked again.
+	project := projectConfigFor(svc, scope, rootRepo)
 	baseBranch := strings.TrimSpace(req.GetString("base_branch", ""))
 	_, packagesGiven := args["packages"]
 	packages := req.GetStringSlice("packages", nil)
+	fileBase := project != nil && project.BaseBranch != ""
+	filePackages := project != nil && len(project.Packages) > 0
 
 	// Form 1: root base branch and package list.
 	props := map[string]any{}
 	var required []string
-	if baseBranch == "" {
+	if baseBranch == "" && !fileBase {
 		props["base_branch"] = branchSchema(svc, scope, rootRepo, "Base branch for the root worktree of '"+name+"'")
 		required = append(required, "base_branch")
 	}
-	if !packagesGiven {
+	if !packagesGiven && !filePackages {
 		if options := packageCandidates(svc, scope, rootRepo); len(options) > 0 {
 			props["packages"] = map[string]any{
 				"type":        "array",
@@ -302,8 +306,12 @@ func elicitCreateInputs(ctx context.Context, svc MCPServices, req mcplib.CallToo
 	pkgProps := map[string]any{}
 	var pkgRequired []string
 	fieldToPackage := map[string]string{}
-	for _, pkg := range packages {
-		if hasPackageBase(packageBase, pkg) {
+	needsBase := packages
+	if !packagesGiven && filePackages {
+		needsBase = project.Packages
+	}
+	for _, pkg := range needsBase {
+		if hasPackageBase(packageBase, pkg) || (project != nil && hasPackageBase(project.PackageBase, pkg)) {
 			continue
 		}
 		field := filepath.Base(filepath.Clean(pkg))

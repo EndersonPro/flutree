@@ -32,6 +32,9 @@ RECOMMENDED FLOW
 9. Cleanup: prune reports the workspaces that are merged, broken, missing or stale, with size, age and what removal would lose (read-only). prune(apply=true) removes the safe ones, plus any the user names in select, only after the user confirms (it always asks when the client can elicit; otherwise confirm=true after you asked). It never deletes branches.
 10. Health: doctor reports registry vs disk, broken or prunable worktrees, missing source clones, merged branches, dirty worktrees, disk size and the MCP binary. It is read-only; doctor(fix=true) lists the safe repairs (drop registry entries whose folder is gone, removes the git worktree metadata of flutree worktrees whose folder is gone) and applies them only after the user confirms.
 
+PROJECT CONFIG (.flutree.yaml)
+- A root repository may commit a .flutree.yaml with project defaults: packages, base_branch, package_base, branch_template (for example feature/{name}), copy_root_files, sdk.manager and sync.update_local_base. Precedence: explicit tool arguments > .flutree.yaml > global config (get_config) > built-in defaults. plan_create fills what you omit from the file, does not ask the user again for what the file decides, and reports config_sources ({setting: flag|project|global|default}) plus config_file; unknown keys come back in notes.
+
 ASKING THE USER
 - If the client supports elicitation, plan_create and create_workspace ask the user directly for a missing base_branch, the packages (when you omit the argument) and each package's base branch, and create_workspace, complete_worktree and force=true on pubget ask a yes/no question before acting. A decline or cancel comes back as a normal result with status declined_by_user or cancelled_by_user and user_declined=true: nothing was executed, so do not retry on your own.
 - If the client cannot elicit, the same tools return a normal result with needs_user_input=true, a questions list (field, prompt, type, options) and an instruction, and execute nothing. Ask the user those questions and call the tool again with the answers or confirm=true.
@@ -126,6 +129,15 @@ dependency_overrides:
   first), ` + "`fvm`" + `, ` + "`puro`" + ` or ` + "`none`" + `. Failures are reported in ` + "`sdk_setup`" + ` and never undo the workspace.
 - Registry: ` + "`~/Documents/worktrees/.worktrees_registry.json`" + `. Package worktrees are
   stored as ` + "`<name>__pkg__<repo>`" + ` records but are folded into their workspace by the tools.
+
+## Project config (.flutree.yaml)
+
+A root repository may commit a ` + "`.flutree.yaml`" + ` with project defaults: ` + "`packages`" + `, ` + "`base_branch`" + `,
+` + "`package_base`" + `, ` + "`branch_template`" + ` (for example ` + "`feature/{name}`" + `), ` + "`copy_root_files`" + `, ` + "`sdk.manager`" + `
+and ` + "`sync.update_local_base`" + `. Precedence: explicit arguments > ` + "`.flutree.yaml`" + ` > global config
+(the table below) > built-in defaults. ` + "`plan_create`" + ` and ` + "`create_workspace`" + ` fill what you omit
+from the file and report ` + "`config_file`" + ` and ` + "`config_sources`" + ` (` + "`flag`" + `, ` + "`project`" + `, ` + "`global`" + ` or
+` + "`default`" + ` per setting).
 
 ## Configuration
 

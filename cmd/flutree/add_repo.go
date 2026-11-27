@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/EndersonPro/flutree/internal/app"
@@ -72,9 +73,11 @@ func runAddRepo(cmd *cobra.Command, workspaceName string, opts *addRepoOptions) 
 
 	repos := opts.repos
 	nonInteractive := opts.nonInteractive
+	configService := app.NewConfigService(infraConfig.NewDefault())
 	service := app.NewAddRepoService(&infraGit.Gateway{}, registry.NewDefault(), prompt.New()).
-		WithSDK(&infraSDK.Gateway{}, app.NewConfigService(infraConfig.NewDefault()).SDKManager).
-		WithLocalBasePolicy(app.NewConfigService(infraConfig.NewDefault()).UpdateLocalBase)
+		WithSDK(&infraSDK.Gateway{}, configService.SDKManager).
+		WithLocalBasePolicy(configService.UpdateLocalBase).
+		WithProjectConfig(app.NewConfigResolver(infraConfig.ProjectLoader{}, configService))
 	// sync.update_local_base=ask can only be asked in a terminal run.
 	askable := ui.SupportsInteractiveWizard() && !nonInteractive
 	if ui.SupportsInteractiveWizard() && !nonInteractive && len(repos) == 0 {
@@ -130,6 +133,9 @@ func runAddRepo(cmd *cobra.Command, workspaceName string, opts *addRepoOptions) 
 	result, err := service.Run(input)
 	if err != nil {
 		return err
+	}
+	for _, warning := range result.ConfigWarnings {
+		fmt.Fprintf(cmd.ErrOrStderr(), "[warning] %s\n", warning)
 	}
 	if jsonOutput(cmd) {
 		printJSON(cmd.OutOrStdout(), result)
