@@ -14,9 +14,12 @@ Branch: `feat/trustworthy-state` (from main @ 2.1.0) · Delivery: one PR per rel
 
 | ID | Specs | Route | Status | Commit |
 | --- | --- | --- | --- | --- |
-| T1 | S1–S4 | delegated writer A (parallel; app/git/registry/mcp tools/cmd status+doctor) | in progress | — |
-| T2 | S5 | delegated writer B (parallel; mcpinstall + cmd mcp_install/mcp_doctor) | in progress | — |
+| T1 | S1–S4 | delegated writer A (parallel; app/git/registry/mcp tools/cmd status+doctor) | done | c84ff52 |
+| T2 | S5 | delegated writer B (parallel; mcpinstall + cmd mcp_install/mcp_doctor) + follow-up writer (SetCommand) | done | 70f1e5f |
 
 ## Log
 
 - L1 (2026-11-27, user): pasted the "make flutree production-ready for a multi-repo Flutter team" prompt (S1–S6), asked for an opinion; parent verified claims (RemoteBranchExists and EvalSymlinks confirmed; no `create --sync-with-remote` flag and no `status` CLI command exist; "registry reports all active" needs reproduction) and proposed release blocks. User: "Empieza directamente".
+- L2 Reproduction (writer A, base binary): with source clones deleted, `list`/`list --json`/MCP `list_worktrees` said `missing` while every folder existed, and `workspace_status`/`flutree://workspace/{name}` said `active`; with a package folder deleted, `list` said `active` (git still listed it as prunable). The raw registry always says `active` and is left as a store.
+- L3 T2 (70f1e5f): stable path resolution (PATH entry unresolved → unresolved executable → known shims), `mcp doctor` versioned-path warning and `--fix`. Parent found `--fix` replaced the whole entry (lost env/cwd/timeout); follow-up writer added `Client.SetCommand` (only the command changes), RED→GREEN for Cursor, OpenCode v2/legacy, Codex.
+- L4 T1 (c84ff52): RED 30 tests on a base copy → GREEN; writer edited outside its surface (cmd/flutree/mcp.go Doctor wiring; tools-list contract tests 15→16; one ahead/behind test now pushes the base). Parent reverted an unrequested JSON change: fetch-failure category went git→precondition; restored `git`/exit 1 and distinguished cases by message. Suite green in both locales, Windows build ok, e2e gate ok.
