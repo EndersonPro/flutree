@@ -60,6 +60,8 @@ Project config (`.flutree.yaml`)
 - With a file present the dry plan prints which layer decided each value and `--json` adds `config_sources` and `config_file`. Unknown keys warn; an invalid value exits `2` naming the file and key.
 - `flutree config get <key> --project <root>` prints the effective value and its source.
 
+`flutree verify-remote WORKSPACE [--analyze]`
+- Runs `pub get` (and with `--analyze` the analyzer) in a temporary copy of the root worktree without `pubspec_overrides.yaml`, to see whether the code resolves against the git refs CI will use. See the `verify-remote` section below.
 
 `flutree config set scope.root PATH` / `flutree config get scope.root`
 - Persists and reads the default discovery scope root.
@@ -248,6 +250,21 @@ Examples:
 ```bash
 flutree pubget auth-fix
 flutree pubget auth-fix --force
+```
+
+## verify-remote
+
+`flutree verify-remote <workspace> [--analyze] [--json]`
+
+- Copies the root worktree's source tree to a temporary directory outside the workspace (without `.git`, `.dart_tool`, `build` and `pubspec_overrides.yaml`), runs `pub get` there with the same tool detection as `pubget` (flutter or dart) and, with `--analyze`, `flutter analyze` / `dart analyze`. The copy is removed always, also on failure and on Ctrl-C.
+- Never modifies the workspace: `git status --porcelain` and every `pubspec_overrides.yaml` are compared before and after and the report says so.
+- Path dependencies that point outside the repository resolve against the copy's location, so they are reported as warnings and not rewritten.
+- Needs the network and git credentials for git dependencies; git terminal prompts are disabled. Network and credential failures are named in the step (`kind`), URL credentials are redacted.
+- Exit `0` when every step passes, `1` otherwise. `--json` prints schema `flutree.verify_remote/v1`.
+
+```bash
+flutree verify-remote auth-fix
+flutree verify-remote auth-fix --analyze --json
 ```
 
 ## Exit and Error Behavior

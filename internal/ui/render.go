@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"sort"
 	"strings"
@@ -435,4 +436,59 @@ func aheadBehindCell(wt domain.WorktreeStatus) string {
 		cell += " vs " + wt.ComparedTo
 	}
 	return cell
+}
+
+// RenderVerifyRemote prints the verify-remote report: one block per step with
+// its status and the tail of the tool output, the path-dependency warnings and
+// the proof that the workspace was left untouched.
+func RenderVerifyRemote(w io.Writer, result domain.VerifyRemoteResult) {
+	fmt.Fprintf(w, "verify-remote %s (root: %s)\n", result.Workspace, result.Root)
+	labels := map[string]string{
+		domain.VerifyStatusPassed:  "[OK]  ",
+		domain.VerifyStatusFailed:  "[FAIL]",
+		domain.VerifyStatusSkipped: "[SKIP]",
+	}
+	for _, step := range result.Steps {
+		line := labels[step.Status] + " " + step.Name
+		if step.Command != "" {
+			line += ": " + step.Command
+		}
+		if step.ExitCode != nil && *step.ExitCode != 0 {
+			line += fmt.Sprintf(" (exit %d)", *step.ExitCode)
+		}
+		fmt.Fprintln(w, line)
+		if step.Message != "" {
+			fmt.Fprintf(w, "       %s\n", step.Message)
+		}
+		if step.Status == domain.VerifyStatusFailed && step.OutputTail != "" {
+			prefix := "       | "
+			if step.OutputTruncated {
+				fmt.Fprintf(w, "%s(output truncated to its tail)\n", prefix)
+			}
+			for _, outLine := range strings.Split(step.OutputTail, "\n") {
+				fmt.Fprintf(w, "%s%s\n", prefix, outLine)
+			}
+		}
+	}
+	for _, warning := range result.Warnings {
+		fmt.Fprintf(w, "[WARN] %s\n", warning)
+	}
+	if result.Worktree.Unchanged {
+		fmt.Fprintf(w, "Workspace unchanged: git status and pubspec_overrides.yaml are identical before and after (%d worktree(s) checked).\n", len(result.Worktree.Checked))
+	} else {
+		fmt.Fprintln(w, "[FAIL] Workspace CHANGED while verifying:")
+		for _, diff := range result.Worktree.Differences {
+			fmt.Fprintf(w, "       %s\n", diff)
+		}
+	}
+	if result.TempDirRemoved {
+		fmt.Fprintln(w, "Temporary copy removed.")
+	} else if result.TempDir != "" {
+		fmt.Fprintf(w, "[WARN] Temporary copy NOT removed: %s\n", result.TempDir)
+	}
+	if result.OK {
+		fmt.Fprintln(w, "Result: the workspace resolves without its local overrides.")
+	} else {
+		fmt.Fprintln(w, "Result: FAILED.")
+	}
 }

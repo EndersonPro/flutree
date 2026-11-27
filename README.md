@@ -295,6 +295,7 @@ Detection never makes network calls: a client counts as present when its binary 
 | `complete_worktree` | Remove a workspace's worktrees (branches stay unless `delete_merged_branches=true`, which deletes the merged ones with `git branch -d`). Always asks the user first. |
 | `prune` | Report the workspaces that are merged, broken, missing or stale, with size, age and what removal would lose. Read-only; `apply=true` removes the safe ones (plus any named in `select`) after confirmation. Branches are never deleted. |
 | `pubget` | Run `pub get` across the packages of a workspace. |
+| `verify_remote` | Check that a workspace resolves (and with `analyze=true` compiles) without its local overrides, in a temporary copy. Read-only for the workspace, but it runs network commands and needs git credentials. |
 | `clean_worktree` | Clean the managed worktree that contains the server's working directory. |
 | `get_config` | Read `scope.root`, `workspace.generate`, `sdk.manager`, `cleanup.stale_days` or `sync.update_local_base`. |
 | `set_config` | Write one of those config keys. |
@@ -638,6 +639,33 @@ flutree pubget <name> [flags]
 ```bash
 flutree pubget feature-login
 flutree pubget feature-login --force
+```
+
+### verify-remote
+
+Checks that a workspace resolves, and optionally compiles, the way CI will: without the local `pubspec_overrides.yaml` files.
+
+```
+flutree verify-remote <workspace> [--analyze] [--json]
+```
+
+| Flag | Type | Default | Description |
+|------|------|---------|-------------|
+| `--analyze` | bool | `false` | Also run `flutter analyze` / `dart analyze` after `pub get` succeeds |
+
+How it works:
+
+- It copies the root worktree's source tree to a temporary directory **outside the workspace** (without `.git`, `.dart_tool`, `build` and `pubspec_overrides.yaml`; a `pubspec.lock` is the committed one), runs `pub get` there (`flutter` or `dart`, detected from the pubspec) and, with `--analyze`, the analyzer, then removes the copy. The copy is removed also when a step fails and on Ctrl-C.
+- Without `pubspec_overrides.yaml`, git, hosted and path dependencies resolve as in CI, so you see whether the code works against the git refs your `pubspec.yaml` points at.
+- **Path dependencies that point outside the repository** (for example `path: ../sibling`) resolve against the copy's location, not against your checkout, so they will usually fail to resolve. They are reported as warnings and never rewritten.
+- It **never modifies the workspace**. `git status --porcelain` and the bytes of every `pubspec_overrides.yaml` are compared before and after, and the report says so.
+- It needs the network and your git credentials for git dependencies. Git terminal prompts are disabled, so a missing credential fails instead of waiting for input. Network and credential failures are named in the failed step (`kind`: `network` or `credentials`), and URLs in the output never show credentials.
+
+Output: per step (`copy`, `pub_get`, `analyze`) the status and a bounded tail of the tool output. Exit code `0` when every step passes, `1` otherwise. With `--json` it prints the `flutree.verify_remote/v1` document: `{schema, workspace, root, tool, analyze, ok, steps[{name, status, command, exit_code, output_tail, output_truncated, message, kind}], warnings[], temp_dir, temp_dir_removed, worktree{unchanged, checked[], differences[]}}`.
+
+```bash
+flutree verify-remote feature-login
+flutree verify-remote feature-login --analyze --json
 ```
 
 ### clean

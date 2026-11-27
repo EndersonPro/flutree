@@ -69,6 +69,8 @@ type MCPServices struct {
 	Inspect  inspectRunner
 	Doctor   doctorRunner
 	Prune    pruneRunner
+	// VerifyRemote runs the verify_remote tool.
+	VerifyRemote verifyRemoteRunner
 	// Project reads the root repository's .flutree.yaml so plan_create and
 	// create_workspace can tell which inputs the file already provides. Optional:
 	// without it every input is required as before.
@@ -115,6 +117,9 @@ func BuildServer(version string, services MCPServices) (*mcpserver.MCPServer, er
 	if services.Prune == nil {
 		nilFields = append(nilFields, "Prune")
 	}
+	if services.VerifyRemote == nil {
+		nilFields = append(nilFields, "VerifyRemote")
+	}
 	if len(nilFields) > 0 {
 		return nil, fmt.Errorf("BuildServer: nil service fields: %v", nilFields)
 	}
@@ -144,6 +149,7 @@ func BuildServer(version string, services MCPServices) (*mcpserver.MCPServer, er
 	s.AddTool(buildWorkspaceStatusTool(), makeWorkspaceStatusHandler(services))
 	s.AddTool(buildDoctorTool(), makeDoctorHandler(services))
 	s.AddTool(buildPruneTool(), makePruneHandler(services))
+	s.AddTool(buildVerifyRemoteTool(), makeVerifyRemoteHandler(services))
 
 	registerResources(s, services)
 	registerPrompts(s)

@@ -60,7 +60,8 @@ func newMCPServeCmd() *cobra.Command {
 				Doctor:   newDoctorService(),
 				Prune:    newPruneService(),
 
-				Project: infraConfig.ProjectLoader{},
+				VerifyRemote: app.NewVerifyRemoteService(registry.NewDefault(), &infraPub.Gateway{}, &infraGit.Gateway{}),
+				Project:      infraConfig.ProjectLoader{},
 			}
 			srv, err := infraMCP.BuildServer(displayVersion(), services)
 			if err != nil {

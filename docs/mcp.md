@@ -14,7 +14,7 @@ stdout is the JSON-RPC transport: `--json` is rejected and nothing else is writt
 | Resources | `flutree://guide`, `flutree://workspaces`, `flutree://config` and the template `flutree://workspace/{name}`. |
 | Prompts | `create_workspace_flow(name?, root_path?)`, `add_package_flow(workspace)`, `finish_workspace_flow(workspace)`. |
 | Elicitation | Asks the user directly when the client declares the `elicitation` capability; see [Asking the user](#asking-the-user). |
-| Tools | 17 tools: 9 original ones plus `discover_repos`, `inspect_repo`, `list_branches`, `plan_create`, `create_workspace`, `workspace_status`, `doctor`, `prune`. |
+| Tools | 18 tools: 9 original ones plus `discover_repos`, `inspect_repo`, `list_branches`, `plan_create`, `create_workspace`, `workspace_status`, `doctor`, `prune`, `verify_remote`. |
 
 Tool results are JSON in a text content block. The new tools also return the same object as
 `structuredContent`. Errors are tool results with `isError: true` and a JSON body
@@ -176,6 +176,16 @@ Health report and safe repairs.
 - Arguments: `fix` (bool, default false), `confirm` (bool).
 - Read-only by default. Result: `{schema: "flutree.doctor/v1", ok, summary: {ok, warn, err}, checks: [{id, title, status, items: [{status, subject?, message, path?, size_bytes?}]}], fixes: [{action, subject, description}]}`. Check ids: `registry_vs_disk`, `worktree_health`, `prunable_worktrees`, `source_repos`, `merged_branches`, `dirty_worktrees`, `disk_usage`, `mcp_binary`. It is a normal result even when `ok` is false.
 - `fix=true` applies the actions listed in `fixes` (`remove_registry_entry`: drop registry entries whose folder is gone; `remove_worktree_metadata`: remove the git worktree metadata of a flutree worktree whose folder is gone, leaving every other worktree of that repository untouched) and never deletes folders or branches. It uses the same confirmation as the other state-changing tools: a client that supports elicitation is asked yes/no, and any other client gets `needs_user_input: true` with `fixed: false` until the agent asks the user and calls again with `confirm=true`. After applying, the result is the new report plus `applied: [{action, subject, status, message?}]`.
+
+### verify_remote
+
+Checks that a workspace resolves, and optionally compiles, the way CI will, without its local `pubspec_overrides.yaml`.
+
+- Arguments: `name` (required), `analyze` (bool, default false).
+- **Read-only for the workspace, but it runs network commands** (git, hosted and path dependencies are fetched) and needs git credentials. It copies the root worktree's source tree to a temporary directory outside the workspace (without `.git`, `.dart_tool`, `build` and `pubspec_overrides.yaml`), runs `pub get` there (flutter or dart, auto-detected), with `analyze=true` the analyzer, and always removes the copy.
+- Result: `{schema: "flutree.verify_remote/v1", workspace, root, tool, analyze, ok, steps: [{name: copy|pub_get|analyze, status: passed|failed|skipped, command?, exit_code?, output_tail?, output_truncated?, message?, kind?: network|credentials|interrupted}], warnings?, temp_dir, temp_dir_removed, worktree: {unchanged, checked[], differences?}}`. `worktree.unchanged` proves that `git status --porcelain` and every `pubspec_overrides.yaml` are identical before and after. `ok: false` is a normal result: show the failed step's `output_tail` to the user. Credentials inside URLs are redacted.
+- Path dependencies that point outside the repository resolve against the copy's location; they are listed in `warnings` and not rewritten.
+- A workspace that is not registered is a `precondition` error.
 
 ### Existing tools
 

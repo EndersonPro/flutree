@@ -31,6 +31,7 @@ RECOMMENDED FLOW
 8. Later: add_repo adds repositories to an existing workspace; complete_worktree(name) removes the worktrees (the local branches stay; delete_merged_branches=true also deletes the ones merged into origin/<base> with git branch -d).
 9. Cleanup: prune reports the workspaces that are merged, broken, missing or stale, with size, age and what removal would lose (read-only). prune(apply=true) removes the safe ones, plus any the user names in select, only after the user confirms (it always asks when the client can elicit; otherwise confirm=true after you asked). It never deletes branches.
 10. Health: doctor reports registry vs disk, broken or prunable worktrees, missing source clones, merged branches, dirty worktrees, disk size and the MCP binary. It is read-only; doctor(fix=true) lists the safe repairs (drop registry entries whose folder is gone, removes the git worktree metadata of flutree worktrees whose folder is gone) and applies them only after the user confirms.
+11. Remote check: verify_remote(name, analyze?) copies the root worktree to a temporary folder without pubspec_overrides.yaml and runs pub get (and with analyze=true flutter/dart analyze) there, to see whether the code resolves against the git refs CI will use. It never changes the workspace (the result proves it) but it runs network commands and needs git credentials. ok=false is a normal result: show the failed step's output_tail.
 
 PROJECT CONFIG (.flutree.yaml)
 - A root repository may commit a .flutree.yaml with project defaults: packages, base_branch, package_base, branch_template (for example feature/{name}), copy_root_files, sdk.manager and sync.update_local_base. Precedence: explicit tool arguments > .flutree.yaml > global config (get_config) > built-in defaults. plan_create fills what you omit from the file, does not ask the user again for what the file decides, and reports config_sources ({setting: flag|project|global|default}) plus config_file; unknown keys come back in notes.
@@ -137,7 +138,7 @@ A root repository may commit a ` + "`.flutree.yaml`" + ` with project defaults: 
 and ` + "`sync.update_local_base`" + `. Precedence: explicit arguments > ` + "`.flutree.yaml`" + ` > global config
 (the table below) > built-in defaults. ` + "`plan_create`" + ` and ` + "`create_workspace`" + ` fill what you omit
 from the file and report ` + "`config_file`" + ` and ` + "`config_sources`" + ` (` + "`flag`" + `, ` + "`project`" + `, ` + "`global`" + ` or
-` + "`default`" + ` per setting).
+` + "`default`" + ` per setting). ` + "`verify_remote`" + ` checks a workspace against its remote refs.
 
 ## Configuration
 
@@ -155,7 +156,7 @@ from the file and report ` + "`config_file`" + ` and ` + "`config_sources`" + ` 
 3. **Ask the user**: name, root repo, packages, base branch of the root and of each package.
 4. ` + "`plan_create`" + ` (no side effects). Show the plan.
 5. After an explicit yes: ` + "`create_workspace`" + ` with ` + "`confirm: true`" + `.
-6. ` + "`workspace_status`" + ` and ` + "`pubget`" + `. ` + "`doctor`" + ` checks the overall health (read-only unless ` + "`fix: true`" + ` and the user confirms).
+6. ` + "`workspace_status`" + ` and ` + "`pubget`" + `. ` + "`verify_remote`" + ` checks (read-only, but it uses the network) that the workspace resolves without the local overrides, as CI will. ` + "`doctor`" + ` checks the overall health (read-only unless ` + "`fix: true`" + ` and the user confirms).
 7. ` + "`add_repo`" + ` to attach more repositories later.
 8. ` + "`complete_worktree`" + ` when the work is merged: removes the worktrees, keeps the local branches.
 
