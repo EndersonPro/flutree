@@ -249,9 +249,16 @@ func (g *Gateway) RemoveWorktree(repoRoot, path string, force bool) error {
 	return err
 }
 
-// PruneWorktrees removes git's metadata for worktrees whose directory no longer exists.
-func (g *Gateway) PruneWorktrees(repoRoot string) error {
-	_, err := g.run(repoRoot, "worktree", "prune")
+// RemoveWorktreeMetadata removes git's metadata of the single linked worktree
+// at worktreePath, whose folder must be gone. `git worktree remove --force`
+// accepts a registered worktree with a missing folder and touches no other
+// entry; only its exit code is used, so it does not depend on the locale.
+// The folder check keeps --force from ever deleting a worktree that exists.
+func (g *Gateway) RemoveWorktreeMetadata(repoRoot, worktreePath string) error {
+	if _, err := os.Lstat(worktreePath); err == nil {
+		return domain.NewError(domain.CategoryGit, 1, "Refusing to remove git metadata of a worktree whose folder exists.", worktreePath, nil)
+	}
+	_, err := g.run(repoRoot, "worktree", "remove", "--force", worktreePath)
 	return err
 }
 

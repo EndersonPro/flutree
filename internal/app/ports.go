@@ -13,8 +13,10 @@ type GitPort interface {
 	SyncBranchWithRemote(repoRoot, branch string) error
 	SyncBaseBranch(repoRoot, baseBranch string) (string, error)
 	RemoveWorktree(repoRoot, path string, force bool) error
-	// PruneWorktrees drops git metadata of worktrees whose directory is gone.
-	PruneWorktrees(repoRoot string) error
+	// RemoveWorktreeMetadata drops git's metadata of ONE linked worktree
+	// whose folder is gone. It refuses when the folder exists and never
+	// touches other worktrees (unlike a repository-wide prune).
+	RemoveWorktreeMetadata(repoRoot, worktreePath string) error
 	IsDirty(path string) (bool, error)
 	// EnsureLocalExclude adds pattern to the repository's local, never
 	// committed ignore file (.git/info/exclude) when it is not there yet.

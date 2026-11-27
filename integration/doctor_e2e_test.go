@@ -160,7 +160,7 @@ func TestDoctorReportsRegistryEntriesWithoutAFolder(t *testing.T) {
 		t.Errorf("the entry %s must be reported: %v", record, doctorItems(t, doc, "registry_vs_disk"))
 	}
 	fixes := fixActions(t, doc)
-	if !fixes["remove_registry_entry|"+record] || !fixes["git_worktree_prune|"+pkgSourceRepo(ws)] {
+	if !fixes["remove_registry_entry|"+record] || !fixes["remove_worktree_metadata|"+ws.pkgWTs["core-pkg"]] {
 		t.Errorf("the safe fixes must be listed: %v", fixes)
 	}
 }
@@ -227,8 +227,13 @@ func TestDoctorReportsPrunableWorktreeEntriesPerSourceRepo(t *testing.T) {
 	if item == nil || realPath(t, filepath.Dir(item["path"].(string))) != realPath(t, filepath.Dir(extra)) {
 		t.Errorf("the prunable entry must be reported for its source repo: %v", doctorItems(t, doc, "prunable_worktrees"))
 	}
-	if !fixActions(t, doc)["git_worktree_prune|"+ws.rootRepo] {
-		t.Errorf("git worktree prune must be a listed fix: %v", fixActions(t, doc))
+	for action := range fixActions(t, doc) {
+		if strings.HasPrefix(action, "remove_worktree_metadata|") {
+			t.Errorf("a worktree flutree does not manage must never get a fix: %v", fixActions(t, doc))
+		}
+	}
+	if !strings.Contains(item["message"].(string), "not managed by flutree") {
+		t.Errorf("the entry must say flutree leaves it alone: %v", item["message"])
 	}
 }
 
@@ -349,7 +354,7 @@ func TestDoctorFixYesAppliesOnlySafeActions(t *testing.T) {
 		t.Errorf("--fix must never delete branches, got %q", branches)
 	}
 	if list := runGit(t, pkgSourceRepo(ws), "worktree", "list", "--porcelain"); strings.Contains(list, "prunable") || strings.Contains(list, "core-pkg"+string(filepath.Separator)) {
-		t.Errorf("git worktree prune must have dropped the stale entry:\n%s", list)
+		t.Errorf("the git metadata of the removed worktree must be gone:\n%s", list)
 	}
 }
 
@@ -421,5 +426,110 @@ func TestDoctorMCPToolIsReadOnlyUnlessFixIsConfirmed(t *testing.T) {
 	}
 	if !exists(ws.rootWT) {
 		t.Error("the doctor tool must never delete folders")
+	}
+}
+
+// S6(1): --fix removes the git metadata of the flutree worktree only; a
+// worktree the user added by hand and whose folder is gone stays listed.
+func TestDoctorFixLeavesUnrelatedMissingWorktreesAlone(t *testing.T) {
+	ws := doctorWorkspace(t)
+	src := pkgSourceRepo(ws)
+	extra := filepath.Join(t.TempDir(), "manual-wt")
+	runGit(t, src, "worktree", "add", "-q", "-b", "manual", extra)
+	if err := os.RemoveAll(extra); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(ws.pkgWTs["core-pkg"]); err != nil {
+		t.Fatal(err)
+	}
+
+	_, plan := runFlutreeDoctor(t, ws)
+	var sawDescription bool
+	for _, f := range asSlice(t, plan["fixes"]) {
+		if d := asMap(t, f)["description"].(string); strings.HasPrefix(d, "remove git metadata of ") && strings.Contains(d, " in "+src) {
+			sawDescription = true
+		}
+		if strings.Contains(asMap(t, f)["description"].(string), "git worktree prune") {
+			t.Errorf("no fix may describe a repository-wide prune: %v", f)
+		}
+	}
+	if !sawDescription {
+		t.Errorf("the fix must read 'remove git metadata of <path> in <repo>': %v", plan["fixes"])
+	}
+	runFlutreeDoctor(t, ws, "--fix", "--yes")
+
+	list := runGit(t, src, "worktree", "list", "--porcelain")
+	if !strings.Contains(list, filepath.Base(extra)) || !strings.Contains(list, "prunable") {
+		t.Errorf("the unrelated worktree must still be listed as prunable:\n%s", list)
+	}
+	if strings.Contains(list, ws.name) {
+		t.Errorf("the flutree worktree metadata must be gone:\n%s", list)
+	}
+}
+
+// S6(2): a root folder that is gone while package folders still exist removes
+// nothing for the workspace and points to `complete --force`.
+func TestDoctorFixKeepsEverythingWhenPackageFoldersStillExist(t *testing.T) {
+	ws := doctorWorkspace(t)
+	if err := os.RemoveAll(ws.rootWT); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := os.ReadFile(registryPath(ws.home))
+
+	res, doc := runFlutreeDoctor(t, ws, "--fix", "--yes")
+	if after, _ := os.ReadFile(registryPath(ws.home)); string(after) != string(before) {
+		t.Errorf("no registry entry of the workspace may be removed:\n%s", after)
+	}
+	for action := range fixActions(t, doc) {
+		t.Errorf("no fix may be offered for the workspace, got %s", action)
+	}
+	if !exists(ws.pkgWTs["core-pkg"]) {
+		t.Error("the package folder must survive")
+	}
+	var hint bool
+	for _, it := range doctorItems(t, doc, "registry_vs_disk") {
+		if m, _ := it["message"].(string); strings.Contains(m, "complete "+ws.name+" --force") {
+			hint = true
+		}
+	}
+	if !hint {
+		t.Errorf("the report must suggest 'flutree complete %s --force': %v", ws.name, doctorItems(t, doc, "registry_vs_disk"))
+	}
+	if res.code != 1 {
+		t.Errorf("the missing root is still an [ERR], exit = %d", res.code)
+	}
+	if list := runGit(t, ws.rootRepo, "worktree", "list", "--porcelain"); !strings.Contains(list, "prunable") {
+		t.Errorf("git metadata of the workspace must be left as it was:\n%s", list)
+	}
+}
+
+// S6(2): the root and every package folder gone removes the whole workspace.
+func TestDoctorFixRemovesAWorkspaceWhoseFoldersAreAllGone(t *testing.T) {
+	ws := doctorWorkspace(t)
+	if err := os.RemoveAll(ws.rootWT); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(ws.pkgWTs["core-pkg"]); err != nil {
+		t.Fatal(err)
+	}
+
+	res, doc := runFlutreeDoctor(t, ws, "--fix", "--yes")
+	res.requireCode(t, 0)
+	if n := len(asSlice(t, doc["applied"])); n != 4 {
+		t.Errorf("want 4 applied fixes (2 entries + 2 metadata), got %v", doc["applied"])
+	}
+	_, records := readRegistryRecords(t, ws.home)
+	for _, r := range records {
+		if strings.HasPrefix(r["name"].(string), ws.name) {
+			t.Errorf("workspace record left behind: %v", r)
+		}
+	}
+	if len(records) != 0 {
+		t.Errorf("no record may remain: %v", records)
+	}
+	for _, repo := range []string{ws.rootRepo, pkgSourceRepo(ws)} {
+		if list := runGit(t, repo, "worktree", "list", "--porcelain"); strings.Contains(list, "feature-doctor") {
+			t.Errorf("git metadata of the workspace must be gone in %s:\n%s", repo, list)
+		}
 	}
 }

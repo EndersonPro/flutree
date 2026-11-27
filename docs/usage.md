@@ -203,7 +203,7 @@ Notes:
 
 - Exit code `0` when there is no `[ERR]`, `1` otherwise.
 - `--json` prints `{schema: "flutree.doctor/v1", ok, summary: {ok, warn, err}, checks: [{id, title, status, items[]}], fixes[], applied?}`.
-- `--fix` lists the safe actions (remove registry entries whose folder is gone; `git worktree prune` in the affected source repositories), asks for confirmation and applies only those. Without a terminal it needs `--yes` and otherwise exits `2` without changing anything. It never deletes folders or branches.
+- `--fix` lists the safe actions (remove registry entries whose folder is gone, together with the git metadata of exactly those flutree worktrees, never worktrees you added yourself; a workspace whose root folder is gone while package folders still exist is skipped and the report suggests `flutree complete <ws> --force`), asks for confirmation and applies only those. Without a terminal it needs `--yes` and otherwise exits `2` without changing anything. It never deletes folders or branches.
 
 ## complete
 

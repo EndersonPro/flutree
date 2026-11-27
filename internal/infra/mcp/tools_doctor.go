@@ -18,7 +18,7 @@ type doctorRunner interface {
 
 func buildDoctorTool() mcplib.Tool {
 	return mcplib.NewTool("doctor",
-		mcplib.WithDescription("Diagnose the flutree state and, only when asked, repair the safe parts. Read-only by default: returns the versioned report {schema:\"flutree.doctor/v1\", ok, summary:{ok,warn,err}, checks[{id,title,status,items[{status,subject,message,path,size_bytes}]}], fixes[]} covering registry entries whose folder is gone and orphan worktree folders, broken worktrees, prunable git worktree entries, workspaces whose source clone no longer exists, branches already merged into origin/<base>, dirty worktrees, disk size per workspace and the health of the flutree MCP binary. With fix=true it lists the safe actions in fixes (remove registry entries whose folder is gone; git worktree prune in the affected source repositories) and applies them only after the user confirms: a client that can elicit asks the user, any other client gets needs_user_input until you call again with confirm=true after asking the user. It never deletes folders or branches."),
+		mcplib.WithDescription("Diagnose the flutree state and, only when asked, repair the safe parts. Read-only by default: returns the versioned report {schema:\"flutree.doctor/v1\", ok, summary:{ok,warn,err}, checks[{id,title,status,items[{status,subject,message,path,size_bytes}]}], fixes[]} covering registry entries whose folder is gone and orphan worktree folders, broken worktrees, prunable git worktree entries, workspaces whose source clone no longer exists, branches already merged into origin/<base>, dirty worktrees, disk size per workspace and the health of the flutree MCP binary. With fix=true it lists the safe actions in fixes (remove registry entries whose folder is gone; remove the git metadata of those flutree worktrees in their source repositories, never touching other worktrees) and applies them only after the user confirms: a client that can elicit asks the user, any other client gets needs_user_input until you call again with confirm=true after asking the user. It never deletes folders or branches."),
 		mcplib.WithBoolean("fix", mcplib.Description("Apply the safe fixes listed in the report (default false: read-only).")),
 		mcplib.WithBoolean("confirm", mcplib.Description("Set true only after the user explicitly approved the fixes. Required with fix=true when the client cannot ask the user itself.")),
 	)
@@ -46,7 +46,7 @@ func makeDoctorHandler(svc MCPServices) toolHandler {
 			if res, ok := requiresConfirmation(ctx, req, confirmSpec{
 				Message:     describeDoctorFixes(report.Fixes),
 				Pending:     map[string]any{"fixed": false, "status": "confirmation_required", "fixes": report.Fixes},
-				Instruction: "Nothing was changed. doctor fix=true removes registry entries whose folder is gone and runs git worktree prune. Show the fixes to the user, and only after they explicitly say yes call doctor again with fix=true and confirm=true.",
+				Instruction: "Nothing was changed. doctor fix=true removes registry entries whose folder is gone and removes the git worktree metadata of those flutree worktrees only. Show the fixes to the user, and only after they explicitly say yes call doctor again with fix=true and confirm=true.",
 			}); !ok {
 				return res, nil
 			}

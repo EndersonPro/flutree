@@ -38,6 +38,35 @@ func TestBugCompletePrunesManuallyDeletedWorktree(t *testing.T) {
 	).requireCode(t, 0)
 }
 
+// S6(1): complete drops the git metadata of the flutree worktree deleted by
+// hand only; an unrelated missing worktree of the same source repo stays.
+func TestBugCompleteLeavesUnrelatedMissingWorktreesAlone(t *testing.T) {
+	ws := createWorkspace(t, "feat-u", []string{"pkg-a"}, "")
+	src := filepath.Join(ws.scope, "pkg-a")
+	extra := filepath.Join(t.TempDir(), "manual-wt")
+	runGit(t, src, "worktree", "add", "-q", "-b", "manual", extra)
+	if err := os.RemoveAll(extra); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(ws.pkgWTs["pkg-a"]); err != nil {
+		t.Fatal(err)
+	}
+
+	runE2E(t, ws.rootRepo, testEnv(ws.home), "complete", "feat-u", "--yes", "--non-interactive").requireCode(t, 0)
+
+	list := runGit(t, src, "worktree", "list", "--porcelain")
+	if !strings.Contains(list, filepath.Base(extra)) || !strings.Contains(list, "prunable") {
+		t.Fatalf("the unrelated missing worktree must stay listed:\n%s", list)
+	}
+	if strings.Contains(list, "feat-u") {
+		t.Fatalf("the flutree worktree metadata must be gone:\n%s", list)
+	}
+	runE2E(t, ws.rootRepo, testEnv(ws.home),
+		"create", "feat-u", "--scope", ws.scope, "--root-repo", "root-app", "--yes", "--non-interactive",
+		"--package", "pkg-a", "--package-base", "pkg-a=main", "--reuse-existing-branch",
+	).requireCode(t, 0)
+}
+
 // B7: a failed create removes the container it made, and a retry works.
 func TestBugFailedCreateRemovesItsContainer(t *testing.T) {
 	home := t.TempDir()

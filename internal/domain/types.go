@@ -516,8 +516,8 @@ const (
 
 // Doctor fix actions.
 const (
-	DoctorFixRemoveEntry = "remove_registry_entry"
-	DoctorFixPrune       = "git_worktree_prune"
+	DoctorFixRemoveEntry            = "remove_registry_entry"
+	DoctorFixRemoveWorktreeMetadata = "remove_worktree_metadata"
 )
 
 // DoctorItem is one finding of a doctor check.

@@ -649,7 +649,7 @@ Checks, each printed as a group with `[OK]`, `[WARN]` or `[ERR]` items:
 
 The exit code is `0` when there is no `[ERR]` and `1` otherwise. `--json` prints one stable document with `"schema": "flutree.doctor/v1"`: `{schema, ok, summary: {ok, warn, err}, checks: [{id, title, status, items: [{status, subject?, message, path?, size_bytes?}]}], fixes: [{action, subject, description}], applied?}`.
 
-`--fix` lists the safe actions, asks for confirmation (or needs `--yes` when stdin or stdout is not a terminal; otherwise it exits `2` without changing anything) and applies only those: removing registry entries whose folder is gone, and `git worktree prune` in the affected source repositories. It never deletes folders or branches. After the fixes it checks again; `applied` lists what was done.
+`--fix` lists the safe actions, asks for confirmation (or needs `--yes` when stdin or stdout is not a terminal; otherwise it exits `2` without changing anything) and applies only those: removing registry entries whose folder is gone, and removing the git metadata of exactly those flutree worktrees (`remove git metadata of <path> in <repo>`); worktrees you added yourself are never touched. A workspace whose root folder is gone but whose package folders still exist is left alone and the report suggests `flutree complete <ws> --force`. It never deletes folders or branches. After the fixes it checks again; `applied` lists what was done.
 
 ```bash
 flutree doctor

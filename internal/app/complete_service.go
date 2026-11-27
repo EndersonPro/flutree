@@ -76,9 +76,11 @@ func (s *CompleteService) Run(input domain.CompleteInput) (domain.CompleteResult
 		return domain.CompleteResult{}, domain.NewError(domain.CategoryInput, 2, "Completion cancelled by user.", "", nil)
 	}
 
+	var goneTargets []domain.RegistryRecord
 	for _, target := range targets {
 		if _, statErr := os.Stat(target.Path); statErr != nil {
 			if os.IsNotExist(statErr) {
+				goneTargets = append(goneTargets, target)
 				continue
 			}
 			return domain.CompleteResult{}, domain.NewError(domain.CategoryPersistence, 1, "Failed to inspect worktree path during removal.", target.Path, statErr)
@@ -88,16 +90,16 @@ func (s *CompleteService) Run(input domain.CompleteInput) (domain.CompleteResult
 		}
 	}
 
-	// Drop git metadata of worktrees deleted by hand, or they stay "prunable"
-	// and block re-creating the same path. Best-effort: the worktrees are
-	// already removed, so a prune failure must not leave the registry behind.
-	pruned := map[string]bool{}
-	for _, target := range targets {
-		if target.RepoRoot == "" || pruned[target.RepoRoot] {
+	// Drop the git metadata of the worktrees deleted by hand, or they stay
+	// "prunable" and block re-creating the same path. Only these exact
+	// flutree-managed paths are touched, never other worktrees of the repo.
+	// Best-effort: the worktrees are already removed, so a failure here must
+	// not leave the registry behind.
+	for _, target := range goneTargets {
+		if target.RepoRoot == "" {
 			continue
 		}
-		pruned[target.RepoRoot] = true
-		_ = s.git.PruneWorktrees(target.RepoRoot)
+		_ = s.git.RemoveWorktreeMetadata(target.RepoRoot, target.Path)
 	}
 
 	if removeContainer {

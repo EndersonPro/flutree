@@ -55,9 +55,9 @@ func (s *DoctorService) Diagnose() (domain.DoctorReport, error) {
 
 	var fixes []domain.DoctorFix
 	checks := []domain.DoctorCheck{
-		s.checkRegistry(records, states, &fixes),
+		s.checkRegistry(records, states, validator, &fixes),
 		s.checkHealth(records, states),
-		s.checkPrunable(records, validator, &fixes),
+		s.checkPrunable(records, validator),
 		s.checkSources(records, validator),
 		s.checkMerged(records, states),
 		s.checkDirty(records, states),
@@ -110,11 +110,44 @@ func folderExists(path string) bool {
 	return err == nil && info.IsDir()
 }
 
+// domain.DoctorFixRemoveWorktreeMetadata removes the git metadata of one specific,
+// flutree-managed worktree whose folder is gone. Its Subject is the worktree
+// path; the repository is resolved from the registry when the fix is applied.
+
 // checkRegistry compares the registry with the disk: entries without a folder
 // (fixable) and worktree folders under the worktrees root that no entry owns.
-func (s *DoctorService) checkRegistry(records []domain.RegistryRecord, states map[string]worktreeState, fixes *[]domain.DoctorFix) domain.DoctorCheck {
+//
+// A root entry whose folder is gone is fixed together with its package entries
+// only when every package folder is gone too; otherwise nothing is removed for
+// that workspace, so no package entry is left orphaned.
+func (s *DoctorService) checkRegistry(records []domain.RegistryRecord, states map[string]worktreeState, v *worktreeValidator, fixes *[]domain.DoctorFix) domain.DoctorCheck {
 	var items []domain.DoctorItem
 	known := map[string]struct{}{}
+	byName := map[string]domain.RegistryRecord{}
+	pkgsOf := map[string][]domain.RegistryRecord{}
+	for _, rec := range records {
+		byName[rec.Name] = rec
+		if root, isPkg := splitPackageRecordName(rec.Name); isPkg {
+			pkgsOf[root] = append(pkgsOf[root], rec)
+		}
+	}
+	planned := map[string]bool{}
+	addFix := func(rec domain.RegistryRecord) {
+		if planned[rec.Name] {
+			return
+		}
+		planned[rec.Name] = true
+		*fixes = append(*fixes, domain.DoctorFix{
+			Action: domain.DoctorFixRemoveEntry, Subject: rec.Name,
+			Description: "remove registry entry '" + rec.Name + "' (folder " + rec.Path + " is gone)",
+		})
+		if s.gitListsMissingWorktree(v, rec) {
+			*fixes = append(*fixes, domain.DoctorFix{
+				Action: domain.DoctorFixRemoveWorktreeMetadata, Subject: rec.Path,
+				Description: "remove git metadata of " + rec.Path + " in " + rec.RepoRoot,
+			})
+		}
+	}
 	for _, rec := range records {
 		known[canonicalPath(rec.Path)] = struct{}{}
 		if states[rec.Name].Status != domain.StatusMissing {
@@ -124,10 +157,33 @@ func (s *DoctorService) checkRegistry(records []domain.RegistryRecord, states ma
 			Status: domain.DoctorErr, Subject: rec.Name, Path: rec.Path,
 			Message: "registry entry points to a folder that does not exist",
 		})
-		*fixes = append(*fixes, domain.DoctorFix{
-			Action: domain.DoctorFixRemoveEntry, Subject: rec.Name,
-			Description: "remove registry entry '" + rec.Name + "' (folder " + rec.Path + " is gone)",
-		})
+		root, isPkg := splitPackageRecordName(rec.Name)
+		if isPkg {
+			if rootRec, ok := byName[root]; ok && states[rootRec.Name].Status == domain.StatusMissing {
+				continue // planned (or blocked) together with its root entry
+			}
+			addFix(rec)
+			continue
+		}
+		members := pkgsOf[rec.Name]
+		var alive []string
+		for _, m := range members {
+			if folderExists(m.Path) {
+				alive = append(alive, m.Name)
+			}
+		}
+		if len(alive) > 0 {
+			items = append(items, domain.DoctorItem{
+				Status: domain.DoctorWarn, Subject: rec.Name,
+				Message: "root folder is gone but package folders still exist (" + strings.Join(alive, ", ") +
+					"); doctor --fix removes nothing for this workspace, run 'flutree complete " + rec.Name + " --force' instead",
+			})
+			continue
+		}
+		addFix(rec)
+		for _, m := range members {
+			addFix(m)
+		}
 	}
 	for _, dir := range s.worktreeFolders() {
 		if _, ok := known[canonicalPath(dir)]; ok {
@@ -140,6 +196,43 @@ func (s *DoctorService) checkRegistry(records []domain.RegistryRecord, states ma
 	}
 	return finishCheck(domain.DoctorCheckRegistry, "Registry vs disk", items,
 		fmt.Sprintf("%d registry entries, every folder exists, no orphan worktree folders", len(records)))
+}
+
+// canonicalLoose is canonicalPath for a path that may not exist: it resolves
+// symlinks in the deepest existing ancestor and re-appends the rest.
+func canonicalLoose(path string) string {
+	clean := filepath.Clean(path)
+	rest := ""
+	for cur := clean; ; {
+		if resolved, err := filepath.EvalSymlinks(cur); err == nil {
+			return filepath.Join(resolved, rest)
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return clean
+		}
+		rest = filepath.Join(filepath.Base(cur), rest)
+		cur = parent
+	}
+}
+
+// gitListsMissingWorktree reports whether the record's source repository still
+// tracks the record's (gone) folder as an unlocked linked worktree.
+func (s *DoctorService) gitListsMissingWorktree(v *worktreeValidator, rec domain.RegistryRecord) bool {
+	src := v.source(rec.RepoRoot)
+	if !src.usable || folderExists(rec.Path) {
+		return false
+	}
+	want := canonicalLoose(rec.Path)
+	for i, e := range src.entries {
+		if i == 0 || e.IsLocked || e.IsBare {
+			continue
+		}
+		if canonicalLoose(e.Path) == want {
+			return true
+		}
+	}
+	return false
 }
 
 // worktreeFolders lists <root>/<workspace>/root/* and <root>/<workspace>/packages/*.
@@ -190,15 +283,19 @@ func (s *DoctorService) checkHealth(records []domain.RegistryRecord, states map[
 }
 
 // checkPrunable lists, per source repository, the worktrees git still tracks
-// although their folder is gone (git worktree list --porcelain).
-func (s *DoctorService) checkPrunable(records []domain.RegistryRecord, v *worktreeValidator, fixes *[]domain.DoctorFix) domain.DoctorCheck {
+// although their folder is gone (git worktree list --porcelain). Only the
+// flutree-managed ones are ever fixed; the others are reported and left alone.
+func (s *DoctorService) checkPrunable(records []domain.RegistryRecord, v *worktreeValidator) domain.DoctorCheck {
+	managed := map[string]struct{}{}
+	for _, rec := range records {
+		managed[canonicalLoose(rec.Path)] = struct{}{}
+	}
 	var items []domain.DoctorItem
 	for _, root := range uniqueRepoRoots(records) {
 		src := v.source(root)
 		if !src.usable {
 			continue
 		}
-		pruneNeeded := false
 		for i, e := range src.entries {
 			if i == 0 || e.IsLocked || e.IsBare {
 				continue // the first entry is the main worktree
@@ -206,16 +303,12 @@ func (s *DoctorService) checkPrunable(records []domain.RegistryRecord, v *worktr
 			if !e.Prunable && folderExists(e.Path) {
 				continue
 			}
-			pruneNeeded = true
+			msg := "git still lists a worktree whose folder is gone (prunable)"
+			if _, ok := managed[canonicalLoose(e.Path)]; !ok {
+				msg += "; it is not managed by flutree, so --fix leaves it untouched"
+			}
 			items = append(items, domain.DoctorItem{
-				Status: domain.DoctorWarn, Subject: root, Path: e.Path,
-				Message: "git still lists a worktree whose folder is gone (prunable)",
-			})
-		}
-		if pruneNeeded {
-			*fixes = append(*fixes, domain.DoctorFix{
-				Action: domain.DoctorFixPrune, Subject: root,
-				Description: "run 'git worktree prune' in " + root + " (drops git metadata of worktrees whose folder is gone)",
+				Status: domain.DoctorWarn, Subject: root, Path: e.Path, Message: msg,
 			})
 		}
 	}
@@ -373,13 +466,16 @@ func uniqueRepoRoots(records []domain.RegistryRecord) []string {
 	return out
 }
 
-// ApplyFixes performs the given safe actions: removing registry entries whose
-// folder is gone and running `git worktree prune`. Each action re-checks its
-// precondition right before acting. It never deletes a folder or a branch.
+// ApplyFixes performs the given safe actions: removing the git metadata of
+// flutree-managed worktrees whose folder is gone, and removing registry
+// entries whose folder is gone. Each action re-checks its precondition right
+// before acting. It never deletes a folder or a branch, and it never touches
+// git metadata of worktrees that are not in the registry.
 func (s *DoctorService) ApplyFixes(fixes []domain.DoctorFix) []domain.DoctorFixResult {
 	ordered := append([]domain.DoctorFix{}, fixes...)
+	// Metadata is resolved through the registry entry, so it goes first.
 	sort.SliceStable(ordered, func(i, j int) bool {
-		return ordered[i].Action == domain.DoctorFixRemoveEntry && ordered[j].Action != domain.DoctorFixRemoveEntry
+		return ordered[i].Action == domain.DoctorFixRemoveWorktreeMetadata && ordered[j].Action != domain.DoctorFixRemoveWorktreeMetadata
 	})
 	results := make([]domain.DoctorFixResult, 0, len(ordered))
 	for _, fix := range ordered {
@@ -399,13 +495,21 @@ func (s *DoctorService) ApplyFixes(fixes []domain.DoctorFix) []domain.DoctorFixR
 					res.Status, res.Message = "applied", "registry entry removed"
 				}
 			}
-		case domain.DoctorFixPrune:
-			if !folderExists(fix.Subject) {
+		case domain.DoctorFixRemoveWorktreeMetadata:
+			rec, ok := s.managedRecordAt(fix.Subject)
+			switch {
+			case !ok:
+				res.Status, res.Message = "skipped", "not a worktree managed by flutree"
+			case folderExists(rec.Path):
+				res.Status, res.Message = "skipped", "the folder exists again; its git metadata was kept"
+			case !folderExists(rec.RepoRoot):
 				res.Status, res.Message = "skipped", "source repository folder is gone"
-			} else if err := s.git.PruneWorktrees(fix.Subject); err != nil {
-				res.Status, res.Message = "failed", err.Error()
-			} else {
-				res.Status, res.Message = "applied", "git worktree prune completed"
+			default:
+				if err := s.git.RemoveWorktreeMetadata(rec.RepoRoot, rec.Path); err != nil {
+					res.Status, res.Message = "failed", err.Error()
+				} else {
+					res.Status, res.Message = "applied", "git metadata removed"
+				}
 			}
 		default:
 			res.Status, res.Message = "skipped", "unknown action"
@@ -413,4 +517,19 @@ func (s *DoctorService) ApplyFixes(fixes []domain.DoctorFix) []domain.DoctorFixR
 		results = append(results, res)
 	}
 	return results
+}
+
+// managedRecordAt finds the registry record whose worktree is at path.
+func (s *DoctorService) managedRecordAt(path string) (domain.RegistryRecord, bool) {
+	records, err := s.registry.ListRecords()
+	if err != nil {
+		return domain.RegistryRecord{}, false
+	}
+	want := canonicalLoose(path)
+	for _, rec := range records {
+		if canonicalLoose(rec.Path) == want {
+			return rec, true
+		}
+	}
+	return domain.RegistryRecord{}, false
 }

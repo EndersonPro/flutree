@@ -38,8 +38,8 @@ func newDoctorCmd() *cobra.Command {
 			"disk size per workspace and the health of the MCP binary.\n\n" +
 			"Output is grouped by check with [OK]/[WARN]/[ERR]; --json prints the stable document with schema \"flutree.doctor/v1\". " +
 			"Exit code 0 when there is no [ERR], 1 otherwise.\n\n" +
-			"--fix lists the safe actions (remove registry entries whose folder is gone; git worktree prune in the affected " +
-			"source repositories), asks for confirmation (or pass --yes when there is no terminal) and applies only those. " +
+			"--fix lists the safe actions (remove registry entries whose folder is gone; remove the git metadata of those flutree worktrees in their source repositories, never touching other worktrees)" +
+			", asks for confirmation (or pass --yes when there is no terminal) and applies only those. " +
 			"It never deletes folders or branches.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -87,7 +87,7 @@ func newDoctorCmd() *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().BoolVar(&fix, "fix", false, "Apply the safe fixes (remove registry entries whose folder is gone, git worktree prune) after confirmation")
+	cmd.Flags().BoolVar(&fix, "fix", false, "Apply the safe fixes (remove registry entries whose folder is gone and their git worktree metadata) after confirmation")
 	cmd.Flags().BoolVar(&yes, "yes", false, "Confirm --fix without prompting (required when there is no terminal)")
 	return cmd
 }
