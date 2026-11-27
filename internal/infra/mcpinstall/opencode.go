@@ -348,6 +348,46 @@ func (o *opencodeMerger) EntryCommand() (string, bool, error) {
 	return commandOf(entry), true, nil
 }
 
+// SetCommand replaces only element 0 of the flutree command array, in
+// whichever layout (mcp.servers.<name> or mcp.<name>) holds the entry.
+func (o *opencodeMerger) SetCommand(absCmd string) (Outcome, error) {
+	root, _, err := o.readStripped()
+	if err != nil {
+		return OutcomeError, fmt.Errorf("opencode: %w", err)
+	}
+	mcpMap, err := getOrCreateRawMap(root, "mcp")
+	if err != nil {
+		return OutcomeError, fmt.Errorf("opencode: mcp key: %w", err)
+	}
+	entry, servers, ok := findFlutree(mcpMap)
+	if !ok {
+		return OutcomeNotFound, nil
+	}
+	updated, err := setEntryCommand(entry, absCmd)
+	if err != nil {
+		return OutcomeError, fmt.Errorf("opencode: %w", err)
+	}
+	if servers != nil {
+		servers[entryName] = updated
+		ser, err := json.Marshal(servers)
+		if err != nil {
+			return OutcomeError, fmt.Errorf("opencode: marshal mcp.servers: %w", err)
+		}
+		mcpMap["servers"] = ser
+	} else {
+		mcpMap[entryName] = updated
+	}
+	ser, err := json.Marshal(mcpMap)
+	if err != nil {
+		return OutcomeError, fmt.Errorf("opencode: marshal mcp: %w", err)
+	}
+	root["mcp"] = ser
+	if err := writeJSONMap(o.ConfigPath(), root); err != nil {
+		return OutcomeError, fmt.Errorf("opencode: write config: %w", err)
+	}
+	return OutcomeConfigured, nil
+}
+
 // openCodeEntryV2 is the local MCP server shape of the V2 layout.
 type openCodeEntryV2 struct {
 	Type    string   `json:"type"`

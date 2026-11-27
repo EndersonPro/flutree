@@ -249,3 +249,11 @@ func (j *jsonClient) Remove() (Outcome, error) {
 func (j *jsonClient) EntryCommand() (string, bool, error) {
 	return jsonLookupCommandOpt(j.ConfigPath(), j.spec.key, j.spec.jsonc)
 }
+
+func (j *jsonClient) SetCommand(absCmd string) (Outcome, error) {
+	out, err := jsonSetCommandOpt(j.ConfigPath(), j.spec.key, j.spec.jsonc)(absCmd)
+	if err != nil {
+		return OutcomeError, fmt.Errorf("%s: %w", j.spec.name, err)
+	}
+	return out, nil
+}

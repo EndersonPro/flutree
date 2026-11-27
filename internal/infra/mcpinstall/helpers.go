@@ -250,3 +250,73 @@ func previewJSON(entry any) (string, error) {
 	data, err := json.MarshalIndent(map[string]any{entryName: entry}, "", "  ")
 	return string(data), err
 }
+
+// setEntryCommand returns raw with only its executable replaced: "command" as
+// a string is swapped, as an array only element 0 is. Every other field keeps
+// its value.
+func setEntryCommand(raw json.RawMessage, absCmd string) (json.RawMessage, error) {
+	var e map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &e); err != nil {
+		return nil, fmt.Errorf("entry is not an object: %w", err)
+	}
+	cmdRaw, ok := e["command"]
+	if !ok {
+		return nil, fmt.Errorf("entry has no command")
+	}
+	var newCmd []byte
+	var arr []json.RawMessage
+	var s string
+	switch {
+	case json.Unmarshal(cmdRaw, &s) == nil:
+		newCmd, _ = json.Marshal(absCmd)
+	case json.Unmarshal(cmdRaw, &arr) == nil && len(arr) > 0:
+		first, _ := json.Marshal(absCmd)
+		arr[0] = first
+		newCmd, _ = json.Marshal(arr)
+	default:
+		return nil, fmt.Errorf("entry command is neither a string nor a non-empty array")
+	}
+	e["command"] = newCmd
+	return json.Marshal(e)
+}
+
+// jsonSetCommandOpt rewrites the command of root[key][flutree] in the JSON
+// file, leaving everything else as is.
+func jsonSetCommandOpt(path, key string, allowJSONC bool) func(string) (Outcome, error) {
+	return func(absCmd string) (Outcome, error) {
+		var (
+			root map[string]json.RawMessage
+			err  error
+		)
+		if allowJSONC {
+			root, _, err = loadJSONCMap(path)
+		} else {
+			root, err = loadJSONMap(path)
+		}
+		if err != nil {
+			return OutcomeError, fmt.Errorf("read config: %w", err)
+		}
+		servers, err := getOrCreateRawMap(root, key)
+		if err != nil {
+			return OutcomeError, fmt.Errorf("%s key: %w", key, err)
+		}
+		entry, ok := servers[entryName]
+		if !ok {
+			return OutcomeNotFound, nil
+		}
+		updated, err := setEntryCommand(entry, absCmd)
+		if err != nil {
+			return OutcomeError, err
+		}
+		servers[entryName] = updated
+		ser, err := json.Marshal(servers)
+		if err != nil {
+			return OutcomeError, fmt.Errorf("marshal %s: %w", key, err)
+		}
+		root[key] = ser
+		if err := writeJSONMap(path, root); err != nil {
+			return OutcomeError, fmt.Errorf("write config: %w", err)
+		}
+		return OutcomeConfigured, nil
+	}
+}
