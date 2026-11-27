@@ -16,9 +16,10 @@ Branch: `feat/cleanup-flow` (stacked on `feat/trustworthy-state`) · Delivery: n
 
 | ID | Specs | Route | Status | Commit |
 | --- | --- | --- | --- | --- |
-| T1 | S1–S4 | delegated writer (context backstop); sequential because it shares git.go/types/config/README with T2 | in progress | — |
-| T2 | S5–S7 | delegated writer after T1 | pending | — |
+| T1 | S1–S4 | delegated writer (context backstop); sequential because it shares git.go/types/config/README with T2 | done | 190b8a8 |
+| T2 | S5–S7 | delegated writer after T1 | in progress | — |
 
 ## Log
 
 - L1 (2026-11-27, user): "Si" — start block 2 after the 2.2.0 block (feat/trustworthy-state, unpublished).
+- L2 T1 (190b8a8): RED 17 → GREEN. Parent relaxed TestStateRegressionHealthyListOutputKeepsItsFieldsAndValues from an exact field count to "previous fields unchanged + only size_bytes/age_days/stale added". Suite green in both locales, Windows build ok. QA scenario: list shows Size/Age (22 ms), prune dry-run finds no candidates and leaves the registry untouched. Notes: list now walks workspace folders for size (8 in parallel); --yes also removes stale workspaces that are clean and fully merged; created_at is now written on new records.
