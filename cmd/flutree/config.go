@@ -20,11 +20,14 @@ Supported keys:
   workspace.generate   Whether create writes a VSCode .code-workspace when neither
                        --workspace nor --no-workspace is passed (true|false, default true)
   sdk.manager          Flutter SDK manager run in every new worktree: auto|fvm|puro|none
-                       (default auto: fvm when the repo pins a version, else puro)`,
+                       (default auto: fvm when the repo pins a version, else puro)
+  cleanup.stale_days   Age in days after which a workspace is stale, for list and prune
+                       (positive whole number, default 60)`,
 		Example: `  flutree config set scope.root <path>
   flutree config get scope.root
   flutree config set workspace.generate false
-  flutree config set sdk.manager fvm`,
+  flutree config set sdk.manager fvm
+  flutree config set cleanup.stale_days 30`,
 		Args: noUnknownSubcommand,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return cmd.Help()

@@ -13,9 +13,10 @@ const (
 	scopeRootKey         = "scope.root"
 	workspaceGenerateKey = "workspace.generate"
 	sdkManagerKey        = "sdk.manager"
+	staleDaysKey         = "cleanup.stale_days"
 )
 
-const supportedKeysHint = "Supported keys: scope.root, workspace.generate, sdk.manager."
+const supportedKeysHint = "Supported keys: scope.root, workspace.generate, sdk.manager, cleanup.stale_days."
 
 type ConfigService struct {
 	config ConfigPort
@@ -64,6 +65,26 @@ func (s *ConfigService) Set(key, value string) (string, error) {
 			return "", err
 		}
 		return string(manager), nil
+	case staleDaysKey:
+		days, err := parseStaleDays(value)
+		if err != nil {
+			return "", err
+		}
+		doc, err := s.config.Load()
+		if err != nil {
+			return "", err
+		}
+		if doc.Version == 0 {
+			doc.Version = 1
+		}
+		if doc.Cleanup == nil {
+			doc.Cleanup = &domain.UserCleanupConfig{}
+		}
+		doc.Cleanup.StaleDays = days
+		if err := s.config.Save(doc); err != nil {
+			return "", err
+		}
+		return strconv.Itoa(days), nil
 	default:
 		return "", unsupportedKeyError(key)
 	}
@@ -86,9 +107,36 @@ func (s *ConfigService) Get(key string) (string, error) {
 			return "", err
 		}
 		return string(manager), nil
+	case staleDaysKey:
+		days, err := s.StaleDays()
+		if err != nil {
+			return "", err
+		}
+		return strconv.Itoa(days), nil
 	default:
 		return "", unsupportedKeyError(key)
 	}
+}
+
+// StaleDays returns the age, in days, after which a workspace is stale
+// (cleanup.stale_days, default 60).
+func (s *ConfigService) StaleDays() (int, error) {
+	doc, err := s.config.Load()
+	if err != nil {
+		return 0, err
+	}
+	if doc.Cleanup == nil || doc.Cleanup.StaleDays <= 0 {
+		return domain.DefaultStaleDays, nil
+	}
+	return doc.Cleanup.StaleDays, nil
+}
+
+func parseStaleDays(value string) (int, error) {
+	days, err := strconv.Atoi(strings.TrimSpace(value))
+	if err != nil || days < 1 {
+		return 0, domain.NewError(domain.CategoryInput, 2, "Invalid value for cleanup.stale_days.", "Use a positive whole number of days (default 60).", err)
+	}
+	return days, nil
 }
 
 // SDKManager returns the preferred SDK manager for new worktrees (default auto).

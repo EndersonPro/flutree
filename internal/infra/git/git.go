@@ -302,6 +302,21 @@ func (g *Gateway) IsDirty(path string) (bool, error) {
 	return strings.TrimSpace(out) != "", nil
 }
 
+// DirtyFileCount counts the entries of `git status --porcelain` in path.
+func (g *Gateway) DirtyFileCount(path string) (int, error) {
+	out, err := g.run("", "-C", path, "status", "--porcelain")
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, line := range strings.Split(out, "\n") {
+		if strings.TrimSpace(line) != "" {
+			n++
+		}
+	}
+	return n, nil
+}
+
 func (g *Gateway) DiscoverFlutterRepos(scope string) ([]domain.DiscoveredFlutterRepo, error) {
 	scope = domain.NormalizePath(scope)
 	info, err := os.Stat(scope)
@@ -538,6 +553,14 @@ func (g *Gateway) RevParseGitDir(path string) error {
 // DeleteBranch force-deletes a local branch. Git refuses a checked-out branch.
 func (g *Gateway) DeleteBranch(repoRoot, branch string) error {
 	_, err := g.run(repoRoot, "branch", "-D", strings.TrimSpace(branch))
+	return err
+}
+
+// DeleteMergedBranch deletes a local branch with the safe `git branch -d`: git
+// itself refuses a branch that is not fully merged or that is checked out in
+// any worktree. It never uses -D.
+func (g *Gateway) DeleteMergedBranch(repoRoot, branch string) error {
+	_, err := g.run(repoRoot, "branch", "-d", strings.TrimSpace(branch))
 	return err
 }
 

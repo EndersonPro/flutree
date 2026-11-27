@@ -1,6 +1,7 @@
 package app
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -120,12 +121,85 @@ func (s *CompleteService) Run(input domain.CompleteInput) (domain.CompleteResult
 		}
 	}
 
-	return domain.CompleteResult{
+	result := domain.CompleteResult{
 		Record:        rec,
 		RemovedBranch: false,
 		NextStep:      "",
 		StaleCleaned:  missingPathDetected,
-	}, nil
+	}
+	if input.DeleteMergedBranches {
+		result.Branches = s.deleteMergedBranches(targets)
+		for _, b := range result.Branches {
+			if b.Status == domain.BranchDeleted {
+				result.RemovedBranch = true
+			}
+		}
+	}
+	return result, nil
+}
+
+// deleteMergedBranches runs after the worktrees are gone. For each repository
+// and workspace branch it deletes the branch with `git branch -d` only when it
+// is merged into origin/<base> (the local base without an origin ref), and
+// reports every branch as deleted or kept with the reason. It never uses -D
+// and never fails the completion: the worktrees are already removed.
+func (s *CompleteService) deleteMergedBranches(targets []domain.RegistryRecord) []domain.BranchOutcome {
+	var out []domain.BranchOutcome
+	seen := map[string]struct{}{}
+	for _, t := range targets {
+		key := t.RepoRoot + "\x00" + t.Branch
+		if _, dup := seen[key]; dup {
+			continue
+		}
+		seen[key] = struct{}{}
+		outcome := domain.BranchOutcome{RepoRoot: t.RepoRoot, Branch: t.Branch, Status: domain.BranchKept}
+		switch {
+		case strings.TrimSpace(t.Branch) == "" || strings.TrimSpace(t.RepoRoot) == "":
+			outcome.Reason = "no branch or repository recorded"
+		case strings.TrimSpace(t.BaseBranch) == "":
+			outcome.Reason = "no base branch recorded, so it cannot be checked for merge"
+		default:
+			s.deleteOne(&outcome, t)
+		}
+		out = append(out, outcome)
+	}
+	return out
+}
+
+func (s *CompleteService) deleteOne(outcome *domain.BranchOutcome, t domain.RegistryRecord) {
+	merged, comparedTo, err := s.git.BranchMergedInto(t.RepoRoot, t.Branch, t.BaseBranch)
+	outcome.ComparedTo = comparedTo
+	if err != nil {
+		outcome.Reason = "could not check whether it is merged: " + errorDetail(err)
+		return
+	}
+	if !merged {
+		outcome.Reason = "not merged into " + comparedTo
+		return
+	}
+	if entries, listErr := s.git.ListWorktrees(t.RepoRoot); listErr == nil {
+		for _, e := range entries {
+			if e.Branch == t.Branch {
+				outcome.Reason = "checked out in " + e.Path
+				return
+			}
+		}
+	}
+	if err := s.git.DeleteMergedBranch(t.RepoRoot, t.Branch); err != nil {
+		outcome.Reason = "git refused to delete it: " + errorDetail(err)
+		return
+	}
+	outcome.Status = domain.BranchDeleted
+}
+
+// errorDetail is the most specific text of an error: the hint of an AppError
+// (git's own output) when present, else its message.
+func errorDetail(err error) string {
+	var appErr *domain.AppError
+	if errors.As(err, &appErr) && strings.TrimSpace(appErr.Hint) != "" {
+		return strings.TrimSpace(appErr.Hint)
+	}
+	return err.Error()
 }
 
 func associatedCompletionTargets(record domain.RegistryRecord, records []domain.RegistryRecord) []domain.RegistryRecord {

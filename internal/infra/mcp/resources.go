@@ -22,7 +22,7 @@ const (
 )
 
 // configKeys are the keys exposed by flutree://config.
-var configKeys = []string{"scope.root", "workspace.generate", "sdk.manager"}
+var configKeys = []string{"scope.root", "workspace.generate", "sdk.manager", "cleanup.stale_days"}
 
 // registerResources adds the read-only resources agents use to learn the model
 // and to look at the current state without calling a tool.
@@ -71,7 +71,7 @@ func registerResources(s *mcpserver.MCPServer, svc MCPServices) {
 
 	s.AddResource(
 		mcplib.NewResource(configURI, "flutree config",
-			mcplib.WithResourceDescription("Effective flutree configuration as JSON: scope.root (empty when unset), workspace.generate (true by default) and sdk.manager (auto by default)."),
+			mcplib.WithResourceDescription("Effective flutree configuration as JSON: scope.root (empty when unset), workspace.generate (true by default), sdk.manager (auto by default) and cleanup.stale_days (60 by default)."),
 			mcplib.WithMIMEType("application/json")),
 		func(_ context.Context, req mcplib.ReadResourceRequest) ([]mcplib.ResourceContents, error) {
 			values := make(map[string]string, len(configKeys))

@@ -248,6 +248,7 @@ func (s *AddRepoService) Run(input domain.AddRepoInput) (domain.AddRepoResult, e
 			Path:       plan.Path,
 			RepoRoot:   plan.Repo.RepoRoot,
 			Status:     "active",
+			CreatedAt:  newCreatedAt(),
 			BaseBranch: plan.BaseBranch,
 		}
 		if err := s.registry.Upsert(record); err != nil {

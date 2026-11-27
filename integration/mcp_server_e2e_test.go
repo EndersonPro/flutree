@@ -163,7 +163,7 @@ func TestE2EMCPListsToolsResourcesAndTemplate(t *testing.T) {
 	}
 	for _, name := range []string{
 		"list_worktrees", "create_worktree", "add_repo", "complete_worktree", "pubget", "clean_worktree", "get_config", "set_config", "get_version",
-		"discover_repos", "inspect_repo", "list_branches", "plan_create", "create_workspace", "workspace_status", "doctor",
+		"discover_repos", "inspect_repo", "list_branches", "plan_create", "create_workspace", "workspace_status", "doctor", "prune",
 	} {
 		desc, ok := got[name]
 		if !ok {
@@ -173,8 +173,8 @@ func TestE2EMCPListsToolsResourcesAndTemplate(t *testing.T) {
 			t.Errorf("tool %q needs a description that says when to use it, got %q", name, desc)
 		}
 	}
-	if len(got) != 16 {
-		t.Errorf("expected 16 tools, got %d: %v", len(got), got)
+	if len(got) != 17 {
+		t.Errorf("expected 17 tools, got %d: %v", len(got), got)
 	}
 	if !strings.Contains(got["create_worktree"], "create_workspace") {
 		t.Errorf("create_worktree must point to create_workspace, got %q", got["create_worktree"])

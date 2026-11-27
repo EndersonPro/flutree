@@ -14,7 +14,7 @@ stdout is the JSON-RPC transport: `--json` is rejected and nothing else is writt
 | Resources | `flutree://guide`, `flutree://workspaces`, `flutree://config` and the template `flutree://workspace/{name}`. |
 | Prompts | `create_workspace_flow(name?, root_path?)`, `add_package_flow(workspace)`, `finish_workspace_flow(workspace)`. |
 | Elicitation | Asks the user directly when the client declares the `elicitation` capability; see [Asking the user](#asking-the-user). |
-| Tools | 16 tools: 9 original ones plus `discover_repos`, `inspect_repo`, `list_branches`, `plan_create`, `create_workspace`, `workspace_status`, `doctor`. |
+| Tools | 17 tools: 9 original ones plus `discover_repos`, `inspect_repo`, `list_branches`, `plan_create`, `create_workspace`, `workspace_status`, `doctor`, `prune`. |
 
 Tool results are JSON in a text content block. The new tools also return the same object as
 `structuredContent`. Errors are tool results with `isError: true` and a JSON body
@@ -40,6 +40,7 @@ Two kinds of decisions belong to the user, never to the agent: inputs the agent 
 | --- | --- |
 | `plan_create`, `create_workspace` | A missing `base_branch` (a string field; the repo's local and `origin/*` branches become an `enum`, the current branch the default). `packages` when the argument is omitted (the repos discovered near the root, except the root). A base branch for each package without one in `package_base`. |
 | `create_workspace` without `confirm=true` | A yes/no confirmation that lists the root and package worktrees, branches and generated files. |
+| `prune` (`apply=true`) | Always (even with `confirm=true`): a yes/no confirmation that lists every workspace to delete and, for dirty or unmerged ones named in `select`, what is lost. |
 | `complete_worktree` | Always (even with `confirm=true`): a yes/no confirmation that lists every worktree folder to delete and the branches that are kept, marking dirty worktrees. |
 | `pubget` with `force=true` | A yes/no confirmation. A plain `pubget` is not gated. |
 
@@ -86,7 +87,7 @@ user and calls the tool again with the answers or `confirm=true`. `complete_work
 | `flutree://guide` | `text/markdown` | Layout, branches, `pubspec_overrides.yaml`, registry, SDK setup, config, flow and examples. |
 | `flutree://workspaces` | `application/json` | Array of `{name, branch, path, repo_root, status, reason?, package_count}` (same rows as `list_worktrees` with `global_scope=true`). |
 | `flutree://workspace/{name}` | `application/json` | The `workspace_status` object for `{name}`. An unknown name is a JSON-RPC error. |
-| `flutree://config` | `application/json` | `{"scope.root", "workspace.generate", "sdk.manager"}` as strings (effective values; `scope.root` is empty when unset). |
+| `flutree://config` | `application/json` | `{"scope.root", "workspace.generate", "sdk.manager", "cleanup.stale_days"}` as strings (effective values; `scope.root` is empty when unset). |
 
 ## Tools
 
@@ -161,6 +162,12 @@ Read-only state of one workspace.
 - Worktrees created before the base was stored, or whose base no longer resolves, omit `ahead`/`behind` and carry a short `ahead_behind_note`. The status never fails because of it.
 - Errors: `precondition` when the workspace is not registered.
 
+### prune
+
+- Arguments: `apply` (default false), `select` (workspace names to remove even when dirty or unmerged), `stale_days` (override `cleanup.stale_days`), `confirm`.
+- Read-only without `apply`. Result: `{schema: "flutree.prune/v1", dry_run, stale_days, candidates: [{name, branch, path, status, size_bytes, age_days, stale, dirty, merged, reasons, safe, selected, would_lose?, worktrees}], summary, removed[]}`. A candidate is merged into `origin/<base>`, broken, missing or older than `cleanup.stale_days`; `safe` means removing it loses nothing, otherwise `would_lose` has `uncommitted_files` and `unmerged_commits`.
+- `apply=true` removes the safe candidates plus the ones in `select`, only after the user confirms (elicitation, or `needs_user_input` with `pruned: false` until you call again with `confirm=true`). Only the workspaces shown in the confirmation are removed. Branches are never deleted. Broken worktrees have their folder and registry entry deleted, only inside `~/Documents/worktrees`.
+
 ### doctor
 
 Health report and safe repairs.
@@ -178,8 +185,8 @@ Names and arguments are unchanged apart from the new optional `confirm` on `comp
 | `list_worktrees` | `show_all`, `global_scope`. Read-only. Rows are `{name, branch, path, repo_root, status, reason?, package_count}`; `status` is `active`, `missing`, `broken` (with `reason`) or `completed`, validated for every worktree of the workspace. |
 | `create_worktree` | Legacy one-shot create without a confirmation step; prefer `plan_create` + `create_workspace`. |
 | `add_repo` | `workspace_name`, `repos`, `scope`, `package_branch_source`, `package_base`, `sync_policy`, `reuse_existing_branch`, `copy_root_files`. |
-| `complete_worktree` | Destructive: removes the worktrees (branches stay). Refuses dirty worktrees unless `force`. Asks the user first (elicitation), or needs `confirm=true` after the agent asked. Check `workspace_status` first. |
+| `complete_worktree` | Destructive: removes the worktrees (branches stay). Refuses dirty worktrees unless `force`. Asks the user first (elicitation), or needs `confirm=true` after the agent asked. Check `workspace_status` first. Optional `delete_merged_branches=true` also deletes, after the worktrees are removed, each workspace branch merged into `origin/<base>` (`git branch -d`, never `-D`); the result adds `branches: [{repo_root, branch, status: deleted|kept, reason?, compared_to?}]`. |
 | `pubget` | `name`, `force`, `confirm` (only needed with `force=true`). |
 | `clean_worktree` | Acts on the managed worktree containing the server's working directory. |
-| `get_config` / `set_config` | Keys `scope.root`, `workspace.generate`, `sdk.manager`. |
+| `get_config` / `set_config` | Keys `scope.root`, `workspace.generate`, `sdk.manager`, `cleanup.stale_days`. |
 | `get_version` | Binary version. |

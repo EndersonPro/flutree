@@ -128,7 +128,20 @@ func RenderCompleteSuccess(result domain.CompleteResult) {
 		b.WriteString(KeyValue("Registry", "stale entry cleaned (missing path)"))
 	}
 	b.WriteString("\n")
-	b.WriteString(KeyValue("Branch", result.Record.Branch+" (retained)"))
+	if result.Branches == nil {
+		b.WriteString(KeyValue("Branch", result.Record.Branch+" (retained)"))
+	} else {
+		for i, br := range result.Branches {
+			if i > 0 {
+				b.WriteString("\n")
+			}
+			status := br.Status
+			if br.Reason != "" {
+				status += " (" + br.Reason + ")"
+			}
+			b.WriteString(KeyValue("Branch", br.Branch+": "+status))
+		}
+	}
 
 	header := uiIconStyle.Render("✅") + uiSuccessHeader.Render("Worktree Completed")
 	fmt.Println(header)
@@ -212,6 +225,26 @@ func RenderAddRepoSuccess(result domain.AddRepoResult) {
 	warnSDKFailures(result.SDKSetup)
 }
 
+// listSize is the Size cell of `flutree list`; unmanaged worktrees have none.
+func listSize(row domain.ListRow) string {
+	if row.SizeBytes == nil {
+		return "-"
+	}
+	return domain.FormatBytes(*row.SizeBytes)
+}
+
+// listAge is the Age cell: whole days since creation, flagged when stale.
+func listAge(row domain.ListRow) string {
+	if row.AgeDays == nil {
+		return "-"
+	}
+	age := fmt.Sprintf("%dd", *row.AgeDays)
+	if row.Stale {
+		age += " (stale)"
+	}
+	return age
+}
+
 func RenderList(rows []domain.ListRow, includeUnmanaged bool) {
 	if len(rows) == 0 {
 		next := "Run `flutree create <name> --branch <branch>` to start one."
@@ -246,12 +279,12 @@ func RenderList(rows []domain.ListRow, includeUnmanaged bool) {
 		if row.PackageCount > 0 {
 			displayName = fmt.Sprintf("%s (+%d packages)", row.Name, row.PackageCount)
 		}
-		tableRows = append(tableRows, []string{displayName, row.Branch, statusWithReason(row.Status, row.Reason), row.Path})
+		tableRows = append(tableRows, []string{displayName, row.Branch, statusWithReason(row.Status, row.Reason), listSize(row), listAge(row), row.Path})
 	}
 
 	header := uiIconStyle.Render("🌳") + uiHeaderStyle.Render("Managed Worktrees")
 	fmt.Println(header)
-	fmt.Println(uiBodyStyle.Render(renderStyledTable([]string{"Name", "Branch", "Status", "Path"}, tableRows, rows)))
+	fmt.Println(uiBodyStyle.Render(renderStyledTable([]string{"Name", "Branch", "Status", "Size", "Age", "Path"}, tableRows, rows)))
 }
 
 // statusWithReason shows "broken (source_repo_missing)" for a broken status.

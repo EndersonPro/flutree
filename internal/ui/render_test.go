@@ -100,7 +100,7 @@ func TestRenderListIncludesPackageAssociationHint(t *testing.T) {
 
 	output := captureStdout(t, func() { RenderList(rows, false) })
 
-	if !regexp.MustCompile(`│\s*Name\s*│\s*Branch\s*│\s*Status\s*│\s*Path\s*│`).MatchString(output) {
+	if !regexp.MustCompile(`│\s*Name\s*│\s*Branch\s*│\s*Status\s*│\s*Size\s*│\s*Age\s*│\s*Path\s*│`).MatchString(output) {
 		t.Fatalf("expected list table header, got: %q", output)
 	}
 	if !strings.Contains(output, "feature-login (+2 packages)") {
@@ -116,8 +116,8 @@ func TestRenderListFourColumnsInOrder(t *testing.T) {
 
 	output := captureStdout(t, func() { RenderList(rows, false) })
 
-	// Verify four columns appear in order: Name, Branch, Status, Path
-	if !regexp.MustCompile(`│\s*Name\s*│\s*Branch\s*│\s*Status\s*│\s*Path\s*│`).MatchString(output) {
+	// Verify the columns appear in order: Name, Branch, Status, Size, Age, Path
+	if !regexp.MustCompile(`│\s*Name\s*│\s*Branch\s*│\s*Status\s*│\s*Size\s*│\s*Age\s*│\s*Path\s*│`).MatchString(output) {
 		t.Fatalf("expected four columns in order, got: %q", output)
 	}
 	if !strings.Contains(output, "alpha") {
@@ -253,5 +253,16 @@ func TestRenderCleanSuccessIncludesForceMetadata(t *testing.T) {
 	}
 	if !strings.Contains(output, "Lock: pubspec.lock removed") {
 		t.Fatalf("expected lock removal line, got: %q", output)
+	}
+}
+
+func TestRenderListShowsSizeAndAgeAndFlagsStale(t *testing.T) {
+	size, age := int64(2048), 75
+	rows := []domain.ListRow{{Name: "old", Branch: "b", Status: "active", Path: "/tmp/old", SizeBytes: &size, AgeDays: &age, Stale: true}}
+	output := captureStdout(t, func() { RenderList(rows, false) })
+	for _, want := range []string{"2.0 KiB", "75d (stale)"} {
+		if !strings.Contains(output, want) {
+			t.Fatalf("expected %q in list output, got: %q", want, output)
+		}
 	}
 }

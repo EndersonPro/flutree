@@ -73,6 +73,7 @@ go test ./...
 - `--all` also includes unmanaged Git worktrees discovered from `git worktree list --porcelain` for discovered managed repos.
 
 `flutree complete NAME [OPTIONS]`
+- `--delete-merged-branches` deletes, after the worktrees are removed, each workspace branch merged into `origin/<base>` (`git branch -d`, never `-D`) and reports the ones kept and why.
 - Remove-only MVP completion flow.
 - Removes the worktree and keeps the local branch.
 - If a tracked worktree path is already missing, it cleans the stale registry entry and reports success.
@@ -182,6 +183,7 @@ Output fields:
 - `Name`: managed name, or `-` for unmanaged rows.
 - `Branch`: tracked branch for managed, detected branch for unmanaged.
 - `Path`: filesystem path.
+- `Size` and `Age`: disk size of the workspace (every regular file, symlinks skipped) and days since creation (`created_at`, else the folder's modification time); older than `cleanup.stale_days` shows `(stale)`. `--json` adds `size_bytes`, `age_days` and `stale`.
 - `Status`: `active`, `missing`, `broken`, `unmanaged`, or `completed`. A `broken` row shows its reason (`source_repo_missing`, `gitdir_missing` or `not_registered_in_source`; `reason` in `--json`).
 
 Status validation, for every worktree of the workspace: the folder exists; `git -C <path> rev-parse --git-dir` succeeds; the source repository (`repo_root`) exists and is a git repository; the path appears in `git -C <repo_root> worktree list --porcelain`. The workspace status is the worst of its worktrees: `broken`, then `missing`, then `active`. One `git worktree list` runs per source repository.
@@ -205,6 +207,15 @@ Notes:
 - `--json` prints `{schema: "flutree.doctor/v1", ok, summary: {ok, warn, err}, checks: [{id, title, status, items[]}], fixes[], applied?}`.
 - `--fix` lists the safe actions (remove registry entries whose folder is gone, together with the git metadata of exactly those flutree worktrees, never worktrees you added yourself; a workspace whose root folder is gone while package folders still exist is skipped and the report suggests `flutree complete <ws> --force`), asks for confirmation and applies only those. Without a terminal it needs `--yes` and otherwise exits `2` without changing anything. It never deletes folders or branches.
 
+## prune
+
+`flutree prune [--dry-run] [--yes] [--select WORKSPACE]... [--stale-days N] [--json]` lists the workspaces that are merged into `origin/<base>` (or the local base without an origin ref), broken, missing or older than `cleanup.stale_days` (default 60), with size, age, dirty state and merge state.
+
+- Without `--yes` and without a terminal it is a dry run and exits `0`; in a terminal it offers a numbered selection.
+- `--yes` removes only the safe candidates (merged and clean, broken, missing). Dirty or unmerged workspaces need `--select <workspace>`, and the report lists the uncommitted files and unmerged commits that would be lost.
+- Healthy worktrees are removed like `flutree complete`; broken ones (source clone gone) have their folder and registry entry deleted, only inside `~/Documents/worktrees` and without following symlinks. Branches are always kept.
+- `--json` prints `{schema: "flutree.prune/v1", dry_run, stale_days, candidates[], summary, removed[]}`.
+
 ## complete
 
 Options:
@@ -216,6 +227,7 @@ Examples:
 
 ```bash
 flutree complete auth-fix --yes
+flutree complete auth-fix --yes --delete-merged-branches
 flutree complete auth-fix --non-interactive --yes
 ```
 
@@ -303,6 +315,7 @@ Supported keys:
 - `scope.root`: default discovery root for `create` and `add-repo`.
 - `workspace.generate`: `true`/`false` (default `true`); whether `create` writes the VSCode `.code-workspace` when neither `--workspace` nor `--no-workspace` is passed.
 - `sdk.manager`: `auto`/`fvm`/`puro`/`none` (default `auto`); Flutter SDK manager run in every new worktree.
+- `cleanup.stale_days`: positive whole number (default `60`); age after which `list` flags a workspace as stale and `prune` offers it.
 
 Examples:
 

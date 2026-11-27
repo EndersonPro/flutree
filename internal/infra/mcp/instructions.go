@@ -26,8 +26,9 @@ RECOMMENDED FLOW
 5. Show the plan to the user and get an explicit yes.
 6. Create: create_workspace with the same arguments plus confirm=true. Without confirm=true nothing is created and the plan is returned again.
 7. Verify and prepare: workspace_status(name) for paths, branches, dirty state and overrides; pubget(name) to run pub get (packages first, then root).
-8. Later: add_repo adds repositories to an existing workspace; complete_worktree(name) removes the worktrees (the local branches stay).
-9. Health: doctor reports registry vs disk, broken or prunable worktrees, missing source clones, merged branches, dirty worktrees, disk size and the MCP binary. It is read-only; doctor(fix=true) lists the safe repairs (drop registry entries whose folder is gone, removes the git worktree metadata of flutree worktrees whose folder is gone) and applies them only after the user confirms.
+8. Later: add_repo adds repositories to an existing workspace; complete_worktree(name) removes the worktrees (the local branches stay; delete_merged_branches=true also deletes the ones merged into origin/<base> with git branch -d).
+9. Cleanup: prune reports the workspaces that are merged, broken, missing or stale, with size, age and what removal would lose (read-only). prune(apply=true) removes the safe ones, plus any the user names in select, only after the user confirms (it always asks when the client can elicit; otherwise confirm=true after you asked). It never deletes branches.
+10. Health: doctor reports registry vs disk, broken or prunable worktrees, missing source clones, merged branches, dirty worktrees, disk size and the MCP binary. It is read-only; doctor(fix=true) lists the safe repairs (drop registry entries whose folder is gone, removes the git worktree metadata of flutree worktrees whose folder is gone) and applies them only after the user confirms.
 
 ASKING THE USER
 - If the client supports elicitation, plan_create and create_workspace ask the user directly for a missing base_branch, the packages (when you omit the argument) and each package's base branch, and create_workspace, complete_worktree and force=true on pubget ask a yes/no question before acting. A decline or cancel comes back as a normal result with status declined_by_user or cancelled_by_user and user_declined=true: nothing was executed, so do not retry on your own.

@@ -487,3 +487,6 @@ func (f *fakeGit) BranchMergedInto(string, string, string) (bool, string, error)
 	return false, "", nil
 }
 func (f *fakeGit) RevParseGitDir(string) error { return nil }
+
+func (f *fakeGit) DeleteMergedBranch(string, string) error { return nil }
+func (f *fakeGit) DirtyFileCount(string) (int, error)      { return 0, nil }

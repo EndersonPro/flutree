@@ -30,6 +30,12 @@ type GitPort interface {
 	BaseBranchExists(repoRoot, branch string) (bool, error)
 	// DeleteBranch force-deletes a local branch (never a checked-out one).
 	DeleteBranch(repoRoot, branch string) error
+	// DeleteMergedBranch deletes a local branch with `git branch -d`, which
+	// refuses a branch that is not fully merged or that is checked out. It
+	// never uses -D.
+	DeleteMergedBranch(repoRoot, branch string) error
+	// DirtyFileCount counts the entries of `git status --porcelain` in path.
+	DirtyFileCount(path string) (int, error)
 	// CurrentBranch returns the checked-out branch ("" when HEAD is detached).
 	CurrentBranch(repoRoot string) (string, error)
 	// ListBranches returns local branches and origin/* remote-tracking branches

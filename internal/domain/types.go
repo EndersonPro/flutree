@@ -245,7 +245,19 @@ type UserConfigDocument struct {
 	Scope     UserScopeConfig     `json:"scope"`
 	Workspace UserWorkspaceConfig `json:"workspace"`
 	SDK       UserSDKConfig       `json:"sdk"`
+	// Cleanup is omitted from the file until a cleanup key is set.
+	Cleanup *UserCleanupConfig `json:"cleanup,omitempty"`
 }
+
+// UserCleanupConfig holds the persisted cleanup settings.
+type UserCleanupConfig struct {
+	// StaleDays is the age, in days, after which a workspace is stale.
+	// Zero means "not configured" (DefaultStaleDays).
+	StaleDays int `json:"stale_days,omitempty"`
+}
+
+// DefaultStaleDays is the cleanup.stale_days default.
+const DefaultStaleDays = 60
 
 // UserSDKConfig holds the preferred Flutter SDK manager. Empty means auto.
 type UserSDKConfig struct {
@@ -306,6 +318,12 @@ type ListRow struct {
 	// not_registered_in_source); it is omitted otherwise.
 	Reason       string `json:"reason,omitempty"`
 	PackageCount int    `json:"package_count"`
+	// SizeBytes is the disk size of the workspace (root plus packages) and
+	// AgeDays its age; both are omitted for unmanaged worktrees. Stale is true
+	// when AgeDays exceeds cleanup.stale_days.
+	SizeBytes *int64 `json:"size_bytes,omitempty"`
+	AgeDays   *int   `json:"age_days,omitempty"`
+	Stale     bool   `json:"stale"`
 }
 
 type ListInput struct {
@@ -318,6 +336,26 @@ type CompleteInput struct {
 	Yes            bool
 	Force          bool
 	NonInteractive bool
+	// DeleteMergedBranches also deletes, once the worktrees are removed, each
+	// workspace branch that is merged into origin/<base> (git branch -d).
+	DeleteMergedBranches bool
+}
+
+// Branch outcomes reported by complete --delete-merged-branches.
+const (
+	BranchDeleted = "deleted"
+	BranchKept    = "kept"
+)
+
+// BranchOutcome reports what happened to one workspace branch after complete.
+type BranchOutcome struct {
+	RepoRoot string `json:"repo_root"`
+	Branch   string `json:"branch"`
+	Status   string `json:"status"` // deleted | kept
+	// Reason says why a branch was kept; ComparedTo names the ref a merged
+	// branch was checked against.
+	Reason     string `json:"reason,omitempty"`
+	ComparedTo string `json:"compared_to,omitempty"`
 }
 
 type CompleteResult struct {
@@ -325,6 +363,8 @@ type CompleteResult struct {
 	RemovedBranch bool           `json:"removed_branch"`
 	NextStep      string         `json:"next_step"`
 	StaleCleaned  bool           `json:"stale_cleaned"`
+	// Branches is present only with DeleteMergedBranches.
+	Branches []BranchOutcome `json:"branches,omitempty"`
 }
 
 type PubTool string

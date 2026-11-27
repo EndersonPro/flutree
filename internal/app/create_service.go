@@ -282,6 +282,7 @@ func (s *CreateService) Apply(plan domain.CreateDryPlan, options domain.CreateAp
 		Path:       plan.Root.Path,
 		RepoRoot:   plan.Root.Repo.RepoRoot,
 		Status:     "active",
+		CreatedAt:  newCreatedAt(),
 		BaseBranch: plan.Root.BaseBranch,
 	}
 	if err := s.registry.Upsert(rootRecord); err != nil {
@@ -297,6 +298,7 @@ func (s *CreateService) Apply(plan domain.CreateDryPlan, options domain.CreateAp
 			Path:       pkg.Path,
 			RepoRoot:   pkg.Repo.RepoRoot,
 			Status:     "active",
+			CreatedAt:  newCreatedAt(),
 			BaseBranch: pkg.BaseBranch,
 		}
 		if err := s.registry.Upsert(record); err != nil {
