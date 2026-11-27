@@ -38,6 +38,17 @@ type GitPort interface {
 	// resolved like a worktree start point: a local commit-ish, else
 	// origin/<base>. It returns an error when base cannot be resolved.
 	AheadBehind(worktreePath, base string) (ahead, behind int, err error)
+	// CompareBase is AheadBehind for status reporting: it measures against
+	// origin/<base> when that remote-tracking ref exists (else the local base),
+	// names the ref used, and reports how far the local <base> is behind
+	// origin/<base>. It never fetches.
+	CompareBase(worktreePath, base string) (domain.BaseComparison, error)
+	// BranchMergedInto reports whether branch is merged into origin/<base> (or
+	// the local base when there is no origin ref) and the ref compared to.
+	BranchMergedInto(repoRoot, branch, base string) (merged bool, comparedTo string, err error)
+	// RevParseGitDir succeeds when path is a usable git repository or worktree
+	// (git -C <path> rev-parse --git-dir).
+	RevParseGitDir(path string) error
 }
 
 // SDKPort reads Flutter SDK pins and runs the SDK manager in a worktree.

@@ -1071,3 +1071,11 @@ func (f *fakeCreateGit) ListBranches(string) ([]string, []string, error) {
 }
 
 func (f *fakeCreateGit) AheadBehind(string, string) (int, int, error) { return 0, 0, nil }
+
+func (f *fakeCreateGit) CompareBase(string, string) (domain.BaseComparison, error) {
+	return domain.BaseComparison{}, nil
+}
+func (f *fakeCreateGit) BranchMergedInto(string, string, string) (bool, string, error) {
+	return false, "", nil
+}
+func (f *fakeCreateGit) RevParseGitDir(string) error { return nil }

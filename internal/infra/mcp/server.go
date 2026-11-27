@@ -67,6 +67,7 @@ type MCPServices struct {
 	Clean    cleanRunner
 	Config   configRunner
 	Inspect  inspectRunner
+	Doctor   doctorRunner
 }
 
 // BuildServer constructs and returns a fully registered MCP server, or an
@@ -98,6 +99,9 @@ func BuildServer(version string, services MCPServices) (*mcpserver.MCPServer, er
 	if services.Inspect == nil {
 		nilFields = append(nilFields, "Inspect")
 	}
+	if services.Doctor == nil {
+		nilFields = append(nilFields, "Doctor")
+	}
 	if len(nilFields) > 0 {
 		return nil, fmt.Errorf("BuildServer: nil service fields: %v", nilFields)
 	}
@@ -125,6 +129,7 @@ func BuildServer(version string, services MCPServices) (*mcpserver.MCPServer, er
 	s.AddTool(buildPlanCreateTool(), makePlanCreateHandler(services))
 	s.AddTool(buildCreateWorkspaceTool(), makeCreateWorkspaceHandler(services))
 	s.AddTool(buildWorkspaceStatusTool(), makeWorkspaceStatusHandler(services))
+	s.AddTool(buildDoctorTool(), makeDoctorHandler(services))
 
 	registerResources(s, services)
 	registerPrompts(s)
@@ -143,7 +148,7 @@ type toolHandler = func(ctx context.Context, req mcplib.CallToolRequest) (*mcpli
 // buildListWorktreesTool defines the tool schema for list_worktrees.
 func buildListWorktreesTool() mcplib.Tool {
 	return mcplib.NewTool("list_worktrees",
-		mcplib.WithDescription("List the workspaces flutree manages (name, branch, root path, status active|missing|completed, package_count). Use it first to see what already exists, and to check that a name is free before planning a new workspace. Read-only. Same data as the flutree://workspaces resource."),
+		mcplib.WithDescription("List the workspaces flutree manages (name, branch, root path, status, reason, package_count). status is validated for every worktree, never assumed: active (folder exists, git accepts it, the source repo lists it), missing (folder gone), broken (the folder exists but git does not accept it; reason is source_repo_missing, gitdir_missing or not_registered_in_source) or completed. A workspace takes the worst status of its worktrees (broken, then missing, then active). Use it first to see what already exists, and to check that a name is free before planning a new workspace. Read-only. Same data as the flutree://workspaces resource."),
 		mcplib.WithReadOnlyHintAnnotation(true), mcplib.WithDestructiveHintAnnotation(false),
 		mcplib.WithBoolean("show_all", mcplib.Description("Also list git worktrees that flutree does not manage (default false).")),
 		mcplib.WithBoolean("global_scope", mcplib.Description("List workspaces of every repository, not only the repository of the server's working directory. Agents usually want true (default false).")),

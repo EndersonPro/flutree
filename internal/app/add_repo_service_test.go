@@ -972,3 +972,11 @@ func (f *fakeAddRepoGit) ListBranches(string) ([]string, []string, error) {
 }
 
 func (f *fakeAddRepoGit) AheadBehind(string, string) (int, int, error) { return 0, 0, nil }
+
+func (f *fakeAddRepoGit) CompareBase(string, string) (domain.BaseComparison, error) {
+	return domain.BaseComparison{}, nil
+}
+func (f *fakeAddRepoGit) BranchMergedInto(string, string, string) (bool, string, error) {
+	return false, "", nil
+}
+func (f *fakeAddRepoGit) RevParseGitDir(string) error { return nil }

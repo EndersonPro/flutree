@@ -78,19 +78,83 @@ func (g *Gateway) BranchExists(repoRoot, branch string) (bool, error) {
 	return false, domain.NewError(domain.CategoryGit, 1, "Failed to check local branch existence.", "Branch: "+branch, err)
 }
 
+// RemoteBranchExists reports whether branch exists on origin, fetching it when
+// it does. It distinguishes three outcomes:
+//
+//   - the branch is on origin: true, nil (and refs/remotes/origin/<branch> is fresh);
+//   - the remote answered and the branch is absent: false, nil;
+//   - the remote could not be reached or refused the request (network, auth,
+//     unknown host, a path that is not a repository): false and a typed
+//     domain.AppError (errors.Is(err, domain.ErrFetchFailed)).
+//
+// A repository with no "origin" remote at all is not a network error: it keeps
+// returning false, nil, as before.
 func (g *Gateway) RemoteBranchExists(repoRoot, branch string) (bool, error) {
 	branch = strings.TrimSpace(branch)
 	if branch == "" {
 		return false, domain.NewError(domain.CategoryInput, 2, "Target branch cannot be empty.", "Pass --branch or rely on the default branch contract.", nil)
 	}
 
-	// Fetch the branch from origin (prune stale refs)
-	if _, err := g.run(repoRoot, "fetch", "--prune", "origin", branch); err != nil {
-		return false, nil // fetch failure = treat as not existing
+	found, err := g.fetchOrigin(repoRoot, branch)
+	if errors.Is(err, errNoOrigin) {
+		return false, nil
 	}
-	// Check if remote ref exists
-	_, err := g.run(repoRoot, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/"+branch)
+	if err != nil || !found {
+		return false, err
+	}
+	_, err = g.run(repoRoot, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/"+branch)
 	return err == nil, nil
+}
+
+// errNoOrigin reports that the repository has no remote named origin.
+var errNoOrigin = errors.New("repository has no origin remote")
+
+// fetchOrigin asks origin whether branch exists (git ls-remote --exit-code:
+// exit 2 means "no such ref", any other failure means the remote could not be
+// queried) and, when it does, fetches it with --prune.
+//
+// It returns found=false and a nil error when origin answered and the branch is
+// absent, a typed fetch error when the remote could not be reached, and
+// errNoOrigin when there is no origin remote.
+func (g *Gateway) fetchOrigin(repoRoot, branch string) (bool, error) {
+	remoteURL, err := g.run(repoRoot, "remote", "get-url", "origin")
+	if err != nil {
+		return false, errNoOrigin
+	}
+	remoteURL = strings.TrimSpace(remoteURL)
+	repoName := filepath.Base(repoRoot)
+
+	out, code, runErr := g.runExit(repoRoot, "ls-remote", "--exit-code", "--heads", "origin", "refs/heads/"+branch)
+	switch code {
+	case 0:
+	case 2:
+		return false, nil
+	default:
+		return false, domain.NewFetchError(repoName, "origin", remoteURL, strings.TrimSpace(out), runErr)
+	}
+	if out, code, runErr = g.runExit(repoRoot, "fetch", "--prune", "origin", branch); code != 0 {
+		return false, domain.NewFetchError(repoName, "origin", remoteURL, strings.TrimSpace(out), runErr)
+	}
+	return true, nil
+}
+
+// runExit runs git and returns its combined output and exit code instead of
+// wrapping a failure, for commands whose exit code carries meaning. The code
+// is -1 when git could not be started.
+func (g *Gateway) runExit(cwd string, args ...string) (string, int, error) {
+	cmd := exec.Command("git", args...)
+	if cwd != "" {
+		cmd.Dir = cwd
+	}
+	out, err := cmd.CombinedOutput()
+	if err == nil {
+		return string(out), 0, nil
+	}
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		return string(out), exitErr.ExitCode(), err
+	}
+	return string(out), -1, err
 }
 
 func (g *Gateway) SyncBranchWithRemote(repoRoot, branch string) error {
@@ -99,8 +163,15 @@ func (g *Gateway) SyncBranchWithRemote(repoRoot, branch string) error {
 		return domain.NewError(domain.CategoryInput, 2, "Target branch cannot be empty.", "Pass --branch with a non-empty value.", nil)
 	}
 
-	if _, err := g.run(repoRoot, "fetch", "--prune", "origin", branch); err != nil {
-		return domain.NewError(domain.CategoryGit, 1, "Failed to fetch branch from origin before creating worktree.", "Branch: "+branch, err)
+	found, err := g.fetchOrigin(repoRoot, branch)
+	if err != nil {
+		if errors.Is(err, errNoOrigin) {
+			return domain.NewError(domain.CategoryGit, 1, "Failed to fetch branch from origin before creating worktree.", "Branch: "+branch+" | the repository has no 'origin' remote", err)
+		}
+		return err
+	}
+	if !found {
+		return domain.NewError(domain.CategoryGit, 1, "Failed to fetch branch from origin before creating worktree.", "Branch: "+branch+" | the branch does not exist on origin", nil)
 	}
 
 	remoteRef := "refs/remotes/origin/" + branch
@@ -152,8 +223,15 @@ func (g *Gateway) SyncBaseBranch(repoRoot, baseBranch string) (string, error) {
 	if baseBranch == "" {
 		baseBranch = "main"
 	}
-	if _, err := g.run(repoRoot, "fetch", "--prune", "origin", baseBranch); err != nil {
-		return "", domain.NewError(domain.CategoryGit, 1, "Failed to sync base branch from origin before creating worktree.", "Base branch: "+baseBranch, err)
+	found, err := g.fetchOrigin(repoRoot, baseBranch)
+	if err != nil {
+		if errors.Is(err, errNoOrigin) {
+			return "", domain.NewError(domain.CategoryGit, 1, "Failed to sync base branch from origin before creating worktree.", "Base branch: "+baseBranch+" | the repository has no 'origin' remote", err)
+		}
+		return "", err
+	}
+	if !found {
+		return "", domain.NewError(domain.CategoryGit, 1, "Failed to sync base branch from origin before creating worktree.", "Base branch: "+baseBranch+" | the branch does not exist on origin", nil)
 	}
 	startPoint := "origin/" + baseBranch
 	if _, err := g.run(repoRoot, "rev-parse", "--verify", "--quiet", "refs/remotes/"+startPoint); err != nil {
@@ -321,6 +399,12 @@ func (g *Gateway) AheadBehind(worktreePath, base string) (int, int, error) {
 	if !ok {
 		return 0, 0, domain.NewError(domain.CategoryGit, 1, "Base branch '"+base+"' does not resolve.", worktreePath, nil)
 	}
+	return g.countAheadBehind(worktreePath, ref)
+}
+
+// countAheadBehind counts the commits of HEAD missing from ref (ahead) and the
+// commits of ref missing from HEAD (behind).
+func (g *Gateway) countAheadBehind(worktreePath, ref string) (int, int, error) {
 	out, err := g.run(worktreePath, "rev-list", "--left-right", "--count", ref+"...HEAD")
 	if err != nil {
 		return 0, 0, err
@@ -338,6 +422,110 @@ func (g *Gateway) AheadBehind(worktreePath, base string) (int, int, error) {
 		return 0, 0, domain.NewError(domain.CategoryGit, 1, "Failed to parse ahead counter.", out, err)
 	}
 	return ahead, behind, nil
+}
+
+// refExists reports whether ref resolves to an object. It reads local refs only.
+func (g *Gateway) refExists(cwd, ref string) bool {
+	_, err := g.run(cwd, "rev-parse", "--verify", "--quiet", ref)
+	return err == nil
+}
+
+// CompareBase compares the worktree HEAD with its base. When
+// refs/remotes/origin/<base> exists, ahead/behind are measured against it and
+// LocalBaseBehind reports how many commits the local <base> lacks versus
+// origin/<base> (set only when the local branch exists too). Without an origin
+// ref it keeps the previous behavior and measures against the local base. It
+// never fetches: the refs are used as they are.
+func (g *Gateway) CompareBase(worktreePath, base string) (domain.BaseComparison, error) {
+	base = strings.TrimSpace(base)
+	remote := "origin/" + base
+	if base != "" && g.refExists(worktreePath, "refs/remotes/"+remote+"^{commit}") {
+		ahead, behind, err := g.countAheadBehind(worktreePath, "refs/remotes/"+remote)
+		if err != nil {
+			return domain.BaseComparison{}, err
+		}
+		cmp := domain.BaseComparison{ComparedTo: remote, Ahead: ahead, Behind: behind}
+		if g.refExists(worktreePath, "refs/heads/"+base+"^{commit}") {
+			out, err := g.run(worktreePath, "rev-list", "--count", "refs/heads/"+base+"..refs/remotes/"+remote)
+			if err != nil {
+				return domain.BaseComparison{}, err
+			}
+			n, err := strconv.Atoi(strings.TrimSpace(out))
+			if err != nil {
+				return domain.BaseComparison{}, domain.NewError(domain.CategoryGit, 1, "Failed to parse local base divergence.", strings.TrimSpace(out), err)
+			}
+			cmp.LocalBaseBehind = &n
+		}
+		return cmp, nil
+	}
+	ref, ok := g.resolveStartPoint(worktreePath, base)
+	if !ok {
+		return domain.BaseComparison{}, domain.NewError(domain.CategoryGit, 1, "Base branch '"+base+"' does not resolve.", worktreePath, nil)
+	}
+	ahead, behind, err := g.countAheadBehind(worktreePath, ref)
+	if err != nil {
+		return domain.BaseComparison{}, err
+	}
+	return domain.BaseComparison{ComparedTo: ref, Ahead: ahead, Behind: behind}, nil
+}
+
+// BranchMergedInto reports whether branch is merged into base, measured against
+// origin/<base> when that remote-tracking ref exists and against the local base
+// otherwise (git merge-base --is-ancestor). It returns the ref compared to. A
+// branch that never received a commit of its own is not reported as merged,
+// even though its tip is trivially an ancestor of the base. It never fetches.
+func (g *Gateway) BranchMergedInto(repoRoot, branch, base string) (bool, string, error) {
+	branch, base = strings.TrimSpace(branch), strings.TrimSpace(base)
+	if branch == "" || base == "" {
+		return false, "", domain.NewError(domain.CategoryInput, 2, "Branch and base are required.", "", nil)
+	}
+	ref, compared := "", ""
+	if g.refExists(repoRoot, "refs/remotes/origin/"+base+"^{commit}") {
+		ref, compared = "refs/remotes/origin/"+base, "origin/"+base
+	} else if resolved, ok := g.resolveStartPoint(repoRoot, base); ok {
+		ref, compared = resolved, resolved
+	} else {
+		return false, "", domain.NewError(domain.CategoryGit, 1, "Base branch '"+base+"' does not resolve.", repoRoot, nil)
+	}
+	if !g.refExists(repoRoot, "refs/heads/"+branch+"^{commit}") {
+		return false, compared, domain.NewError(domain.CategoryGit, 1, "Branch '"+branch+"' does not exist locally.", repoRoot, nil)
+	}
+	_, code, runErr := g.runExit(repoRoot, "merge-base", "--is-ancestor", "refs/heads/"+branch, ref)
+	switch code {
+	case 0:
+		// An ancestor of the base. A branch that never got a commit is trivially
+		// one, so require some history of its own (the reflog, since the tips
+		// of a fast-forwarded branch and its base are equal).
+		return g.branchHasOwnHistory(repoRoot, branch), compared, nil
+	case 1:
+		return false, compared, nil
+	default:
+		return false, compared, domain.NewError(domain.CategoryGit, 1, "git merge-base failed.", "Branch: "+branch+" | Base: "+compared, runErr)
+	}
+}
+
+// branchHasOwnHistory reports whether the reflog of a local branch records
+// anything besides its creation (a commit, a merge, a reset...). A branch
+// created and never touched has nothing but "branch:" entries.
+func (g *Gateway) branchHasOwnHistory(repoRoot, branch string) bool {
+	out, err := g.run(repoRoot, "reflog", "show", "--format=%gs", "refs/heads/"+branch)
+	if err != nil {
+		return false
+	}
+	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+		line = strings.TrimSpace(line)
+		if line != "" && !strings.HasPrefix(line, "branch:") {
+			return true
+		}
+	}
+	return false
+}
+
+// RevParseGitDir succeeds when path is inside a usable git repository or
+// worktree: git -C <path> rev-parse --git-dir.
+func (g *Gateway) RevParseGitDir(path string) error {
+	_, err := g.run("", "-C", path, "rev-parse", "--git-dir")
+	return err
 }
 
 // DeleteBranch force-deletes a local branch. Git refuses a checked-out branch.
@@ -443,6 +631,10 @@ func parseWorktrees(output string) []domain.GitWorktreeEntry {
 		}
 		if line == "bare" {
 			current.IsBare = true
+			continue
+		}
+		if strings.HasPrefix(line, "prunable") {
+			current.Prunable = true
 			continue
 		}
 		if line == "detached" {

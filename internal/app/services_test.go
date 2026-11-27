@@ -475,3 +475,15 @@ func (f *fakeGit) AheadBehind(path, base string) (int, int, error) {
 	}
 	return 0, 0, errors.New("base " + base + " does not resolve")
 }
+
+func (f *fakeGit) CompareBase(path, base string) (domain.BaseComparison, error) {
+	ahead, behind, err := f.AheadBehind(path, base)
+	if err != nil {
+		return domain.BaseComparison{}, err
+	}
+	return domain.BaseComparison{ComparedTo: base, Ahead: ahead, Behind: behind}, nil
+}
+func (f *fakeGit) BranchMergedInto(string, string, string) (bool, string, error) {
+	return false, "", nil
+}
+func (f *fakeGit) RevParseGitDir(string) error { return nil }

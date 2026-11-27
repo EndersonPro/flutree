@@ -1,6 +1,7 @@
 package app
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -150,21 +151,34 @@ func (s *InspectService) WorkspaceStatus(name string) (domain.WorkspaceStatus, e
 			"Call list_worktrees to see the registered workspaces.", nil)
 	}
 
+	validator := newWorktreeValidator(s.git)
 	status := domain.WorkspaceStatus{
 		Name:          root.Name,
 		Branch:        root.Branch,
-		Status:        root.Status,
 		ContainerPath: filepath.Dir(filepath.Dir(root.Path)),
-		Root:          s.worktreeStatus(*root, "root"),
+		Root:          s.worktreeStatus(validator, *root, "root"),
 		Packages:      []domain.WorktreeStatus{},
 	}
 	prefix := root.Name + "__pkg__"
 	for _, rec := range records {
 		if strings.HasPrefix(rec.Name, prefix) {
-			status.Packages = append(status.Packages, s.worktreeStatus(rec, "package"))
+			status.Packages = append(status.Packages, s.worktreeStatus(validator, rec, "package"))
 		}
 	}
 	sort.Slice(status.Packages, func(i, j int) bool { return status.Packages[i].Name < status.Packages[j].Name })
+
+	// The workspace status rolls up from its worktrees (broken, missing,
+	// active); a completed workspace stays completed.
+	states := []worktreeState{{Status: status.Root.Status, Reason: status.Root.Reason}}
+	for _, pkg := range status.Packages {
+		states = append(states, worktreeState{Status: pkg.Status, Reason: pkg.Reason})
+	}
+	if root.Status == domain.StatusCompleted {
+		status.Status = domain.StatusCompleted
+	} else {
+		rolled := rollupStates(states)
+		status.Status, status.Reason = rolled.Status, rolled.Reason
+	}
 
 	workspaceFile := filepath.Join(status.ContainerPath, root.Name+".code-workspace")
 	if _, err := os.Stat(workspaceFile); err == nil {
@@ -197,12 +211,14 @@ func readOverridesInfo(overridePath string) domain.OverridesInfo {
 	return info
 }
 
-func (s *InspectService) worktreeStatus(rec domain.RegistryRecord, role string) domain.WorktreeStatus {
+func (s *InspectService) worktreeStatus(v *worktreeValidator, rec domain.RegistryRecord, role string) domain.WorktreeStatus {
 	name := rec.Name
 	if pkg, isPkg := splitPackageRecordName(rec.Name); isPkg {
 		name = strings.TrimPrefix(rec.Name, pkg+"__pkg__")
 	}
 	out := domain.WorktreeStatus{Name: name, Role: role, Path: rec.Path, RepoRoot: rec.RepoRoot, Branch: rec.Branch}
+	state := v.Validate(rec)
+	out.Status, out.Reason = state.Status, state.Reason
 	if info, err := os.Stat(rec.Path); err == nil && info.IsDir() {
 		out.Exists = true
 		out.Dirty, _ = s.git.IsDirty(rec.Path)
@@ -216,12 +232,34 @@ func (s *InspectService) worktreeStatus(rec domain.RegistryRecord, role string) 
 		out.AheadBehindNote = "The worktree folder no longer exists, so ahead/behind is not available."
 	default:
 		out.BaseBranch = base
-		ahead, behind, err := s.git.AheadBehind(rec.Path, base)
-		if err != nil {
+		cmp, err := s.git.CompareBase(rec.Path, base)
+		switch {
+		case err != nil && out.Status == domain.StatusBroken:
+			out.AheadBehindNote = "The worktree is broken (" + out.Reason + "), so ahead/behind is not available."
+		case err != nil:
 			out.AheadBehindNote = "Base '" + base + "' could not be resolved in this repository, so ahead/behind is not available."
-		} else {
+		default:
+			ahead, behind := cmp.Ahead, cmp.Behind
 			out.Ahead, out.Behind = &ahead, &behind
+			out.ComparedTo = cmp.ComparedTo
+			if cmp.LocalBaseBehind != nil {
+				n := *cmp.LocalBaseBehind
+				out.LocalBaseBehind = &n
+				if n > 0 {
+					out.BaseWarning = localBaseWarning(base, n, cmp.ComparedTo)
+				}
+			}
 		}
 	}
 	return out
+}
+
+// localBaseWarning explains that the local base branch is stale and that
+// ahead/behind were measured against the remote-tracking ref instead.
+func localBaseWarning(base string, behind int, comparedTo string) string {
+	unit := "commits"
+	if behind == 1 {
+		unit = "commit"
+	}
+	return fmt.Sprintf("local %s is %d %s behind %s; ahead/behind is measured against %s", base, behind, unit, comparedTo, comparedTo)
 }

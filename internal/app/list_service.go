@@ -43,29 +43,23 @@ func (s *ListService) Run(input domain.ListInput) ([]domain.ListRow, error) {
 		}
 	}
 
-	worktreesByRepo := map[string][]domain.GitWorktreeEntry{}
+	// Package worktrees of a workspace may live in other source repositories,
+	// so their records come from the whole registry: a workspace is only
+	// "active" when every worktree was checked.
+	packagesByRoot := map[string][]domain.RegistryRecord{}
+	for _, rec := range allRecords {
+		if rootName, isPackage := splitPackageRecordName(rec.Name); isPackage {
+			packagesByRoot[rootName] = append(packagesByRoot[rootName], rec)
+		}
+	}
+
+	validator := newWorktreeValidator(s.git)
+	scopedRepos := map[string]struct{}{}
 	for _, rec := range records {
 		root := filepath.Clean(rec.RepoRoot)
-		if _, ok := worktreesByRepo[root]; ok {
-			continue
-		}
-		entries, err := s.git.ListWorktrees(root)
-		if err != nil {
-			continue
-		}
-		worktreesByRepo[root] = entries
+		scopedRepos[root] = struct{}{}
+		validator.source(root)
 	}
-
-	branchByPath := map[string]string{}
-	repoByPath := map[string]string{}
-	for root, entries := range worktreesByRepo {
-		for _, e := range entries {
-			p := filepath.Clean(e.Path)
-			branchByPath[p] = e.Branch
-			repoByPath[p] = root
-		}
-	}
-
 	managed := map[string]struct{}{}
 	packageCountByRoot := map[string]int{}
 	for _, rec := range records {
@@ -81,27 +75,21 @@ func (s *ListService) Run(input domain.ListInput) ([]domain.ListRow, error) {
 		if _, isPackage := splitPackageRecordName(rec.Name); isPackage {
 			continue
 		}
-
-		rp := filepath.Clean(rec.Path)
-		status := "missing"
-		if rec.Status == "completed" {
-			status = "completed"
-		} else if _, ok := branchByPath[rp]; ok {
-			status = "active"
-		}
+		state := workspaceState(validator, rec, packagesByRoot[rec.Name])
 		rows = append(rows, domain.ListRow{
 			Name:         rec.Name,
 			Branch:       rec.Branch,
 			Path:         rec.Path,
 			RepoRoot:     rec.RepoRoot,
-			Status:       status,
+			Status:       state.Status,
+			Reason:       state.Reason,
 			PackageCount: packageCountByRoot[rec.Name],
 		})
 	}
 
 	if input.ShowAll {
-		for _, entries := range worktreesByRepo {
-			for _, e := range entries {
+		for root := range scopedRepos {
+			for _, e := range validator.source(root).entries {
 				p := filepath.Clean(e.Path)
 				if _, ok := managed[p]; ok {
 					continue
@@ -114,7 +102,7 @@ func (s *ListService) Run(input domain.ListInput) ([]domain.ListRow, error) {
 					Name:     "-",
 					Branch:   branch,
 					Path:     e.Path,
-					RepoRoot: repoByPath[p],
+					RepoRoot: root,
 					Status:   "unmanaged",
 				})
 			}
@@ -131,6 +119,20 @@ func (s *ListService) Run(input domain.ListInput) ([]domain.ListRow, error) {
 		return rows[i].Path < rows[j].Path
 	})
 	return rows, nil
+}
+
+// workspaceState validates the root worktree and every package worktree of a
+// workspace and rolls them up. A completed workspace stays completed.
+func workspaceState(v *worktreeValidator, root domain.RegistryRecord, packages []domain.RegistryRecord) worktreeState {
+	if root.Status == domain.StatusCompleted {
+		return worktreeState{Status: domain.StatusCompleted}
+	}
+	sort.Slice(packages, func(i, j int) bool { return packages[i].Name < packages[j].Name })
+	states := []worktreeState{v.Validate(root)}
+	for _, pkg := range packages {
+		states = append(states, v.Validate(pkg))
+	}
+	return rollupStates(states)
 }
 
 func splitPackageRecordName(name string) (string, bool) {

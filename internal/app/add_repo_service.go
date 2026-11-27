@@ -1,6 +1,7 @@
 package app
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"sort"
@@ -218,6 +219,11 @@ func (s *AddRepoService) Run(input domain.AddRepoInput) (domain.AddRepoResult, e
 			SyncWithRemote:      syncWithRemote,
 		}); err != nil {
 			rollback()
+			if errors.Is(err, domain.ErrFetchFailed) {
+				// Surface the typed fetch error as is: it already names the
+				// repository and the remote and carries git's output.
+				return domain.AddRepoResult{}, err
+			}
 			message := "Failed to create attached worktree for repository '" + plan.Repo.Name + "'."
 			if strings.Contains(strings.ToLower(err.Error()), "sync") {
 				message = "Failed to sync repository '" + plan.Repo.Name + "' before attached worktree creation."

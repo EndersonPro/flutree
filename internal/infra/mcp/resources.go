@@ -38,7 +38,7 @@ func registerResources(s *mcpserver.MCPServer, svc MCPServices) {
 
 	s.AddResource(
 		mcplib.NewResource(workspacesURI, "flutree workspaces",
-			mcplib.WithResourceDescription("JSON list of every workspace flutree manages (same rows as the list_worktrees tool with global_scope=true): name, branch, path, repo_root, status, package_count."),
+			mcplib.WithResourceDescription("JSON list of every workspace flutree manages (same rows as the list_worktrees tool with global_scope=true): name, branch, path, repo_root, status (active|missing|broken|completed), reason (when broken), package_count."),
 			mcplib.WithMIMEType("application/json")),
 		func(_ context.Context, req mcplib.ReadResourceRequest) ([]mcplib.ResourceContents, error) {
 			rows, err := svc.List.Run(domain.ListInput{GlobalScope: true})
@@ -54,7 +54,7 @@ func registerResources(s *mcpserver.MCPServer, svc MCPServices) {
 
 	s.AddResourceTemplate(
 		mcplib.NewResourceTemplate(workspaceURITemplate, "flutree workspace",
-			mcplib.WithTemplateDescription("State of one workspace by name: branch, root and package worktrees (name, path, repo_root, branch, exists, dirty), base_branch with ahead/behind counts when known (else ahead_behind_note), the parsed pubspec_overrides.yaml entries and the .code-workspace file path. Same data as the workspace_status tool."),
+			mcplib.WithTemplateDescription("State of one workspace by name: branch, status with reason when broken, root and package worktrees (name, path, repo_root, branch, status, reason, exists, dirty), base_branch with ahead/behind counts when known (else ahead_behind_note; compared_to, local_base_behind and base_warning when origin/<base> exists), the parsed pubspec_overrides.yaml entries and the .code-workspace file path. Same data as the workspace_status tool."),
 			mcplib.WithTemplateMIMEType("application/json")),
 		func(_ context.Context, req mcplib.ReadResourceRequest) ([]mcplib.ResourceContents, error) {
 			name, err := url.PathUnescape(strings.TrimPrefix(req.Params.URI, workspaceURIPrefix))

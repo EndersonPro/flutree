@@ -192,7 +192,7 @@ func statusCell(display, status string) string {
 		return lipgloss.NewStyle().Foreground(uiSuccessColor).Render("● " + display)
 	case "completed":
 		return lipgloss.NewStyle().Foreground(uiMutedColor).Render("○ " + display)
-	case "error":
+	case "error", "broken":
 		return lipgloss.NewStyle().Foreground(uiErrorColor).Render("✖ " + display)
 	default:
 		return display
