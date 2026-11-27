@@ -532,3 +532,27 @@ func TestStateRegressionWorkspaceStatusKeepsItsHealthyFields(t *testing.T) {
 		t.Errorf("an up-to-date base has no warning: %v", root)
 	}
 }
+
+// A credentialed origin URL must never be printed: the fetch error redacts the
+// userinfo from the URL and from git's own output.
+func TestStateFetchErrorRedactsRemoteCredentials(t *testing.T) {
+	ws := addRepoFixture(t)
+	extra := filepath.Join(ws.scope, "extra-pkg")
+	runGit(t, extra, "remote", "set-url", "origin", "https://flutree-user:SECRET-TOKEN-123@127.0.0.1:1/org/extra.git")
+	env := append(testEnv(ws.home), "GIT_TERMINAL_PROMPT=0")
+
+	for _, args := range [][]string{
+		{"add-repo", ws.name, "--scope", ws.scope, "--repo", "extra-pkg", "--sync-policy", "always", "--non-interactive"},
+		{"add-repo", ws.name, "--scope", ws.scope, "--repo", "extra-pkg", "--sync-policy", "always", "--non-interactive", "--json"},
+	} {
+		res := runE2E(t, ws.rootRepo, env, args...)
+		res.requireCode(t, 1)
+		out := res.stdout + res.stderr
+		if strings.Contains(out, "SECRET-TOKEN-123") || strings.Contains(out, "flutree-user:") {
+			t.Fatalf("credentials leaked in %v output:\n%s", args, out)
+		}
+		if !strings.Contains(out, "fetch failed") {
+			t.Fatalf("expected the fetch failure to be reported, got:\n%s", out)
+		}
+	}
+}

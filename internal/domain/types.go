@@ -3,6 +3,7 @@ package domain
 import (
 	"errors"
 	"path/filepath"
+	"regexp"
 )
 
 type ErrorCategory string
@@ -39,6 +40,10 @@ var ErrFetchFailed = errors.New("fetch from remote failed")
 // NewFetchError builds the typed error for a failed fetch. It names the
 // repository and the remote and carries git's own output as the hint.
 func NewFetchError(repoName, remote, remoteURL, gitOutput string, cause error) *AppError {
+	// Remote URLs may embed credentials (https://user:token@host/...). Never
+	// let them reach stderr, --json or an MCP agent.
+	remoteURL = RedactURLCredentials(remoteURL)
+	gitOutput = RedactURLCredentials(gitOutput)
 	hint := "Remote '" + remote + "'"
 	if remoteURL != "" {
 		hint += " (" + remoteURL + ")"
@@ -55,6 +60,15 @@ func NewFetchError(repoName, remote, remoteURL, gitOutput string, cause error) *
 	// consumers keep seeing the category they already handle.
 	return NewError(CategoryGit, 1,
 		"Failed to sync repository '"+repoName+"' with remote '"+remote+"': fetch failed.", hint, wrapped)
+}
+
+// urlUserinfo matches the userinfo part of a URL ("scheme://user:pass@").
+var urlUserinfo = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://)[^/@\s'"]+@`)
+
+// RedactURLCredentials replaces the userinfo of every URL in text with "***",
+// so "https://user:token@host/repo" becomes "https://***@host/repo".
+func RedactURLCredentials(text string) string {
+	return urlUserinfo.ReplaceAllString(text, "${1}***@")
 }
 
 type DiscoveredFlutterRepo struct {
