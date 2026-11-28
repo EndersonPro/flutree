@@ -498,6 +498,10 @@ When a sync fetches `origin/<base>` (`create` with sync, `add-repo --sync-policy
 
 Per-project defaults live in **your local flutree config** (`~/Documents/worktrees/.flutree_config.json`, under `projects`), keyed by the absolute path of the root repository. Nothing is read from or written into the repository, so nothing is committed or shared; a `.flutree.yaml` in a repo is ignored. Every key is optional; without a section nothing changes.
 
+<p align="center"><img src="docs/diagrams/project-config-flow.png" alt="How flutree picks a per-project default: flag, then the project section, then global config and default" width="720" /></p>
+
+Source: [docs/diagrams/project-config-flow.html](docs/diagrams/project-config-flow.html).
+
 ```bash
 flutree config set --project ~/code/my-app packages core,design_system   # comma-separated selectors
 flutree config set --project ~/code/my-app base_branch develop

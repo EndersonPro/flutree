@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Per-project defaults</title>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    /* flutree skin, derived from assets/flutree-icon.png */
+    :root {
+      --color-paper:   #f3f8f5;   /* mint paper */
+      --color-ink:     #16302f;   /* tree teal-black */
+      --color-muted:   #3a6a62;   /* deep teal */
+      --color-accent:  #1e7a5c;   /* icon green, darkened for 4.5:1 */
+      --font-sans:     'Geist', system-ui, sans-serif;
+      --font-serif:    'Instrument Serif', serif;
+      --font-mono:     'Geist Mono', ui-monospace, monospace;
+    }
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      color: var(--color-ink);
+      padding: 3rem 1rem;
+    }
+    .frame { max-width: 1200px; width: 100%; margin: 0 auto; }
+    .diagram-container { width: 100%; overflow-x: auto; }
+    .eyebrow {
+      font-family: var(--font-mono);
+      font-size: 0.66rem;
+      font-weight: 500;
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+      color: var(--color-muted);
+      margin-bottom: 0.5rem;
+    }
+    h1 {
+      font-family: var(--font-serif);
+      font-size: clamp(1.5rem, 2.4vw + 0.75rem, 2rem);
+      font-weight: 400;
+      letter-spacing: -0.02em;
+      line-height: 1.15;
+      color: var(--color-ink);
+      margin-bottom: 1.5rem;
+    }
+    svg { width: 100%; min-width: 960px; display: block; }
+    @media print {
+      .diagram-container { overflow-x: visible; }
+      svg { min-width: 0; }
+    }
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">Flowchart · flutree</p>
+    <h1>How flutree picks a per-project default</h1>
+
+    <div class="diagram-container">
+      <svg viewBox="0 0 960 560" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="project-config-flow-title project-config-flow-desc">
+        <title id="project-config-flow-title">How flutree picks a per-project default</title>
+        <desc id="project-config-flow-desc">Flowchart showing how flutree create resolves the packages setting: a command-line flag wins, then the project section saved with config set --project in the local config, then the global config and the built-in default.</desc>
+        <defs>
+          <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#3a6a62"/></marker>
+          <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#1e7a5c"/></marker>
+          <marker id="arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#25607a"/></marker>
+        </defs>
+
+        <rect width="100%" height="100%" fill="#f3f8f5"/>
+
+        <!-- Arrows (drawn first, behind nodes) -->
+        <!-- Start → D1 -->
+        <line x1="480" y1="88" x2="480" y2="120" stroke="#3a6a62" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <!-- D1 YES → flag -->
+        <line x1="580" y1="168" x2="680" y2="168" stroke="#3a6a62" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <!-- D1 NO → D2 -->
+        <line x1="480" y1="216" x2="480" y2="264" stroke="#3a6a62" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <!-- D2 YES → project value (focal path) -->
+        <line x1="580" y1="312" x2="680" y2="312" stroke="#1e7a5c" stroke-width="1.4" marker-end="url(#arrow-accent)"/>
+        <!-- D2 NO → fallback -->
+        <line x1="480" y1="360" x2="480" y2="404" stroke="#3a6a62" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <!-- config set → local config -->
+        <line x1="180" y1="192" x2="180" y2="284" stroke="#3a6a62" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <!-- local config → D2 (read) -->
+        <line x1="312" y1="312" x2="380" y2="312" stroke="#3a6a62" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#arrow)"/>
+
+        <!-- Arrow labels -->
+        <rect x="614" y="148" width="32" height="12" rx="2" fill="#f3f8f5"/>
+        <text x="630" y="157" fill="#3a6a62" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.12em">YES</text>
+
+        <rect x="488" y="234" width="24" height="12" rx="2" fill="#f3f8f5"/>
+        <text x="500" y="243" fill="#3a6a62" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.12em">NO</text>
+
+        <rect x="614" y="292" width="32" height="12" rx="2" fill="#f3f8f5"/>
+        <text x="630" y="301" fill="#1e7a5c" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.12em">YES</text>
+
+        <rect x="488" y="376" width="24" height="12" rx="2" fill="#f3f8f5"/>
+        <text x="500" y="385" fill="#3a6a62" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.12em">NO</text>
+
+        <rect x="188" y="232" width="48" height="12" rx="2" fill="#f3f8f5"/>
+        <text x="212" y="241" fill="#3a6a62" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.12em">WRITES</text>
+
+        <rect x="324" y="292" width="44" height="12" rx="2" fill="#f3f8f5"/>
+        <text x="346" y="301" fill="#3a6a62" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.12em">READS</text>
+
+        <!-- Start oval -->
+        <rect x="400" y="40" width="160" height="48" rx="20" fill="#f3f8f5"/>
+        <rect x="400" y="40" width="160" height="48" rx="20" fill="rgba(22,48,47,0.03)" stroke="rgba(22,48,47,0.30)" stroke-width="1"/>
+        <text x="480" y="62" fill="#16302f" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">flutree create</text>
+        <text x="480" y="77" fill="#3a6a62" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">in ~/app</text>
+
+        <!-- Input: config set -->
+        <rect x="48" y="128" width="264" height="64" rx="6" fill="#f3f8f5"/>
+        <rect x="48" y="128" width="264" height="64" rx="6" fill="rgba(58,106,98,0.10)" stroke="#4a7570" stroke-width="1"/>
+        <text x="180" y="152" fill="#16302f" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Save a project default</text>
+        <text x="180" y="168" fill="#3a6a62" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">flutree config set --project ~/app</text>
+        <text x="180" y="181" fill="#3a6a62" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">packages core,ui</text>
+
+        <!-- Store: local config -->
+        <rect x="48" y="284" width="264" height="56" rx="6" fill="#f3f8f5"/>
+        <rect x="48" y="284" width="264" height="56" rx="6" fill="rgba(22,48,47,0.05)" stroke="#3a6a62" stroke-width="1"/>
+        <text x="180" y="308" fill="#16302f" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Local flutree config</text>
+        <text x="180" y="324" fill="#3a6a62" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">.flutree_config.json · projects</text>
+
+        <!-- D1: flag passed? -->
+        <polygon points="480,120 580,168 480,216 380,168" fill="#ffffff" stroke="#16302f" stroke-width="1"/>
+        <text x="480" y="166" fill="#16302f" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Flag passed?</text>
+        <text x="480" y="181" fill="#3a6a62" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">--packages</text>
+
+        <!-- End: flag -->
+        <rect x="680" y="144" width="200" height="48" rx="20" fill="#f3f8f5"/>
+        <rect x="680" y="144" width="200" height="48" rx="20" fill="rgba(22,48,47,0.03)" stroke="rgba(22,48,47,0.30)" stroke-width="1"/>
+        <text x="780" y="166" fill="#16302f" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Use the flag</text>
+        <text x="780" y="181" fill="#3a6a62" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">source: flag</text>
+
+        <!-- D2: project section? -->
+        <polygon points="480,264 580,312 480,360 380,312" fill="#ffffff" stroke="#16302f" stroke-width="1"/>
+        <text x="480" y="310" fill="#16302f" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Section for</text>
+        <text x="480" y="325" fill="#16302f" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">this root?</text>
+
+        <!-- End: project value (focal) -->
+        <rect x="680" y="284" width="200" height="56" rx="20" fill="#f3f8f5"/>
+        <rect x="680" y="284" width="200" height="56" rx="20" fill="rgba(30,122,92,0.10)" stroke="#1e7a5c" stroke-width="1"/>
+        <text x="780" y="309" fill="#16302f" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Use the project value</text>
+        <text x="780" y="325" fill="#3a6a62" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">core,ui (project)</text>
+
+        <!-- End: fallback -->
+        <rect x="380" y="404" width="200" height="56" rx="20" fill="#f3f8f5"/>
+        <rect x="380" y="404" width="200" height="56" rx="20" fill="rgba(22,48,47,0.03)" stroke="rgba(22,48,47,0.30)" stroke-width="1"/>
+        <text x="480" y="429" fill="#16302f" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Global, then default</text>
+        <text x="480" y="445" fill="#3a6a62" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">source: global | default</text>
+
+        <!-- Callout -->
+        <text x="48" y="392" fill="#3a6a62" font-size="14" font-style="italic" font-family="'Instrument Serif', serif">Nothing is read from or written to the repo:</text>
+        <text x="48" y="410" fill="#3a6a62" font-size="14" font-style="italic" font-family="'Instrument Serif', serif">a .flutree.yaml in it is ignored.</text>
+
+        <!-- Legend -->
+        <line x1="40" y1="492" x2="920" y2="492" stroke="rgba(22,48,47,0.10)" stroke-width="0.8"/>
+        <text x="40" y="508" fill="#3a6a62" font-size="8" font-family="'Geist Mono', monospace" letter-spacing="0.18em">LEGEND · SHAPE CARRIES TYPE</text>
+
+        <rect x="40" y="524" width="24" height="12" rx="6" fill="rgba(22,48,47,0.03)" stroke="rgba(22,48,47,0.30)" stroke-width="1"/>
+        <text x="72" y="534" fill="#3a6a62" font-size="8.5" font-family="'Geist', sans-serif">Start / result</text>
+
+        <polygon points="184,530 196,524 208,530 196,536" fill="#ffffff" stroke="#16302f" stroke-width="1"/>
+        <text x="216" y="534" fill="#3a6a62" font-size="8.5" font-family="'Geist', sans-serif">Decision</text>
+
+        <rect x="300" y="524" width="24" height="12" rx="2" fill="rgba(58,106,98,0.10)" stroke="#4a7570" stroke-width="1"/>
+        <text x="332" y="534" fill="#3a6a62" font-size="8.5" font-family="'Geist', sans-serif">Your command</text>
+
+        <rect x="436" y="524" width="24" height="12" rx="2" fill="rgba(22,48,47,0.05)" stroke="#3a6a62" stroke-width="1"/>
+        <text x="468" y="534" fill="#3a6a62" font-size="8.5" font-family="'Geist', sans-serif">Stored config</text>
+
+        <line x1="572" y1="530" x2="600" y2="530" stroke="#1e7a5c" stroke-width="1.4" marker-end="url(#arrow-accent)"/>
+        <text x="608" y="534" fill="#3a6a62" font-size="8.5" font-family="'Geist', sans-serif">Resolved by the project section</text>
+
+        <line x1="800" y1="530" x2="828" y2="530" stroke="#3a6a62" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#arrow)"/>
+        <text x="836" y="534" fill="#3a6a62" font-size="8.5" font-family="'Geist', sans-serif">Read at run time</text>
+      </svg>
+    </div>
+  </div>
+</body>
+</html>
