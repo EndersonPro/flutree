@@ -369,7 +369,7 @@ func TestBuildWorkspaceFoldersFallsBackToAbsoluteRootPath(t *testing.T) {
 func TestApplyFailsInNonInteractiveModeWhenExistingBranchReuseNotExplicit(t *testing.T) {
 	root := t.TempDir()
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setTestHome(t, home)
 
 	repoRoot := filepath.Join(root, "root-app")
 	g := &fakeCreateGit{
@@ -404,7 +404,7 @@ func TestApplyFailsInNonInteractiveModeWhenExistingBranchReuseNotExplicit(t *tes
 func TestApplyReusesExistingBranchWhenUserConfirms(t *testing.T) {
 	root := t.TempDir()
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setTestHome(t, home)
 
 	repoRoot := filepath.Join(root, "root-app")
 	g := &fakeCreateGit{
@@ -441,7 +441,7 @@ func TestApplyReusesExistingBranchWhenUserConfirms(t *testing.T) {
 func TestApplyCancelsWhenUserDeclinesExistingBranchReuse(t *testing.T) {
 	root := t.TempDir()
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setTestHome(t, home)
 
 	repoRoot := filepath.Join(root, "root-app")
 	g := &fakeCreateGit{
@@ -476,7 +476,7 @@ func TestApplyCancelsWhenUserDeclinesExistingBranchReuse(t *testing.T) {
 func TestApplySyncsBaseBranchBeforeNewBranchCreation(t *testing.T) {
 	root := t.TempDir()
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setTestHome(t, home)
 
 	repoRoot := filepath.Join(root, "root-app")
 	g := &fakeCreateGit{
@@ -543,7 +543,7 @@ func TestBuildDryPlanUsesDefaultBranchWhenBranchOmitted(t *testing.T) {
 func TestApplyNonInteractiveRequiresExplicitReuseForExistingBranch(t *testing.T) {
 	root := t.TempDir()
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setTestHome(t, home)
 
 	repoRoot := filepath.Join(root, "root-app")
 	g := &fakeCreateGit{
@@ -581,7 +581,7 @@ func TestApplyNonInteractiveRequiresExplicitReuseForExistingBranch(t *testing.T)
 func TestApplyReusesExistingBranchWhenAllowed(t *testing.T) {
 	root := t.TempDir()
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setTestHome(t, home)
 
 	repoRoot := filepath.Join(root, "root-app")
 	g := &fakeCreateGit{
@@ -621,7 +621,7 @@ func TestApplyReusesExistingBranchWhenAllowed(t *testing.T) {
 func TestApplyOptionSyncWithRemoteSyncsExistingBranchBeforeReuse(t *testing.T) {
 	root := t.TempDir()
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setTestHome(t, home)
 
 	repoRoot := filepath.Join(root, "root-app")
 	g := &fakeCreateGit{
@@ -666,7 +666,7 @@ func TestApplyOptionSyncWithRemoteSyncsExistingBranchBeforeReuse(t *testing.T) {
 func TestApplyCreatesNewBranchFromLocalBaseWhenSyncDisabled(t *testing.T) {
 	root := t.TempDir()
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setTestHome(t, home)
 
 	repoRoot := filepath.Join(root, "root-app")
 	g := &fakeCreateGit{
@@ -706,7 +706,7 @@ func TestApplyCreatesNewBranchFromLocalBaseWhenSyncDisabled(t *testing.T) {
 func TestApplySyncsBaseBeforeCreatingNewBranchWhenRequested(t *testing.T) {
 	root := t.TempDir()
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setTestHome(t, home)
 
 	repoRoot := filepath.Join(root, "root-app")
 	g := &fakeCreateGit{
@@ -743,7 +743,7 @@ func TestApplySyncsBaseBeforeCreatingNewBranchWhenRequested(t *testing.T) {
 func TestApplyReturnsErrorAndSkipsWorktreeCreationWhenSyncFails(t *testing.T) {
 	root := t.TempDir()
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setTestHome(t, home)
 
 	repoRoot := filepath.Join(root, "root-app")
 	g := &fakeCreateGit{
@@ -782,7 +782,7 @@ func TestApplyReturnsErrorAndSkipsWorktreeCreationWhenSyncFails(t *testing.T) {
 func TestApplyFetchesRemoteBranchWhenExistsOnOriginButNotLocally(t *testing.T) {
 	root := t.TempDir()
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setTestHome(t, home)
 
 	repoRoot := filepath.Join(root, "root-app")
 	g := &fakeCreateGit{
@@ -832,7 +832,7 @@ func TestApplyFetchesRemoteBranchWhenExistsOnOriginButNotLocally(t *testing.T) {
 func TestApplyFallsBackToNewBranchWhenRemoteBranchDoesNotExist(t *testing.T) {
 	root := t.TempDir()
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setTestHome(t, home)
 
 	repoRoot := filepath.Join(root, "root-app")
 	g := &fakeCreateGit{
@@ -876,7 +876,7 @@ func TestApplyFallsBackToNewBranchWhenRemoteBranchDoesNotExist(t *testing.T) {
 func TestApplySkipsRemoteCheckWhenSyncWithRemoteIsDisabled(t *testing.T) {
 	root := t.TempDir()
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setTestHome(t, home)
 
 	repoRoot := filepath.Join(root, "root-app")
 	g := &fakeCreateGit{
@@ -994,19 +994,23 @@ func TestBuildDryPlanUsesExplicitReposInsteadOfDiscovery(t *testing.T) {
 }
 
 func TestBuildDryPlanAddsPathSelectorOutsideScope(t *testing.T) {
-	scopeRepo := domain.DiscoveredFlutterRepo{Name: "root-app", RepoRoot: "/scope/root-app", PackageName: "root_app"}
-	outside := domain.DiscoveredFlutterRepo{Name: "pkg-x", RepoRoot: "/elsewhere/pkg-x", PackageName: "pkg_x"}
-	g := &fakeCreateGit{repos: []domain.DiscoveredFlutterRepo{scopeRepo}, inspectable: map[string]domain.DiscoveredFlutterRepo{"/elsewhere/pkg-x": outside}}
+	// Absolute native paths: on Windows "/elsewhere/x" has no drive and is rewritten by filepath.Abs.
+	base := t.TempDir()
+	scopeDir := filepath.Join(base, "scope")
+	outsidePath := filepath.Join(base, "elsewhere", "pkg-x")
+	scopeRepo := domain.DiscoveredFlutterRepo{Name: "root-app", RepoRoot: filepath.Join(scopeDir, "root-app"), PackageName: "root_app"}
+	outside := domain.DiscoveredFlutterRepo{Name: "pkg-x", RepoRoot: outsidePath, PackageName: "pkg_x"}
+	g := &fakeCreateGit{repos: []domain.DiscoveredFlutterRepo{scopeRepo}, inspectable: map[string]domain.DiscoveredFlutterRepo{outsidePath: outside}}
 	svc := NewCreateService(g, &fakeRegistry{}, &fakeCreatePrompt{})
 
 	plan, err := svc.BuildDryPlan(domain.CreateInput{
-		Name: "outside", BaseBranch: "main", ExecutionScope: "/scope", RootSelector: "root-app",
-		PackageSelectors: []string{"/elsewhere/pkg-x"}, PackageBaseBranch: map[string]string{"pkg-x": "main"}, NonInteractive: true,
+		Name: "outside", BaseBranch: "main", ExecutionScope: scopeDir, RootSelector: "root-app",
+		PackageSelectors: []string{outsidePath}, PackageBaseBranch: map[string]string{"pkg-x": "main"}, NonInteractive: true,
 	})
 	if err != nil {
 		t.Fatalf("unexpected err: %v", err)
 	}
-	if len(plan.Packages) != 1 || plan.Packages[0].Repo.RepoRoot != "/elsewhere/pkg-x" {
+	if len(plan.Packages) != 1 || plan.Packages[0].Repo.RepoRoot != outsidePath {
 		t.Fatalf("expected the outside repo as package, got %+v", plan.Packages)
 	}
 }
@@ -1035,7 +1039,7 @@ func TestBuildDryPlanFailsWhenPackageBaseBranchIsMissing(t *testing.T) {
 
 func TestApplyFailureDeletesOnlyBranchesCreatedInThisRun(t *testing.T) {
 	root := t.TempDir()
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t, t.TempDir())
 	rootRepo := filepath.Join(root, "root-app")
 	pkgA := filepath.Join(root, "pkg-a")
 	pkgB := filepath.Join(root, "pkg-b")

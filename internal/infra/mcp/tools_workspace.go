@@ -346,7 +346,7 @@ func hasPackageBase(svc MCPServices, scope string, explicit map[string]string, p
 func allPathSelectors(selectors []string) bool {
 	for _, sel := range selectors {
 		sel = strings.TrimSpace(sel)
-		if !(strings.HasPrefix(sel, "~") || strings.HasPrefix(sel, ".") || strings.ContainsRune(sel, filepath.Separator)) {
+		if !(domain.LooksLikePath(sel) || filepath.IsAbs(sel)) {
 			return false
 		}
 	}

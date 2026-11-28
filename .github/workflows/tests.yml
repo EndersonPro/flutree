@@ -103,10 +103,6 @@ jobs:
   tests-windows:
     name: tests-windows
     runs-on: windows-latest
-    # Not a required check yet: several unit tests under internal/ still assume
-    # POSIX paths, sh scripts or symlinks (see "Operating systems" in CONTRIBUTING.md). Remove
-    # continue-on-error once the job is green.
-    continue-on-error: true
 
     steps:
       # Keep LF endings so tests that read repository files see the same bytes

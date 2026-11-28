@@ -6,10 +6,10 @@ import (
 )
 
 // LooksLikePath reports whether a selector is a path (starts with ~ or . or
-// contains a path separator) rather than a repository name.
+// contains a path separator; "/" counts on every OS, Windows accepts it too) rather than a repository name.
 func LooksLikePath(selector string) bool {
 	sel := strings.TrimSpace(selector)
-	return strings.HasPrefix(sel, "~") || strings.HasPrefix(sel, ".") || strings.ContainsRune(sel, filepath.Separator)
+	return strings.HasPrefix(sel, "~") || strings.HasPrefix(sel, ".") || strings.ContainsRune(sel, filepath.Separator) || strings.ContainsRune(sel, '/')
 }
 
 // ProjectSelector resolves a selector stored in a project section: a relative path

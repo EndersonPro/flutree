@@ -1,6 +1,7 @@
 package app
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -37,10 +38,11 @@ func TestClassifyVerifyFailure(t *testing.T) {
 }
 
 func TestProjectSelectorResolvesRelativePathsFromTheRoot(t *testing.T) {
-	if got := projectSelector("/code/app", "../core"); got != "/code/core" {
-		t.Errorf("= %q", got)
+	root := filepath.Join(t.TempDir(), "code", "app")
+	if got, want := projectSelector(root, "../core"), filepath.Join(filepath.Dir(root), "core"); got != want {
+		t.Errorf("= %q, want %q", got, want)
 	}
-	if got := projectSelector("/code/app", "core"); got != "core" {
+	if got := projectSelector(root, "core"); got != "core" {
 		t.Errorf("a bare name stays a name, got %q", got)
 	}
 }

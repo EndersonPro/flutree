@@ -33,12 +33,21 @@ func runGit(t *testing.T, cwd string, args ...string) string {
 	t.Helper()
 	cmd := exec.Command("git", args...)
 	cmd.Dir = cwd
+	cmd.Env = append(os.Environ(), noAutoCRLFEnv...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("git %v failed: %v\n%s", args, err, string(out))
 	}
 	return string(out)
 }
+
+// noAutoCRLFEnv pins core.autocrlf=false for every git process of the tests,
+// the test's own and the ones flutree spawns. The CLI runs with a temporary HOME,
+// so Git for Windows would otherwise fall back to its system default
+// (core.autocrlf=true) and check worktrees out with CRLF, while the test's git
+// (which sees the runner's global config) would report every file as modified.
+// Requires git >= 2.31 (GIT_CONFIG_COUNT).
+var noAutoCRLFEnv = []string{"GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=core.autocrlf", "GIT_CONFIG_VALUE_0=false"}
 
 func initRepo(t *testing.T, path string) {
 	t.Helper()
@@ -69,7 +78,7 @@ func initRepoWithPackageName(t *testing.T, path, packageName string) {
 }
 
 func testEnv(home string) []string {
-	env := os.Environ()
+	env := append(os.Environ(), noAutoCRLFEnv...)
 	env = append(env, "HOME="+home)
 	if runtime.GOOS == "windows" {
 		// os.UserHomeDir reads USERPROFILE on Windows.

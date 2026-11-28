@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -204,20 +205,23 @@ func TestCreateWorkspaceResultCarriesAgentDirFromTheService(t *testing.T) {
 // package by repository identity.
 func TestHasPackageBase_MatchesByRepositoryIdentity(t *testing.T) {
 	svc := MCPServices{}
+	// Absolute for the current OS (drive letter on Windows), as real repo roots are.
+	abs := func(p string) string { a, _ := filepath.Abs(filepath.FromSlash(p)); return a }
+	codeRoot, codeCore, codeOther := abs("/code/app"), abs("/code/core"), abs("/code/other")
 	project := &domain.ProjectConfig{}
 	project.PackageBase = map[string]string{"../core": "develop"}
-	if !hasPackageBase(svc, "", nil, project, "/code/app", "/code/core") {
+	if !hasPackageBase(svc, "", nil, project, codeRoot, codeCore) {
 		t.Error("a project-relative key must match the package passed as an absolute path")
 	}
-	if hasPackageBase(svc, "", nil, project, "/code/app", "/code/other") {
+	if hasPackageBase(svc, "", nil, project, codeRoot, codeOther) {
 		t.Error("another repository must not match")
 	}
 	byName := &domain.ProjectConfig{}
 	byName.PackageBase = map[string]string{"core": "develop"}
-	if !hasPackageBase(svc, "", nil, byName, "/code/app", "/code/core") {
+	if !hasPackageBase(svc, "", nil, byName, codeRoot, codeCore) {
 		t.Error("a folder-name key must match")
 	}
-	if !hasPackageBase(svc, "", map[string]string{"/code/core": "main"}, nil, "", "/code/core/") {
+	if !hasPackageBase(svc, "", map[string]string{codeCore: "main"}, nil, "", codeCore+string(filepath.Separator)) {
 		t.Error("an explicit absolute key must match the cleaned path")
 	}
 }

@@ -63,9 +63,12 @@ Enable it once per clone with `git config core.hooksPath .githooks`. Skip it onl
 - Keep every test hermetic: point `HOME` at `t.TempDir()` and never touch real repositories or user config.
 
 ### Operating systems
-CI runs `go test ./...` on Linux (`tests`, the required check), macOS (`tests-macos`) and Windows (`tests-windows`).
+CI runs `go test ./...` on Linux (`tests`, the required check), macOS (`tests-macos`) and Windows (`tests-windows`); none of them is allowed to fail (add `tests-macos` and `tests-windows` to the required checks in branch protection to make them block merging).
 - Integration files that use `sh` fake scripts, a PTY or symlinks start with `//go:build !windows` and a one-line comment saying why. Prefer portable helpers (`portable_helpers_test.go`) for new tests that only need git and the CLI.
 - Build paths with `filepath`, use `os.PathListSeparator` for `PATH`, and resolve temp paths with `realPath` before comparing them (macOS temp dirs are symlinks).
+- A test that cannot run on Windows is skipped with `t.Skip("<specific reason>")` guarded by `runtime.GOOS == "windows"` (for example POSIX permission bits or `chmod 000`). Prefer a portable test over a skip, and fix product bugs instead of skipping them.
+- Tests that run git through the CLI pin `core.autocrlf=false` (`noAutoCRLFEnv` in `integration/portable_helpers_test.go`); the CLI runs with a temporary `HOME`, and Git for Windows would otherwise default to CRLF checkouts.
+- Atomic file replacement goes through `internal/infra/fsutil.ReplaceFile`, which retries on Windows sharing violations.
 - `tests` must stay a single job named exactly `tests`: branch protection requires that name. Add OS coverage as separate jobs, never as a matrix on `tests`.
 
 ## Pull Requests

@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"path/filepath"
 	"testing"
 
 	"github.com/EndersonPro/flutree/internal/domain"
@@ -62,22 +63,22 @@ func callTool(t *testing.T, h toolHandler, args map[string]any) (map[string]any,
 
 func TestGetConfigWithProjectReturnsValueAndSource(t *testing.T) {
 	f := &fakeProjectConfigRunner{getValue: "task/{name}", getSource: domain.ConfigSourceProject}
-	out, isErr := callTool(t, makeGetConfigHandler(MCPServices{Config: f}), map[string]any{"project": "/code/app", "key": "branch_template"})
-	if isErr || out["value"] != "task/{name}" || out["source"] != "project" || out["key"] != "branch_template" || out["project"] != "/code/app" {
+	out, isErr := callTool(t, makeGetConfigHandler(MCPServices{Config: f}), map[string]any{"project": codeApp, "key": "branch_template"})
+	if isErr || out["value"] != "task/{name}" || out["source"] != "project" || out["key"] != "branch_template" || out["project"] != codeApp {
 		t.Errorf("get_config with project = %v (error=%v)", out, isErr)
 	}
-	if len(f.calls) != 1 || f.calls[0] != "get:/code/app:branch_template" {
+	if len(f.calls) != 1 || f.calls[0] != "get:"+codeApp+":branch_template" {
 		t.Errorf("calls = %v", f.calls)
 	}
 }
 
 func TestSetConfigWithProjectStoresThroughTheProjectService(t *testing.T) {
 	f := &fakeProjectConfigRunner{setValue: "core,ui"}
-	out, isErr := callTool(t, makeSetConfigHandler(MCPServices{Config: f}), map[string]any{"project": "/code/app", "key": "packages", "value": "core, ui"})
-	if isErr || out["value"] != "core,ui" || out["key"] != "packages" || out["project"] != "/code/app" {
+	out, isErr := callTool(t, makeSetConfigHandler(MCPServices{Config: f}), map[string]any{"project": codeApp, "key": "packages", "value": "core, ui"})
+	if isErr || out["value"] != "core,ui" || out["key"] != "packages" || out["project"] != codeApp {
 		t.Errorf("set_config with project = %v (error=%v)", out, isErr)
 	}
-	if len(f.calls) != 1 || f.calls[0] != "set:/code/app:packages=core, ui" {
+	if len(f.calls) != 1 || f.calls[0] != "set:"+codeApp+":packages=core, ui" {
 		t.Errorf("calls = %v", f.calls)
 	}
 	if f.fakeConfigRunner.setVal != "" {
@@ -92,7 +93,7 @@ func TestConfigWithProjectPropagatesValidationErrors(t *testing.T) {
 		"get_config":   makeGetConfigHandler(MCPServices{Config: f}),
 		"unset_config": makeUnsetConfigHandler(MCPServices{Config: f}),
 	} {
-		out, isErr := callTool(t, h, map[string]any{"project": "/code/app", "key": "sdk.manager", "value": "bogus"})
+		out, isErr := callTool(t, h, map[string]any{"project": codeApp, "key": "sdk.manager", "value": "bogus"})
 		if !isErr || out["category"] != "input" {
 			t.Errorf("%s: want input error, got %v (error=%v)", name, out, isErr)
 		}
@@ -131,7 +132,7 @@ func TestConfigWithoutProjectKeepsUsingTheGlobalConfig(t *testing.T) {
 }
 
 func TestConfigWithProjectNeedsAProjectCapableService(t *testing.T) {
-	out, isErr := callTool(t, makeSetConfigHandler(MCPServices{Config: &fakeConfigRunner{}}), map[string]any{"project": "/code/app", "key": "base_branch", "value": "main"})
+	out, isErr := callTool(t, makeSetConfigHandler(MCPServices{Config: &fakeConfigRunner{}}), map[string]any{"project": codeApp, "key": "base_branch", "value": "main"})
 	if !isErr || out["category"] == "" {
 		t.Errorf("want a structured error, got %v", out)
 	}
@@ -143,11 +144,11 @@ func TestUnsetConfigRequiresProjectAndAllowsWholeSection(t *testing.T) {
 	if out, isErr := callTool(t, h, map[string]any{"key": "base_branch"}); !isErr || out["category"] != "input" {
 		t.Errorf("unset without project must be an input error: %v", out)
 	}
-	out, isErr := callTool(t, h, map[string]any{"project": "/code/app"})
-	if isErr || out["project"] != "/code/app" || out["key"] != "" {
+	out, isErr := callTool(t, h, map[string]any{"project": codeApp})
+	if isErr || out["project"] != codeApp || out["key"] != "" {
 		t.Errorf("unset whole section = %v", out)
 	}
-	if len(f.calls) != 1 || f.calls[0] != "unset:/code/app:" {
+	if len(f.calls) != 1 || f.calls[0] != "unset:"+codeApp+":" {
 		t.Errorf("calls = %v", f.calls)
 	}
 }
@@ -155,12 +156,12 @@ func TestUnsetConfigRequiresProjectAndAllowsWholeSection(t *testing.T) {
 func TestListConfigProjectAndGlobal(t *testing.T) {
 	f := &fakeProjectConfigRunner{
 		entries: []domain.ConfigEntry{{Key: "base_branch", Value: "develop", Source: domain.ConfigSourceProject}},
-		roots:   []string{"/code/app"},
+		roots:   []string{codeApp},
 	}
 	h := makeListConfigHandler(MCPServices{Config: f})
-	out, isErr := callTool(t, h, map[string]any{"project": "/code/app"})
+	out, isErr := callTool(t, h, map[string]any{"project": codeApp})
 	settings, _ := out["settings"].([]any)
-	if isErr || out["project"] != "/code/app" || len(settings) != 1 {
+	if isErr || out["project"] != codeApp || len(settings) != 1 {
 		t.Errorf("list project = %v", out)
 	}
 	out, _ = callTool(t, h, map[string]any{})
@@ -168,3 +169,13 @@ func TestListConfigProjectAndGlobal(t *testing.T) {
 		t.Errorf("list global = %v", out)
 	}
 }
+
+// codeApp is an absolute project path for the current OS: the tools normalize
+// project paths with filepath.Abs, which adds the drive letter on Windows.
+var codeApp = func() string {
+	abs, err := filepath.Abs(filepath.FromSlash("/code/app"))
+	if err != nil {
+		panic(err)
+	}
+	return abs
+}()

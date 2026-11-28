@@ -368,12 +368,12 @@ func createScope(svc MCPServices, req mcplib.CallToolRequest, rootRepo string) s
 
 func expandPath(sel string) string {
 	sel = strings.TrimSpace(sel)
-	if sel == "~" || strings.HasPrefix(sel, "~/") {
+	if sel == "~" || strings.HasPrefix(sel, "~/") || strings.HasPrefix(sel, "~"+string(filepath.Separator)) {
 		if home, err := os.UserHomeDir(); err == nil {
 			sel = filepath.Join(home, strings.TrimPrefix(sel, "~"))
 		}
 	}
-	if !(strings.HasPrefix(sel, "/") || strings.HasPrefix(sel, ".")) && !strings.ContainsRune(sel, filepath.Separator) {
+	if !(strings.HasPrefix(sel, "/") || strings.HasPrefix(sel, ".") || filepath.IsAbs(sel)) && !strings.ContainsAny(sel, "/"+string(filepath.Separator)) {
 		return "" // a bare name, not a path
 	}
 	abs, err := filepath.Abs(sel)

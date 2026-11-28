@@ -157,7 +157,7 @@ func (f *fakeAddRepoPrompt) AskText(message, defaultValue string, nonInteractive
 
 func TestAddRepoNonInteractiveDefaultsWithoutPrompts(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setTestHome(t, home)
 
 	rootPath := filepath.Join(home, "Documents", "worktrees", "feature-login", "root", "root-app")
 	if err := os.MkdirAll(rootPath, 0o755); err != nil {
@@ -207,7 +207,7 @@ func TestAddRepoNonInteractiveDefaultsWithoutPrompts(t *testing.T) {
 
 func TestAddRepoInteractivePromptsForMissingBranchAndBase(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setTestHome(t, home)
 
 	rootPath := filepath.Join(home, "Documents", "worktrees", "feature-login", "root", "root-app")
 	if err := os.MkdirAll(rootPath, 0o755); err != nil {
@@ -252,7 +252,7 @@ func TestAddRepoInteractivePromptsForMissingBranchAndBase(t *testing.T) {
 
 func TestAddRepoSyncPolicyAlwaysPropagatesToExistingBranchFlow(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setTestHome(t, home)
 
 	rootPath := filepath.Join(home, "Documents", "worktrees", "feature-login", "root", "root-app")
 	if err := os.MkdirAll(rootPath, 0o755); err != nil {
@@ -300,7 +300,7 @@ func TestAddRepoSyncPolicyAlwaysPropagatesToExistingBranchFlow(t *testing.T) {
 
 func TestAddRepoSyncFailureReturnsActionableErrorAndRollsBack(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setTestHome(t, home)
 
 	rootPath := filepath.Join(home, "Documents", "worktrees", "feature-login", "root", "root-app")
 	if err := os.MkdirAll(rootPath, 0o755); err != nil {
@@ -350,7 +350,7 @@ func TestAddRepoSyncFailureReturnsActionableErrorAndRollsBack(t *testing.T) {
 
 func TestAddRepoNonInteractiveFailsWhenRootBranchMetadataIsMissing(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setTestHome(t, home)
 
 	rootPath := filepath.Join(home, "Documents", "worktrees", "feature-login", "root", "root-app")
 	if err := os.MkdirAll(rootPath, 0o755); err != nil {
@@ -398,7 +398,7 @@ func TestAddRepoNonInteractiveFailsWhenRootBranchMetadataIsMissing(t *testing.T)
 
 func TestAddRepoInteractiveWithPackageBaseSkipsBranchAndBasePrompts(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setTestHome(t, home)
 
 	rootPath := filepath.Join(home, "Documents", "worktrees", "feature-login", "root", "root-app")
 	if err := os.MkdirAll(rootPath, 0o755); err != nil {
@@ -444,7 +444,7 @@ func TestAddRepoInteractiveWithPackageBaseSkipsBranchAndBasePrompts(t *testing.T
 
 func TestAddRepoNonInteractiveRequiresRepoSelectors(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setTestHome(t, home)
 
 	rootPath := filepath.Join(home, "Documents", "worktrees", "feature-login", "root", "root-app")
 	if err := os.MkdirAll(rootPath, 0o755); err != nil {
@@ -484,7 +484,7 @@ func TestAddRepoNonInteractiveRequiresRepoSelectors(t *testing.T) {
 
 func TestAddRepoUnknownSelectorReturnsInputError(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setTestHome(t, home)
 
 	rootPath := filepath.Join(home, "Documents", "worktrees", "feature-login", "root", "root-app")
 	if err := os.MkdirAll(rootPath, 0o755); err != nil {
@@ -559,7 +559,7 @@ func TestAddRepoFailsWhenWorkspaceNotInRegistry(t *testing.T) {
 
 func TestAddRepoFailsWhenRootRepoIsNotDiscoverable(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setTestHome(t, home)
 
 	rootPath := filepath.Join(home, "Documents", "worktrees", "feature-login", "root", "root-app")
 	if err := os.MkdirAll(rootPath, 0o755); err != nil {
@@ -590,7 +590,7 @@ func TestAddRepoFailsWhenRootRepoIsNotDiscoverable(t *testing.T) {
 
 func TestAddRepoReturnsNoCandidatesWhenAllReposAlreadyAttached(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setTestHome(t, home)
 
 	rootPath := filepath.Join(home, "Documents", "worktrees", "feature-login", "root", "root-app")
 	pkgPath := filepath.Join(home, "Documents", "worktrees", "feature-login", "packages", "core-pkg")
@@ -627,7 +627,7 @@ func TestAddRepoReturnsNoCandidatesWhenAllReposAlreadyAttached(t *testing.T) {
 
 func TestAddRepoInteractiveSelectorPromptMapsChoicesToRepoRoots(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setTestHome(t, home)
 
 	rootPath := filepath.Join(home, "Documents", "worktrees", "feature-login", "root", "root-app")
 	if err := os.MkdirAll(rootPath, 0o755); err != nil {
@@ -665,7 +665,7 @@ func TestAddRepoInteractiveSelectorPromptMapsChoicesToRepoRoots(t *testing.T) {
 
 func TestAddRepoUpdatesExistingWorkspaceFileWithAttachedRepo(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setTestHome(t, home)
 
 	containerPath := filepath.Join(home, "Documents", "worktrees", "feature-login")
 	rootPath := filepath.Join(containerPath, "root", "root-app")
@@ -745,7 +745,7 @@ func TestAddRepoUpdatesExistingWorkspaceFileWithAttachedRepo(t *testing.T) {
 
 func TestAddRepoSkipsWorkspaceUpdateWhenWorkspaceFileIsMissing(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setTestHome(t, home)
 
 	containerPath := filepath.Join(home, "Documents", "worktrees", "feature-login")
 	rootPath := filepath.Join(containerPath, "root", "root-app")
@@ -870,7 +870,7 @@ func TestReadPackageNameFromWorktreeParsesNameAndFallsBack(t *testing.T) {
 
 func TestBuildSelectionContextExcludesRootAndAttachedReposDeterministically(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setTestHome(t, home)
 
 	containerPath := filepath.Join(home, "Documents", "worktrees", "feature-login")
 	rootPath := filepath.Join(containerPath, "root", "root-app")
@@ -920,7 +920,7 @@ func TestBuildSelectionContextExcludesRootAndAttachedReposDeterministically(t *t
 
 func TestAddRepoNonInteractiveAcceptsWizardShapedPayloadWithRepoRootKeys(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setTestHome(t, home)
 
 	rootPath := filepath.Join(home, "Documents", "worktrees", "feature-login", "root", "root-app")
 	if err := os.MkdirAll(rootPath, 0o755); err != nil {

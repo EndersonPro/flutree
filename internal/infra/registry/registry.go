@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/EndersonPro/flutree/internal/domain"
+	"github.com/EndersonPro/flutree/internal/infra/fsutil"
 )
 
 type Repository struct {
@@ -67,7 +68,7 @@ func (r *Repository) save(doc domain.RegistryDocument) error {
 	if err := os.WriteFile(tmp, append(b, '\n'), 0o644); err != nil {
 		return domain.NewError(domain.CategoryPersistence, 5, "Failed to write registry temp file.", tmp, err)
 	}
-	if err := os.Rename(tmp, r.Path); err != nil {
+	if err := fsutil.ReplaceFile(tmp, r.Path); err != nil {
 		return domain.NewError(domain.CategoryPersistence, 5, "Failed to atomically replace registry file.", r.Path, err)
 	}
 	return nil

@@ -3,6 +3,7 @@ package ui
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -50,6 +51,9 @@ func TestDirNavigatorEnterOpensChildAndParent(t *testing.T) {
 }
 
 func TestDirNavigatorUnreadableDirectoryShowsInlineError(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("chmod 0o000 does not make a directory unreadable on Windows (it only toggles the read-only attribute)")
+	}
 	if os.Geteuid() == 0 {
 		t.Skip("root can read any directory")
 	}
