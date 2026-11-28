@@ -54,11 +54,11 @@ go test ./...
 - In non-interactive mode, the command never prompts and uses deterministic defaults (`source=<workspace branch>`, `base=main`) unless explicit overrides are provided.
 - `--sync-policy auto|always|never` controls pre-create remote sync behavior for attached repos.
 
-Project config (`.flutree.yaml`)
-- A root repository may commit a `.flutree.yaml` with `version`, `packages`, `base_branch`, `package_base`, `sdk.manager`, `sync.update_local_base`, `branch_template` (`{name}` placeholder), `copy_root_files` and the reserved `link_remote`. See the README section "Project config (.flutree.yaml)" for the commented example.
-- Precedence: explicit CLI flags > `.flutree.yaml` > global config (`flutree config`) > built-in defaults. `create` uses every key; `add-repo` uses `package_base`, `copy_root_files`, `sdk.manager` and `sync.update_local_base`.
-- With a file present the dry plan prints which layer decided each value and `--json` adds `config_sources` and `config_file`. Unknown keys warn; an invalid value exits `2` naming the file and key.
-- `flutree config get <key> --project <root>` prints the effective value and its source.
+Project config (per root repository, local)
+- Per-project defaults are stored in your local flutree config, never in the repository: `flutree config set --project <root> <key> <value>` with the keys `packages` (comma-separated), `base_branch`, `package_base.<selector>`, `sdk.manager`, `sync.update_local_base`, `branch_template` (`{name}` placeholder) and `copy_root_files` (comma-separated). A `.flutree.yaml` in a repo is ignored. See the README section "Project config (per root repository)".
+- `flutree config get <key> --project <root>` prints the effective value and its source; `flutree config list [--project <root>] [--json]` lists what is set; `flutree config unset --project <root> [<key>]` removes a key or the whole section.
+- Precedence: explicit CLI flags > project section > global config (`flutree config`) > built-in defaults. `create` uses every key; `add-repo` uses `package_base`, `copy_root_files`, `sdk.manager` and `sync.update_local_base`.
+- With a section present the dry plan prints which layer decided each value and `--json` adds `config_sources` and `config_file`. An invalid value exits `2` naming the key.
 
 `flutree verify-remote WORKSPACE [--analyze]`
 - Runs `pub get` (and with `--analyze` the analyzer) in a temporary copy of the root worktree without `pubspec_overrides.yaml`, to see whether the code resolves against the git refs CI will use. See the `verify-remote` section below.

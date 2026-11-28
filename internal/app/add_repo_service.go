@@ -18,12 +18,13 @@ type AddRepoService struct {
 	sdkPref  func() (domain.SDKManager, error)
 	// localBasePolicy reads sync.update_local_base; nil disables the update.
 	localBasePolicy func() (string, error)
-	// resolver layers .flutree.yaml between the flags and the global config.
+	// resolver layers the project section of the local config between the flags
+	// and the global config.
 	resolver *ConfigResolver
 }
 
-// WithProjectConfig makes the service read the root repository's
-// .flutree.yaml (package_base, copy_root_files, sdk.manager and
+// WithProjectConfig makes the service read the root repository's project
+// section of the local config (package_base, copy_root_files, sdk.manager and
 // sync.update_local_base apply to add-repo).
 func (s *AddRepoService) WithProjectConfig(resolver *ConfigResolver) *AddRepoService {
 	s.resolver = resolver
@@ -374,7 +375,6 @@ func (s *AddRepoService) Run(input domain.AddRepoInput) (domain.AddRepoResult, e
 		PostCreateDirty:  postCreateDirty(s.git, targets),
 		LocalBaseUpdates: localBase,
 		ConfigSources:    settings.Sources,
-		ConfigWarnings:   settings.Warnings(),
 	}, nil
 }
 
@@ -499,7 +499,7 @@ func (s *AddRepoService) resolvePackageBranching(input domain.AddRepoInput, repo
 		base = strings.TrimSpace(input.PackageBaseBranch[repo.RepoRoot])
 	}
 	if base == "" {
-		// An explicit value wins; then the project file's package_base.
+		// An explicit value wins; then the project's package_base.
 		if fromFile, ok := lookupPackageBase(filePackageBase, repo); ok {
 			base = strings.TrimSpace(fromFile)
 		}

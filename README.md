@@ -453,10 +453,12 @@ Manages persisted configuration (stored in `~/Documents/worktrees/.flutree_confi
 
 ```
 flutree config get <key> [--project <root>]
-flutree config set <key> <value>
+flutree config set <key> <value> [--project <root>]
+flutree config unset --project <root> [<key>]
+flutree config list [--project <root>] [--json]
 ```
 
-`config get --project <root>` shows the effective value together with the layer that decided it (`project`, `global` or `default`), taking the root repository's [`.flutree.yaml`](#project-config-flutreeyaml) into account. With it, `get` also reads the project-only keys `packages`, `base_branch`, `package_base`, `branch_template` and `copy_root_files`. Without `--project` the output is unchanged.
+`config get --project <root>` shows the effective value together with the layer that decided it (`project`, `global` or `default`), taking the root repository's [project config](#project-config-per-root-repository) into account. With it, `get` also reads the project-only keys `packages`, `base_branch`, `package_base`, `package_base.<selector>`, `branch_template` and `copy_root_files`. Without `--project` the output of `get` and `set` is unchanged.
 
 | Key | Description |
 |-----|-------------|
@@ -492,38 +494,43 @@ After `create` and `add-repo`, flutree prepares the Flutter SDK in the root and 
 
 When a sync fetches `origin/<base>` (`create` with sync, `add-repo --sync-policy always`, MCP `sync_with_remote`), flutree can also fast-forward the local `<base>` when that is safe: the local branch has no commits outside `origin/<base>`, and if it is checked out somewhere that checkout is clean (`git merge --ff-only` there; otherwise `git fetch origin <base>:<base>`). It never rebases, resets or forces. `sync.update_local_base` decides: `ask` (default, asks in a terminal; without one the update is skipped with a note), `always` or `never`. The outcome per repo (`updated N commits`, or `skipped` with the reason: diverged, dirty checkout, never, non-interactive) is shown in the output and in `local_base_updates` in `--json`. A failure here never fails the create.
 
-### Project config (.flutree.yaml)
+### Project config (per root repository)
 
-A team can commit a `.flutree.yaml` at the top level of the **root repository** so everyone creates workspaces the same way. flutree reads it from the root repo's source checkout (the one `create` starts from). Every key is optional; without the file nothing changes.
+Per-project defaults live in **your local flutree config** (`~/Documents/worktrees/.flutree_config.json`, under `projects`), keyed by the absolute path of the root repository. Nothing is read from or written into the repository, so nothing is committed or shared; a `.flutree.yaml` in a repo is ignored. Every key is optional; without a section nothing changes.
 
-```yaml
-# .flutree.yaml (committed in the root repository)
-version: 1                       # file format version; only 1 exists
+```bash
+flutree config set --project ~/code/my-app packages core,design_system   # comma-separated selectors
+flutree config set --project ~/code/my-app base_branch develop
+flutree config set --project ~/code/my-app package_base.core develop     # one base branch per package
+flutree config set --project ~/code/my-app package_base.design_system main
+flutree config set --project ~/code/my-app sdk.manager fvm
+flutree config set --project ~/code/my-app sync.update_local_base never
+flutree config set --project ~/code/my-app branch_template "feature/{name}"
+flutree config set --project ~/code/my-app copy_root_files .env.local,extra.txt
 
-packages: [core, design_system]  # default package selection (names, package names or paths
-                                 # relative to this repo); --package / --no-package replace it
-base_branch: develop             # base branch of the root worktree (--base-branch wins)
-package_base:                    # base branch per package (--package-base wins)
-  core: develop
-  design_system: main
-
-sdk:
-  manager: auto                  # auto | fvm | puro | none (same values as `config set sdk.manager`)
-sync:
-  update_local_base: ask         # ask | always | never (same as `config set sync.update_local_base`)
-
-branch_template: "feature/{name}"  # new branch name; {name} is the normalized workspace name
-                                   # (--branch wins)
-copy_root_files: [".env.local"]    # extra root files to copy (--copy-root-file replaces them)
-
-# link_remote: reserved for a future release. The type is validated, the value is ignored.
+flutree config list  --project ~/code/my-app            # what the section sets (--json for machines)
+flutree config get   base_branch --project ~/code/my-app # value and the layer that decided it
+flutree config unset --project ~/code/my-app package_base.core   # one key
+flutree config unset --project ~/code/my-app                     # the whole section
 ```
 
-**Precedence**, decided in one place: explicit CLI flags (or MCP arguments) **>** `.flutree.yaml` **>** the global config (`flutree config`) **>** built-in defaults. `create` (CLI, wizard defaults and the MCP tools `plan_create`, `create_workspace` and `create_worktree`) uses all keys; `add-repo` uses `package_base`, `copy_root_files`, `sdk.manager` and `sync.update_local_base`. A package listed in `packages` still needs a base branch, from `package_base`, `--package-base` or the usual `develop` default; an agent using MCP is still asked for it.
+| Key | Meaning |
+|-----|---------|
+| `packages` | Default package selection (names, package names or paths relative to the root repo); `--package` / `--no-package` replace it |
+| `base_branch` | Base branch of the root worktree (`--base-branch` wins) |
+| `package_base.<selector>` | Base branch of one package; the selector is a folder name, package name or path (`--package-base` wins) |
+| `sdk.manager` | `auto`, `fvm`, `puro` or `none`, same values as the global key |
+| `sync.update_local_base` | `ask`, `always` or `never`, same values as the global key |
+| `branch_template` | New branch name; `{name}` is the normalized workspace name and the only placeholder (`--branch` wins) |
+| `copy_root_files` | Extra root files to copy (`--copy-root-file` replaces them) |
 
-**Which layer decided what.** With a file present, the dry plan prints one line (`Config decided by ...`), and the `--json` result of `create` / `add-repo` and the MCP `plan_create` result carry an additive `config_sources` object (`{"branch": "project", "base_branch": "flag", "sdk.manager": "global", ...}` with the values `flag`, `project`, `global` or `default`) plus `config_file`. Without a file none of this appears.
+`<root>` must be an existing directory; it is stored as an absolute, cleaned path with symlinks resolved, so the same repo is found however it is spelled. `config list` without `--project` shows every global key with its source plus the roots that have a section. `config unset` removes a key that is not set without error.
 
-**Validation.** Unknown keys print a warning (`[warning] Unknown key 'x' in <file> (ignored).`, also `config_warnings` in the JSON) and are ignored. An invalid value is an input error (exit `2`) that names the file and the key, for example `Invalid value for 'sdk.manager' in /path/.flutree.yaml.`; `branch_template` must contain `{name}` and supports no other placeholder.
+**Precedence**, decided in one place: explicit CLI flags (or MCP arguments) **>** the project section **>** the global config (`flutree config`) **>** built-in defaults. `create` (CLI, wizard defaults and the MCP tools `plan_create`, `create_workspace` and `create_worktree`) uses all keys; `add-repo` uses `package_base`, `copy_root_files`, `sdk.manager` and `sync.update_local_base`. A package listed in `packages` still needs a base branch, from `package_base.<selector>`, `--package-base` or the usual `develop` default; an agent using MCP is still asked for it.
+
+**Which layer decided what.** With a section present, the dry plan prints one line (`Config decided by ...`), and the `--json` result of `create` / `add-repo` and the MCP `plan_create` result carry an additive `config_sources` object (`{"branch": "project", "base_branch": "flag", "sdk.manager": "global", ...}` with the values `flag`, `project`, `global` or `default`) plus `config_file` (the local config file). Without a section none of this appears.
+
+**Validation.** `config set` validates before saving: an invalid value is an input error (exit `2`) that names the key and leaves the file unchanged, for example `Invalid value for sdk.manager.`; `branch_template` must contain `{name}` and supports no other placeholder. A value edited into the JSON by hand is validated when it is read and fails with the same exit code.
 
 ### list
 

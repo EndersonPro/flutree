@@ -126,19 +126,19 @@ func createToolOptions() []mcplib.ToolOption {
 	return []mcplib.ToolOption{
 		mcplib.WithString("name", mcplib.Required(), mcplib.Description("Name of the new workspace. Lowercased and slugified for the folder name; the default branch is feature/<name>. It must not already exist (see list_worktrees).")),
 		mcplib.WithString("root_repo", mcplib.Required(), mcplib.Description("The root repository: a folder name or package name found by discover_repos, or a path (absolute, ~ or relative to the server's working directory), which may lie outside scope.")),
-		mcplib.WithString("base_branch", mcplib.Description("Branch (or tag/commit) the ROOT worktree starts from, for example 'main' or 'develop'. Ask the user; do not guess. Use list_branches to offer choices. Required unless the root repository's .flutree.yaml sets base_branch; an explicit value always wins over the file.")),
-		mcplib.WithArray("packages", mcplib.Description("Package repositories to create worktrees for; same selector forms as root_repo. Empty creates a root-only workspace; omitted uses the packages of the root repository's .flutree.yaml, or none. Every entry needs a package_base entry (a package_base of the .flutree.yaml counts)."), mcplib.WithStringItems()),
-		mcplib.WithObject("package_base", mcplib.Description("Base branch per package, {\"<package folder name or repo path>\": \"<branch>\"}. Required for every entry of packages unless the root repository's .flutree.yaml has a package_base for it. Ask the user; the branch must exist locally or as origin/<branch>.")),
+		mcplib.WithString("base_branch", mcplib.Description("Branch (or tag/commit) the ROOT worktree starts from, for example 'main' or 'develop'. Ask the user; do not guess. Use list_branches to offer choices. Required unless the root repository's project config (flutree config set --project) sets base_branch; an explicit value always wins over it.")),
+		mcplib.WithArray("packages", mcplib.Description("Package repositories to create worktrees for; same selector forms as root_repo. Empty creates a root-only workspace; omitted uses the packages of the root repository's project config, or none. Every entry needs a package_base entry (a package_base of the project config counts)."), mcplib.WithStringItems()),
+		mcplib.WithObject("package_base", mcplib.Description("Base branch per package, {\"<package folder name or repo path>\": \"<branch>\"}. Required for every entry of packages unless the root repository's project config has a package_base for it. Ask the user; the branch must exist locally or as origin/<branch>.")),
 		mcplib.WithString("scope", mcplib.Description("Folder searched for repositories when root_repo or packages are names. Defaults to the configured scope.root. Not needed when every selector is a path.")),
-		mcplib.WithString("branch", mcplib.Description("Name of the new branch created in every worktree. Defaults to the .flutree.yaml branch_template, else feature/<name>.")),
+		mcplib.WithString("branch", mcplib.Description("Name of the new branch created in every worktree. Defaults to the project config's branch_template, else feature/<name>.")),
 		mcplib.WithBoolean("generate_workspace", mcplib.Description("Write a VSCode <name>.code-workspace file. Defaults to the workspace.generate config (true unless changed).")),
-		mcplib.WithArray("copy_root_files", mcplib.Description("Extra file patterns to copy from each source repo into its worktree. .env and .env.* are always copied. Overrides the .flutree.yaml copy_root_files."), mcplib.WithStringItems()),
+		mcplib.WithArray("copy_root_files", mcplib.Description("Extra file patterns to copy from each source repo into its worktree. .env and .env.* are always copied. Overrides the project config's copy_root_files."), mcplib.WithStringItems()),
 	}
 }
 
 func buildPlanCreateTool() mcplib.Tool {
 	opts := append([]mcplib.ToolOption{
-		mcplib.WithDescription("Dry-run a workspace creation. Use it AFTER asking the user for the name, root repo, packages and base branches, and BEFORE create_workspace. It validates everything (selectors, that every base branch exists, that the target folder is free) and returns the exact plan without creating any directory, branch or registry entry: root and package worktree paths, branches and base branches, the full pubspec_overrides.yaml content of the root and of each package worktree that needs one (package_overrides), and the workspace file. Show the plan to the user and wait for an explicit yes. If the root repository has a .flutree.yaml (committed project defaults: packages, base_branch, package_base, branch_template, copy_root_files, sdk.manager, sync.update_local_base) it fills every value you did not pass; explicit arguments win, and the file wins over the global config. Returns {name, container_path, root, packages[], override_path, override_content, package_overrides[], workspace_file, workspace_folders, copy_root_files, config_file, config_sources{setting: flag|project|global|default}} (the last two only when the file exists; its warnings are in notes)."),
+		mcplib.WithDescription("Dry-run a workspace creation. Use it AFTER asking the user for the name, root repo, packages and base branches, and BEFORE create_workspace. It validates everything (selectors, that every base branch exists, that the target folder is free) and returns the exact plan without creating any directory, branch or registry entry: root and package worktree paths, branches and base branches, the full pubspec_overrides.yaml content of the root and of each package worktree that needs one (package_overrides), and the workspace file. Show the plan to the user and wait for an explicit yes. If the root repository has a project section in the user's local flutree config (set with `flutree config set --project <root> <key> <value>`: packages, base_branch, package_base.<selector>, branch_template, copy_root_files, sdk.manager, sync.update_local_base) it fills every value you did not pass; explicit arguments win, and the project section wins over the global config. Returns {name, container_path, root, packages[], override_path, override_content, package_overrides[], workspace_file, workspace_folders, copy_root_files, config_file, config_sources{setting: flag|project|global|default}} (the last two only when the root has a project section)."),
 		mcplib.WithReadOnlyHintAnnotation(true), mcplib.WithDestructiveHintAnnotation(false),
 	}, createToolOptions()...)
 	return mcplib.NewTool("plan_create", opts...)
@@ -174,7 +174,7 @@ type planView struct {
 	CopyRootFiles    []string                     `json:"copy_root_files"`
 	Notes            []string                     `json:"notes,omitempty"`
 	// ConfigFile and ConfigSources are present only when the root repository
-	// has a .flutree.yaml; the sources say which layer decided each value.
+	// has a project section in the local config; the sources say which layer decided each value.
 	ConfigFile    string               `json:"config_file,omitempty"`
 	ConfigSources domain.ConfigSources `json:"config_sources,omitempty"`
 }
@@ -216,7 +216,6 @@ func toPlanView(plan domain.CreateDryPlan) planView {
 		ConfigFile:       plan.ConfigFile,
 		ConfigSources:    plan.ConfigSources,
 	}
-	view.Notes = append(view.Notes, plan.ConfigWarnings...)
 	for _, pkg := range plan.Packages {
 		view.Packages = append(view.Packages, toPlannedView(pkg))
 	}
@@ -245,7 +244,7 @@ func buildCreateInput(svc MCPServices, req mcplib.CallToolRequest) (domain.Creat
 			scope = strings.TrimSpace(configured)
 		}
 	}
-	// The root repository's .flutree.yaml fills what the agent did not pass.
+	// The root repository's project section fills what the agent did not pass.
 	project := projectConfigFor(svc, scope, rootRepo)
 
 	baseBranch := strings.TrimSpace(req.GetString("base_branch", ""))
@@ -297,9 +296,9 @@ func buildCreateInput(svc MCPServices, req mcplib.CallToolRequest) (domain.Creat
 	}, nil
 }
 
-// projectConfigFor returns the .flutree.yaml of the root repository, or nil
-// when there is none (or the root cannot be located cheaply). A malformed file
-// is reported by BuildDryPlan, not here.
+// projectConfigFor returns the project section of the local config for the
+// root repository, or nil when there is none (or the root cannot be located
+// cheaply). An invalid section is reported by BuildDryPlan, not here.
 func projectConfigFor(svc MCPServices, scope, rootRepo string) *domain.ProjectConfig {
 	if svc.Project == nil {
 		return nil

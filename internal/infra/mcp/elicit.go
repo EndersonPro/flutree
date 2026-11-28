@@ -251,7 +251,7 @@ func elicitCreateInputs(ctx context.Context, svc MCPServices, req mcplib.CallToo
 	args := copyArguments(req)
 	scope := createScope(svc, req, rootRepo)
 
-	// What the root's .flutree.yaml already decides is not asked again.
+	// What the root's project section already decides is not asked again.
 	project := projectConfigFor(svc, scope, rootRepo)
 	baseBranch := strings.TrimSpace(req.GetString("base_branch", ""))
 	_, packagesGiven := args["packages"]

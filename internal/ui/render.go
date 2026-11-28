@@ -63,7 +63,7 @@ func RenderCreateDryPlan(plan domain.CreateDryPlan) {
 }
 
 // configSourcesLine is the one-line summary of which layer decided each value,
-// shown only when the root repository has a .flutree.yaml.
+// shown only when the root repository has a project section in the local config.
 func configSourcesLine(file string, sources domain.ConfigSources) string {
 	if file == "" || len(sources) == 0 {
 		return ""
@@ -73,7 +73,7 @@ func configSourcesLine(file string, sources domain.ConfigSources) string {
 		label  string
 	}{
 		{domain.ConfigSourceFlag, "flags"},
-		{domain.ConfigSourceProject, domain.ProjectConfigFileName},
+		{domain.ConfigSourceProject, "project config"},
 		{domain.ConfigSourceGlobal, "global config"},
 	}
 	parts := []string{}

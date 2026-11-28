@@ -33,8 +33,8 @@ RECOMMENDED FLOW
 10. Health: doctor reports registry vs disk, broken or prunable worktrees, missing source clones, merged branches, dirty worktrees, disk size and the MCP binary. It is read-only; doctor(fix=true) lists the safe repairs (drop registry entries whose folder is gone, removes the git worktree metadata of flutree worktrees whose folder is gone) and applies them only after the user confirms.
 11. Remote check: verify_remote(name, analyze?) copies the root worktree to a temporary folder without pubspec_overrides.yaml and runs pub get (and with analyze=true flutter/dart analyze) there, to see whether the code resolves against the git refs CI will use. It never changes the workspace (the result proves it) but it runs network commands and needs git credentials. ok=false is a normal result: show the failed step's output_tail.
 
-PROJECT CONFIG (.flutree.yaml)
-- A root repository may commit a .flutree.yaml with project defaults: packages, base_branch, package_base, branch_template (for example feature/{name}), copy_root_files, sdk.manager and sync.update_local_base. Precedence: explicit tool arguments > .flutree.yaml > global config (get_config) > built-in defaults. plan_create fills what you omit from the file, does not ask the user again for what the file decides, and reports config_sources ({setting: flag|project|global|default}) plus config_file; unknown keys come back in notes.
+PROJECT CONFIG (local, per root repository)
+- The user may store project defaults for a root repository in their local flutree config (flutree config set --project <root> <key> <value>; nothing is read from the repository): packages, base_branch, package_base.<selector>, branch_template (for example feature/{name}), copy_root_files, sdk.manager and sync.update_local_base. Precedence: explicit tool arguments > project section > global config (get_config) > built-in defaults. plan_create fills what you omit from it, does not ask the user again for what it decides, and reports config_sources ({setting: flag|project|global|default}) plus config_file (the local config file holding the section).
 
 ASKING THE USER
 - If the client supports elicitation, plan_create and create_workspace ask the user directly for a missing base_branch, the packages (when you omit the argument) and each package's base branch, and create_workspace, complete_worktree and force=true on pubget ask a yes/no question before acting. A decline or cancel comes back as a normal result with status declined_by_user or cancelled_by_user and user_declined=true: nothing was executed, so do not retry on your own.
@@ -131,13 +131,13 @@ dependency_overrides:
 - Registry: ` + "`~/Documents/worktrees/.worktrees_registry.json`" + `. Package worktrees are
   stored as ` + "`<name>__pkg__<repo>`" + ` records but are folded into their workspace by the tools.
 
-## Project config (.flutree.yaml)
+## Project config (local, per root repository)
 
-A root repository may commit a ` + "`.flutree.yaml`" + ` with project defaults: ` + "`packages`" + `, ` + "`base_branch`" + `,
-` + "`package_base`" + `, ` + "`branch_template`" + ` (for example ` + "`feature/{name}`" + `), ` + "`copy_root_files`" + `, ` + "`sdk.manager`" + `
-and ` + "`sync.update_local_base`" + `. Precedence: explicit arguments > ` + "`.flutree.yaml`" + ` > global config
+The user may store project defaults for a root repository in their local flutree config (` + "`flutree config set --project <root> <key> <value>`" + `; nothing is read from the repository): ` + "`packages`" + `, ` + "`base_branch`" + `,
+` + "`package_base.<selector>`" + `, ` + "`branch_template`" + ` (for example ` + "`feature/{name}`" + `), ` + "`copy_root_files`" + `, ` + "`sdk.manager`" + `
+and ` + "`sync.update_local_base`" + `. Precedence: explicit arguments > project section > global config
 (the table below) > built-in defaults. ` + "`plan_create`" + ` and ` + "`create_workspace`" + ` fill what you omit
-from the file and report ` + "`config_file`" + ` and ` + "`config_sources`" + ` (` + "`flag`" + `, ` + "`project`" + `, ` + "`global`" + ` or
+from it and report ` + "`config_file`" + ` and ` + "`config_sources`" + ` (` + "`flag`" + `, ` + "`project`" + `, ` + "`global`" + ` or
 ` + "`default`" + ` per setting). ` + "`verify_remote`" + ` checks a workspace against its remote refs.
 
 ## Configuration

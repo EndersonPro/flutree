@@ -36,7 +36,7 @@ type CreateWizardInput struct {
 	Inspect func(path string) (domain.DiscoveredFlutterRepo, bool)
 	// BaseBranchExists checks a package base branch exists in a repository.
 	BaseBranchExists func(repoRoot, branch string) bool
-	// ProjectDefaults, when set, returns the .flutree.yaml defaults of the root
+	// ProjectDefaults, when set, returns the project-config defaults of the root
 	// repository the user picked (empty when the repo has no such file). It is
 	// called once per chosen root, with the current workspace name; only values
 	// the file decided may be returned, so explicit flags are never replaced.
@@ -46,7 +46,7 @@ type CreateWizardInput struct {
 	ScanInitial bool
 }
 
-// WizardProjectDefaults are the wizard defaults a root's .flutree.yaml decides.
+// WizardProjectDefaults are the wizard defaults a root's project section decides.
 type WizardProjectDefaults struct {
 	Branch     string
 	BaseBranch string
@@ -1149,7 +1149,7 @@ func (m *createWizardModel) advanceFromRoot() {
 	m.step = stepPackages
 }
 
-// projectDefaultsForRoot applies the root repo's .flutree.yaml defaults to the
+// projectDefaultsForRoot applies the root repo's project-config defaults to the
 // branch fields, once per chosen root, and returns them for the package step.
 func (m *createWizardModel) projectDefaultsForRoot() WizardProjectDefaults {
 	if m.projectDefaults == nil || m.rootIndex >= len(m.repos) {

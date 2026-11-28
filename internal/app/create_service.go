@@ -19,13 +19,13 @@ type CreateService struct {
 	sdkPref  func() (domain.SDKManager, error)
 	// localBasePolicy reads sync.update_local_base; nil disables the update.
 	localBasePolicy func() (string, error)
-	// resolver layers .flutree.yaml between the flags and the global config;
+	// resolver layers the project section of the local config between the flags and the global config;
 	// nil means "no project config" (the previous behavior).
 	resolver *ConfigResolver
 }
 
 // WithProjectConfig makes the service read the root repository's
-// .flutree.yaml. The resolver owns the precedence rules.
+// project section of the local config. The resolver owns the precedence rules.
 func (s *CreateService) WithProjectConfig(resolver *ConfigResolver) *CreateService {
 	s.resolver = resolver
 	return s
@@ -77,7 +77,7 @@ func (s *CreateService) BuildDryPlan(input domain.CreateInput) (domain.CreateDry
 		return domain.CreateDryPlan{}, err
 	}
 
-	// Flags > .flutree.yaml > global config > defaults, decided in one place.
+	// Flags > project section > global config > defaults, decided in one place.
 	settings := ResolvedSettings{Branch: strings.TrimSpace(input.Branch), BaseBranch: input.BaseBranch, RootFiles: input.RootFiles}
 	if s.resolver != nil {
 		settings, err = s.resolver.ResolveCreate(rootRepo, input)
@@ -92,15 +92,15 @@ func (s *CreateService) BuildDryPlan(input domain.CreateInput) (domain.CreateDry
 	rootBranch := normalizeBranchName(rootBranchInput)
 	baseBranch := normalizeBranchName(settings.BaseBranch)
 
-	// The file's default packages apply only without an explicit selection.
+	// The project's default packages apply only without an explicit selection.
 	if len(packageSelectors) == 0 && !input.NoPackage && len(settings.PackageSelectors) > 0 {
 		var fileSelectors []string
 		repos, fileSelectors, _ = withPathRepos(s.git, repos, settings.PackageSelectors)
 		for i, sel := range fileSelectors {
 			if _, ok := findRepoBySelector(repos, sel); !ok {
 				return domain.CreateDryPlan{}, domain.NewError(domain.CategoryInput, 2,
-					"Unknown package '"+settings.PackageSelectors[i]+"' in "+settings.ConfigFile()+" (key 'packages').",
-					"Use a discovered repository name, package name or path, or remove it from the file.", nil)
+					"Unknown package '"+settings.PackageSelectors[i]+"' in the project config of "+rootRepo.RepoRoot+" (key 'packages').",
+					"Use a discovered repository name, package name or path, or fix it with `flutree config set --project <root> packages ...`.", nil)
 			}
 		}
 		packageSelectors = fileSelectors
@@ -220,7 +220,6 @@ func (s *CreateService) BuildDryPlan(input domain.CreateInput) (domain.CreateDry
 		WorkspaceFolders: workspaceFolders,
 		ConfigFile:       settings.ConfigFile(),
 		ConfigSources:    settings.Sources,
-		ConfigWarnings:   settings.Warnings(),
 		SDKManager:       settings.SDKManager,
 		UpdateLocalBase:  settings.UpdateLocalBase,
 	}, nil
@@ -399,7 +398,6 @@ func (s *CreateService) Apply(plan domain.CreateDryPlan, options domain.CreateAp
 		PostCreateDirty:  postCreateDirty(s.git, targets),
 		LocalBaseUpdates: localBase,
 		ConfigSources:    plan.ConfigSources,
-		ConfigWarnings:   plan.ConfigWarnings,
 	}, nil
 }
 

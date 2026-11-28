@@ -8,8 +8,8 @@ import (
 	"github.com/EndersonPro/flutree/internal/domain"
 )
 
-// ProjectConfigPort reads the per-project .flutree.yaml of a repository. It
-// returns (nil, nil) when the repository has no such file.
+// ProjectConfigPort reads the per-project section of the user's local config
+// for a root repository. It returns (nil, nil) when the root has no section.
 type ProjectConfigPort interface {
 	LoadProjectConfig(repoRoot string) (*domain.ProjectConfig, error)
 }
@@ -25,7 +25,7 @@ type GlobalConfigReader interface {
 // ConfigResolver is the single place where configuration precedence is
 // decided:
 //
-//	explicit flag / MCP argument > .flutree.yaml > global config > built-in default
+//	explicit flag / MCP argument > project section of the local config > global config > built-in default
 //
 // A flag counts as explicit when its value is not empty; callers must leave a
 // value empty (not fill in a default) when the user did not give it.
@@ -39,7 +39,7 @@ func NewConfigResolver(project ProjectConfigPort, global GlobalConfigReader) *Co
 	return &ConfigResolver{project: project, global: global}
 }
 
-// Load reads the project file of repoRoot (nil when there is none).
+// Load reads the project section of repoRoot (nil when there is none).
 func (r *ConfigResolver) Load(repoRoot string) (*domain.ProjectConfig, error) {
 	if r == nil || r.project == nil || strings.TrimSpace(repoRoot) == "" {
 		return nil, nil
@@ -49,41 +49,33 @@ func (r *ConfigResolver) Load(repoRoot string) (*domain.ProjectConfig, error) {
 
 // ResolvedSettings is the outcome of the resolution for one operation.
 type ResolvedSettings struct {
-	// Project is the file that took part (nil without one).
+	// Project is the section that took part (nil without one).
 	Project *domain.ProjectConfig
 
 	// Branch is the root branch input: the flag, else the rendered template,
 	// else "" (the caller then uses its default feature/<name>).
 	Branch string
-	// BaseBranch is the root base branch: the flag, else the file, else "".
+	// BaseBranch is the root base branch: the flag, else the project, else "".
 	BaseBranch string
-	// PackageSelectors are the default packages from the file; they apply only
+	// PackageSelectors are the default packages from the project; they apply only
 	// when the caller has no explicit selection. Relative paths are resolved
 	// from the root repository.
 	PackageSelectors []string
-	// PackageBase holds the file's package bases (keys resolved like selectors);
+	// PackageBase holds the project's package bases (keys resolved like selectors);
 	// an explicit per-package base always wins over it.
 	PackageBase map[string]string
-	// RootFiles are the copy_root_files patterns to use: the flags, else the file.
+	// RootFiles are the copy_root_files patterns to use: the flags, else the project section.
 	RootFiles []string
-	// SDKManager and UpdateLocalBase are set only when the file decided them;
+	// SDKManager and UpdateLocalBase are set only when the project decided them;
 	// otherwise the global config applies as before.
 	SDKManager      domain.SDKManager
 	UpdateLocalBase string
 
-	// Sources says which layer decided each value. Nil without a project file.
+	// Sources says which layer decided each value. Nil without a project section.
 	Sources domain.ConfigSources
 }
 
-// Warnings returns the non-fatal findings of the project file.
-func (s ResolvedSettings) Warnings() []string {
-	if s.Project == nil {
-		return nil
-	}
-	return s.Project.Warnings
-}
-
-// ConfigFile returns the path of the project file ("" without one).
+// ConfigFile returns the local config file holding the project section ("" without one).
 func (s ResolvedSettings) ConfigFile() string {
 	if s.Project == nil {
 		return ""
@@ -119,7 +111,7 @@ func (r *ConfigResolver) ResolveCreate(root domain.DiscoveredFlutterRepo, input 
 		sources[domain.SettingBranch] = domain.ConfigSourceDefault
 	}
 
-	// base_branch: flag > file > default main.
+	// base_branch: flag > project > default main.
 	switch {
 	case strings.TrimSpace(input.BaseBranch) != "":
 		out.BaseBranch, sources[domain.SettingBaseBranch] = strings.TrimSpace(input.BaseBranch), domain.ConfigSourceFlag
@@ -129,7 +121,7 @@ func (r *ConfigResolver) ResolveCreate(root domain.DiscoveredFlutterRepo, input 
 		sources[domain.SettingBaseBranch] = domain.ConfigSourceDefault
 	}
 
-	// packages: --no-package / flags > file > nothing chosen yet.
+	// packages: --no-package / flags > project > nothing chosen yet.
 	switch {
 	case input.NoPackage || len(input.PackageSelectors) > 0:
 		sources[domain.SettingPackages] = domain.ConfigSourceFlag
@@ -178,8 +170,8 @@ func (r *ConfigResolver) fillShared(out *ResolvedSettings, pc *domain.ProjectCon
 		sources[domain.SettingCopyRootFiles] = domain.ConfigSourceDefault
 	}
 
-	// Only a value the file decided is carried on: otherwise the services keep
-	// reading the global config at apply time, exactly as without a file.
+	// Only a value the project decided is carried on: otherwise the services keep
+	// reading the global config at apply time, exactly as without a section.
 	sdkValue, sdkSource := r.layered(sdkManagerKey, string(pc.SDKManager))
 	sources[domain.SettingSDKManager] = sdkSource
 	if sdkSource == domain.ConfigSourceProject {
@@ -193,7 +185,7 @@ func (r *ConfigResolver) fillShared(out *ResolvedSettings, pc *domain.ProjectCon
 }
 
 // markPackageBaseSource records, for one package, which layer decided its base
-// branch: an explicit value (flag) or the project file.
+// branch: an explicit value (flag) or the project section.
 func markPackageBaseSource(sources domain.ConfigSources, repo domain.DiscoveredFlutterRepo, explicit, fromFile map[string]string) {
 	if sources == nil {
 		return
@@ -220,7 +212,7 @@ func (r *ConfigResolver) layered(key, projectValue string) (string, domain.Confi
 	return "", domain.ConfigSourceDefault
 }
 
-// projectPackageBase returns the file's package bases with path-like keys made
+// projectPackageBase returns the project's package bases with path-like keys made
 // absolute (relative to the root repository).
 func projectPackageBase(rootRepoRoot string, pc *domain.ProjectConfig) map[string]string {
 	if len(pc.PackageBase) == 0 {
@@ -233,7 +225,7 @@ func projectPackageBase(rootRepoRoot string, pc *domain.ProjectConfig) map[strin
 	return out
 }
 
-// projectSelector resolves a selector written in .flutree.yaml: a relative path
+// projectSelector resolves a selector stored in a project section: a relative path
 // (./x, ../x, a/b) is relative to the root repository, "~" expands to the home
 // directory and names stay as they are.
 func projectSelector(rootRepoRoot, selector string) string {
@@ -272,9 +264,9 @@ func sortedKeys(m map[string]string) []string {
 }
 
 // Get returns the effective value of key, with its source. Without a project
-// root it is the global config; with one the project file is consulted first.
-// Project-only keys (packages, base_branch, package_base, branch_template,
-// copy_root_files) need a project root.
+// root it is the global config; with one the project section is consulted first.
+// Project-only keys (packages, base_branch, package_base[.<selector>],
+// branch_template, copy_root_files) need a project root.
 func (r *ConfigResolver) Get(key, projectRoot string) (string, domain.ConfigSource, error) {
 	k := strings.TrimSpace(key)
 	var pc *domain.ProjectConfig
@@ -295,6 +287,12 @@ func (r *ConfigResolver) Get(key, projectRoot string) (string, domain.ConfigSour
 				return pc.UpdateLocalBase, domain.ConfigSourceProject, nil
 			}
 		}
+	}
+	if sel, ok := strings.CutPrefix(k, settingPackageBasePrefix); ok && sel != "" {
+		if pc != nil {
+			return projectOnly(pc, pc.PackageBase[sel])
+		}
+		return "", domain.ConfigSourceDefault, nil
 	}
 	switch k {
 	case domain.SettingPackages:

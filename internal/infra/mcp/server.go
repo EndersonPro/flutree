@@ -71,13 +71,14 @@ type MCPServices struct {
 	Prune    pruneRunner
 	// VerifyRemote runs the verify_remote tool.
 	VerifyRemote verifyRemoteRunner
-	// Project reads the root repository's .flutree.yaml so plan_create and
-	// create_workspace can tell which inputs the file already provides. Optional:
+	// Project reads the root repository's project section of the local config
+	// so plan_create and create_workspace can tell which inputs it already
+	// provides. Optional:
 	// without it every input is required as before.
 	Project projectConfigReader
 }
 
-// projectConfigReader reads a repository's .flutree.yaml (nil when absent).
+// projectConfigReader reads a root repository's project section (nil when absent).
 type projectConfigReader interface {
 	LoadProjectConfig(repoRoot string) (*domain.ProjectConfig, error)
 }

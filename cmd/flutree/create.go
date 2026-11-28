@@ -96,7 +96,7 @@ func runCreate(cmd *cobra.Command, name string, opts *createOptions) error {
 	}
 
 	// Only what the user gave explicitly goes into the input: the resolver
-	// layers .flutree.yaml, the global config and the defaults underneath.
+	// layers the project section, the global config and the defaults underneath.
 	explicitBranch := strings.TrimSpace(opts.branch)
 	explicitBase := ""
 	if cmd.Flags().Changed("base-branch") {
@@ -118,7 +118,7 @@ func runCreate(cmd *cobra.Command, name string, opts *createOptions) error {
 
 	configRepo := infraConfig.NewDefault()
 	configService := app.NewConfigService(configRepo)
-	resolver := app.NewConfigResolver(infraConfig.ProjectLoader{}, configService)
+	resolver := app.NewConfigResolver(infraConfig.NewProjectLoader(configRepo), configService)
 	genWorkspace := opts.workspace && !opts.noWorkspace
 	// Explicit flags win; otherwise use the persisted workspace.generate.
 	if !cmd.Flags().Changed("workspace") && !cmd.Flags().Changed("no-workspace") {
@@ -237,9 +237,6 @@ func runCreate(cmd *cobra.Command, name string, opts *createOptions) error {
 	plan, err := service.BuildDryPlan(createInput)
 	if err != nil {
 		return err
-	}
-	for _, warning := range plan.ConfigWarnings {
-		fmt.Fprintf(cmd.ErrOrStderr(), "[warning] %s\n", warning)
 	}
 
 	// In --json mode stdout carries only the final JSON document.

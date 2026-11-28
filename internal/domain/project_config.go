@@ -1,36 +1,95 @@
 package domain
 
-// ProjectConfigFileName is the per-project configuration file, committed at the
-// top level of the root repository.
-const ProjectConfigFileName = ".flutree.yaml"
+import (
+	"errors"
+	"fmt"
+	"path/filepath"
+	"regexp"
+	"strings"
+)
 
-// ProjectConfig is the parsed content of .flutree.yaml. Every field is
-// optional; an unset field (empty string, nil slice or map) means "the file
-// does not decide this value".
+// ProjectConfig is the per-project section of the user's local flutree config
+// that applies to one root repository. Every field is optional; an unset field
+// (empty string, nil slice or map) means "the project does not decide this".
+// Nothing is ever read from or written inside the repository itself.
 type ProjectConfig struct {
-	// Path is the absolute path of the file that was read.
-	Path    string
-	Version int
-	// Packages is the default package selection (selectors: names, package
-	// names or paths; relative paths resolve from the root repository).
-	Packages []string
-	// BaseBranch is the base branch of the root repository.
-	BaseBranch string
-	// PackageBase maps a package selector to its base branch.
-	PackageBase map[string]string
-	// SDKManager is sdk.manager.
-	SDKManager SDKManager
-	// UpdateLocalBase is sync.update_local_base (ask | always | never).
-	UpdateLocalBase string
-	// BranchTemplate names the new branch, for example "feature/{name}".
-	BranchTemplate string
-	// CopyRootFiles are the extra root file patterns to copy.
-	CopyRootFiles []string
-	// HasLinkRemote reports that the reserved link_remote key was present. It
-	// is validated and otherwise ignored until it is implemented.
-	HasLinkRemote bool
-	// Warnings lists non-fatal findings, such as unknown keys.
-	Warnings []string
+	// Path is the local config file that holds the section.
+	Path string
+	UserProjectConfig
+}
+
+// CanonicalProjectRoot returns the key under which a root repository's
+// per-project section is stored: an absolute, cleaned path with symlinks
+// resolved when the path exists.
+func CanonicalProjectRoot(path string) string {
+	p := strings.TrimSpace(path)
+	if p == "" {
+		return ""
+	}
+	if abs, err := filepath.Abs(p); err == nil {
+		p = abs
+	}
+	p = filepath.Clean(p)
+	if resolved, err := filepath.EvalSymlinks(p); err == nil {
+		p = resolved
+	}
+	return p
+}
+
+var branchPlaceholder = regexp.MustCompile(`\{[^{}]*\}`)
+
+// ValidateBranchTemplate requires the {name} placeholder (otherwise every
+// workspace would get the same branch) and rejects any other placeholder.
+func ValidateBranchTemplate(tmpl string) error {
+	if strings.TrimSpace(tmpl) == "" {
+		return errors.New("The template cannot be empty.")
+	}
+	hasName := false
+	for _, ph := range branchPlaceholder.FindAllString(tmpl, -1) {
+		if ph != "{name}" {
+			return fmt.Errorf("Unknown placeholder %s. Supported: {name}.", ph)
+		}
+		hasName = true
+	}
+	if !hasName {
+		return errors.New("The template must contain {name}, for example feature/{name}.")
+	}
+	return nil
+}
+
+// Validate checks the values of a section read from the config file (which may
+// have been edited by hand). The error names the project and the key.
+func (p UserProjectConfig) Validate(root string) error {
+	invalid := func(key, hint string) error {
+		return NewError(CategoryInput, 2, fmt.Sprintf("Invalid value for '%s' in the project config of %s.", key, root), hint, nil)
+	}
+	switch p.SDKManager {
+	case "", SDKManagerAuto, SDKManagerFVM, SDKManagerPuro, SDKManagerNone:
+	default:
+		return invalid("sdk.manager", "Use auto, fvm, puro or none.")
+	}
+	switch p.UpdateLocalBase {
+	case "", LocalBasePolicyAsk, LocalBasePolicyAll, LocalBasePolicyNone:
+	default:
+		return invalid("sync.update_local_base", "Use ask, always or never.")
+	}
+	if p.BranchTemplate != "" {
+		if err := ValidateBranchTemplate(p.BranchTemplate); err != nil {
+			return invalid("branch_template", err.Error())
+		}
+	}
+	for selector, branch := range p.PackageBase {
+		if strings.TrimSpace(selector) == "" || strings.TrimSpace(branch) == "" {
+			return invalid("package_base", "Expected non-empty <selector>: <branch> pairs.")
+		}
+	}
+	return nil
+}
+
+// IsEmpty reports whether the section decides nothing.
+func (p UserProjectConfig) IsEmpty() bool {
+	return len(p.Packages) == 0 && p.BaseBranch == "" && len(p.PackageBase) == 0 &&
+		p.SDKManager == "" && p.UpdateLocalBase == "" && p.BranchTemplate == "" && len(p.CopyRootFiles) == 0
 }
 
 // ConfigSource says which layer decided a configuration value.
@@ -39,7 +98,8 @@ type ConfigSource string
 const (
 	// ConfigSourceFlag is an explicit CLI flag or MCP argument.
 	ConfigSourceFlag ConfigSource = "flag"
-	// ConfigSourceProject is the project's .flutree.yaml.
+	// ConfigSourceProject is the per-project section of the local flutree config
+	// (`flutree config set --project <root> ...`).
 	ConfigSourceProject ConfigSource = "project"
 	// ConfigSourceGlobal is the global config (`flutree config set`).
 	ConfigSourceGlobal ConfigSource = "global"

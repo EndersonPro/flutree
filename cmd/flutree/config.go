@@ -2,7 +2,7 @@ package main
 
 import (
 	"fmt"
-	"path/filepath"
+	"strings"
 
 	"github.com/EndersonPro/flutree/internal/app"
 	"github.com/EndersonPro/flutree/internal/domain"
@@ -27,36 +27,177 @@ Supported keys:
   sync.update_local_base
                        After a sync with origin (create with sync, add-repo --sync-policy,
                        MCP sync_with_remote), fast-forward the local base branch when that is
-                       safe: ask|always|never (default ask; never rebases, resets or forces)`,
+                       safe: ask|always|never (default ask; never rebases, resets or forces)
+
+Per-project keys (--project <root>; stored in this local config, never in the repo):
+  packages             Default packages for create (comma-separated selectors)
+  base_branch          Base branch of the root repository
+  package_base.<selector>
+                       Base branch of one package (selector: folder name, package name or path)
+  sdk.manager          Overrides the global sdk.manager for this project
+  sync.update_local_base
+                       Overrides the global sync.update_local_base for this project
+  branch_template      Branch name template with the {name} placeholder, e.g. feature/{name}
+  copy_root_files      Extra root file patterns to copy (comma-separated)
+
+Precedence: CLI flags > project section > global config > defaults.`,
 		Example: `  flutree config set scope.root <path>
   flutree config get scope.root
   flutree config set workspace.generate false
   flutree config set sdk.manager fvm
   flutree config set cleanup.stale_days 30
   flutree config set sync.update_local_base always
-  flutree config get sdk.manager --project <root>   # value and which layer decided it`,
+  flutree config set --project ~/code/my-app branch_template task/{name}
+  flutree config set --project ~/code/my-app packages core,ui
+  flutree config set --project ~/code/my-app package_base.core develop
+  flutree config get sdk.manager --project <root>   # value and which layer decided it
+  flutree config unset --project ~/code/my-app package_base.core
+  flutree config list --project ~/code/my-app --json`,
 		Args: noUnknownSubcommand,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return cmd.Help()
 		},
 	}
-	cmd.AddCommand(newConfigSetCmd(), newConfigGetCmd())
+	cmd.AddCommand(newConfigSetCmd(), newConfigGetCmd(), newConfigUnsetCmd(), newConfigListCmd())
 	return cmd
 }
 
 func newConfigSetCmd() *cobra.Command {
-	return &cobra.Command{
+	var project string
+	cmd := &cobra.Command{
 		Use:   "set <key> <value>",
 		Short: "Set a configuration value",
-		Args:  exactConfigArgs(2, "Invalid config set arguments.", "Usage: flutree config set <key> <value>"),
+		Long: `Set a configuration value.
+
+With --project <root> the value is stored in the per-project section of this
+local config for that root repository (an existing directory) and applies only
+to it. List values (packages, copy_root_files) are comma-separated; a package
+base uses the key package_base.<selector>.`,
+		Args: exactConfigArgs(2, "Invalid config set arguments.", "Usage: flutree config set <key> <value> [--project <root>]"),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			stored, err := app.NewConfigService(infraConfig.NewDefault()).Set(args[0], args[1])
+			configService := app.NewConfigService(infraConfig.NewDefault())
+			if !cmd.Flags().Changed("project") {
+				stored, err := configService.Set(args[0], args[1])
+				if err != nil {
+					return err
+				}
+				return printConfigValue(cmd, args[0], stored)
+			}
+			stored, err := configService.SetProject(project, args[0], args[1])
 			if err != nil {
 				return err
 			}
-			return printConfigValue(cmd, args[0], stored)
+			if jsonOutput(cmd) {
+				printJSON(cmd.OutOrStdout(), map[string]string{"project": domain.CanonicalProjectRoot(project), "key": args[0], "value": stored})
+				return nil
+			}
+			fmt.Fprintln(cmd.OutOrStdout(), stored)
+			return nil
 		},
 	}
+	cmd.Flags().StringVar(&project, "project", "", "Root repository the value applies to (stored in the local config)")
+	return cmd
+}
+
+func newConfigUnsetCmd() *cobra.Command {
+	var project string
+	cmd := &cobra.Command{
+		Use:   "unset [<key>]",
+		Short: "Remove a per-project value (or the whole project section)",
+		Long: `Remove a per-project value from the local config. Without <key> the whole
+project section of the root is removed. Removing something that is not set
+succeeds. Only per-project values can be unset; --project is required.`,
+		Example: `  flutree config unset --project ~/code/my-app branch_template
+  flutree config unset --project ~/code/my-app`,
+		Args: func(_ *cobra.Command, args []string) error {
+			if len(args) > 1 {
+				return domain.NewError(domain.CategoryInput, 2, "Invalid config unset arguments.", "Usage: flutree config unset --project <root> [<key>]", nil)
+			}
+			return nil
+		},
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if !cmd.Flags().Changed("project") {
+				return domain.NewError(domain.CategoryInput, 2, "config unset needs --project.", "Usage: flutree config unset --project <root> [<key>]", nil)
+			}
+			key := ""
+			if len(args) == 1 {
+				key = args[0]
+			}
+			if err := app.NewConfigService(infraConfig.NewDefault()).UnsetProject(project, key); err != nil {
+				return err
+			}
+			root := domain.CanonicalProjectRoot(project)
+			if jsonOutput(cmd) {
+				printJSON(cmd.OutOrStdout(), map[string]string{"project": root, "key": key})
+				return nil
+			}
+			if key == "" {
+				fmt.Fprintf(cmd.OutOrStdout(), "Removed the project config of %s\n", root)
+			} else {
+				fmt.Fprintf(cmd.OutOrStdout(), "Removed %s from the project config of %s\n", key, root)
+			}
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&project, "project", "", "Root repository whose project config to change")
+	return cmd
+}
+
+func newConfigListCmd() *cobra.Command {
+	var project string
+	cmd := &cobra.Command{
+		Use:   "list",
+		Short: "List configuration values",
+		Long: `List configuration values.
+
+Without --project it lists every global key with its value and source, plus the
+root repositories that have a project section. With --project <root> it lists
+the values that project section sets (lists comma-separated, one
+package_base.<selector> line per package).`,
+		Example: `  flutree config list
+  flutree config list --project ~/code/my-app --json`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			configService := app.NewConfigService(infraConfig.NewDefault())
+			out := cmd.OutOrStdout()
+			if cmd.Flags().Changed("project") {
+				entries, err := configService.ProjectSettings(project)
+				if err != nil {
+					return err
+				}
+				root := domain.CanonicalProjectRoot(project)
+				if jsonOutput(cmd) {
+					printJSON(out, map[string]any{"project": root, "settings": entries})
+					return nil
+				}
+				for _, e := range entries {
+					fmt.Fprintf(out, "%s=%s\n", e.Key, e.Value)
+				}
+				return nil
+			}
+			entries, err := configService.GlobalSettings()
+			if err != nil {
+				return err
+			}
+			roots, err := configService.ProjectRoots()
+			if err != nil {
+				return err
+			}
+			if jsonOutput(cmd) {
+				printJSON(out, map[string]any{"settings": entries, "projects": roots})
+				return nil
+			}
+			for _, e := range entries {
+				fmt.Fprintf(out, "%s=%s (%s)\n", e.Key, e.Value, e.Source)
+			}
+			for _, root := range roots {
+				fmt.Fprintf(out, "project: %s\n", root)
+			}
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&project, "project", "", "List the project section of this root repository")
+	return cmd
 }
 
 func newConfigGetCmd() *cobra.Command {
@@ -66,11 +207,12 @@ func newConfigGetCmd() *cobra.Command {
 		Short: "Print a configuration value",
 		Long: `Print a configuration value.
 
-With --project <root> the repository's .flutree.yaml takes part and the output
-names the layer that decided the value (project, global or default). Without
-the file the global config applies. Besides the supported keys, --project also
-reads the project-only keys packages, base_branch, package_base,
-branch_template and copy_root_files.`,
+With --project <root> the project section of the local config takes part and
+the output names the layer that decided the value (project, global or
+default). Without a section the global config applies. Besides the supported
+keys, --project also reads the project-only keys packages, base_branch,
+package_base (all) or package_base.<selector>, branch_template and
+copy_root_files.`,
 		Example: `  flutree config get sdk.manager
   flutree config get sdk.manager --project ~/code/my-app`,
 		Args: exactConfigArgs(1, "Invalid config get arguments.", "Usage: flutree config get <key> [--project <root>]"),
@@ -83,11 +225,11 @@ branch_template and copy_root_files.`,
 				}
 				return printConfigValue(cmd, args[0], value)
 			}
-			root, err := filepath.Abs(project)
-			if err != nil {
-				return domain.NewError(domain.CategoryInput, 2, "Invalid --project path.", project, err)
+			if strings.TrimSpace(project) == "" {
+				return domain.NewError(domain.CategoryInput, 2, "Invalid --project path.", "Pass the root repository with --project <root>.", nil)
 			}
-			value, source, err := app.NewConfigResolver(infraConfig.ProjectLoader{}, configService).Get(args[0], root)
+			root := domain.CanonicalProjectRoot(project)
+			value, source, err := app.NewConfigResolver(infraConfig.NewProjectLoader(infraConfig.NewDefault()), configService).Get(args[0], root)
 			if err != nil {
 				return err
 			}
@@ -99,7 +241,7 @@ branch_template and copy_root_files.`,
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&project, "project", "", "Root repository whose .flutree.yaml takes part in the lookup")
+	cmd.Flags().StringVar(&project, "project", "", "Root repository whose project section takes part in the lookup")
 	return cmd
 }
 
