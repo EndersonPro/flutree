@@ -283,6 +283,23 @@ func TestDoctorMergedBranchesUseTheLocalBaseWithoutAnOriginRef(t *testing.T) {
 	}
 }
 
+func TestDoctorReportsUnknownMergeStateWhenThereIsNoReflog(t *testing.T) {
+	ws := doctorWorkspace(t)
+	writeFile(t, filepath.Join(ws.rootWT, "feature.txt"), "work\n")
+	runGit(t, ws.rootWT, "add", "-A")
+	runGit(t, ws.rootWT, "commit", "-q", "-m", "feature work")
+	runGit(t, ws.rootRepo, "merge", "-q", "--ff-only", "feature/feature-doctor")
+	runGit(t, ws.rootRepo, "remote", "remove", "origin")
+	runGit(t, ws.rootRepo, "config", "core.logAllRefUpdates", "false")
+	runGit(t, ws.rootRepo, "reflog", "expire", "--expire=now", "--all")
+
+	_, doc := runFlutreeDoctor(t, ws)
+	item := findItem(doctorItems(t, doc, "merged_branches"), "warn", ws.name)
+	if item == nil || !strings.Contains(item["message"].(string), "merge state unknown") {
+		t.Errorf("a branch without a reflog must be reported as unknown, not silently unmerged: %v", doctorItems(t, doc, "merged_branches"))
+	}
+}
+
 func TestDoctorReportsDirtyWorktrees(t *testing.T) {
 	ws := doctorWorkspace(t)
 	writeFile(t, filepath.Join(ws.rootWT, "scratch.txt"), "wip\n")
@@ -293,6 +310,18 @@ func TestDoctorReportsDirtyWorktrees(t *testing.T) {
 	}
 	if findItem(doctorItems(t, doc, "dirty_worktrees"), "warn", ws.name+"__pkg__core-pkg") != nil {
 		t.Errorf("a clean package must not be reported: %v", doctorItems(t, doc, "dirty_worktrees"))
+	}
+}
+
+func TestDoctorReportsWorktreesItCouldNotInspectForChanges(t *testing.T) {
+	ws := doctorWorkspace(t)
+	gitDir := strings.TrimSpace(runGit(t, ws.rootWT, "rev-parse", "--absolute-git-dir"))
+	writeFile(t, filepath.Join(gitDir, "index"), "this is not a git index\n")
+
+	_, doc := runFlutreeDoctor(t, ws)
+	item := findItem(doctorItems(t, doc, "dirty_worktrees"), "warn", ws.name)
+	if item == nil || !strings.Contains(item["message"].(string), "could not check") {
+		t.Fatalf("a failed git status must be a warning naming the worktree: %v", doctorItems(t, doc, "dirty_worktrees"))
 	}
 }
 
