@@ -54,7 +54,7 @@ func registerResources(s *mcpserver.MCPServer, svc MCPServices) {
 
 	s.AddResourceTemplate(
 		mcplib.NewResourceTemplate(workspaceURITemplate, "flutree workspace",
-			mcplib.WithTemplateDescription("State of one workspace by name: branch, status with reason when broken, root and package worktrees (name, path, repo_root, branch, status, reason, exists, dirty), base_branch with ahead/behind counts when known (else ahead_behind_note; compared_to, local_base_behind and base_warning when origin/<base> exists), the parsed pubspec_overrides.yaml entries and the .code-workspace file path. Same data as the workspace_status tool."),
+			mcplib.WithTemplateDescription("State of one workspace by name: branch, status with reason when broken, root and package worktrees (name, path, repo_root, branch, status, reason, exists, dirty), base_branch with ahead/behind counts when known (else ahead_behind_note; compared_to, local_base_behind and base_warning when origin/<base> exists), the parsed pubspec_overrides.yaml entries, whether it is linked (linked, linked_files: pubspec.yaml files holding a link_remote block) and the .code-workspace file path. Same data as the workspace_status tool."),
 			mcplib.WithTemplateMIMEType("application/json")),
 		func(_ context.Context, req mcplib.ReadResourceRequest) ([]mcplib.ResourceContents, error) {
 			name, err := url.PathUnescape(strings.TrimPrefix(req.Params.URI, workspaceURIPrefix))

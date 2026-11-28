@@ -10,7 +10,7 @@ MODEL
 - Layout: ~/Documents/worktrees/<name>/root/<root-repo>/ and ~/Documents/worktrees/<name>/packages/<package-repo>/. <name> is lowercased and slugified.
 - Every worktree gets the same new branch, feature/<name> by default (override with branch). Each one starts from its own base branch.
 - Your original repositories are never modified apart from the new branch and the git worktree entries.
-- pubspec_overrides.yaml is generated in the root worktree when at least one package is selected. It points every package to its package worktree, and it also carries the dependency_overrides of the root pubspec.yaml and the plain path dependencies of the repos (relative paths rebased), so the whole graph resolves from the worktrees. pubspec.yaml is never edited.
+- pubspec_overrides.yaml is generated in the root worktree when at least one package is selected. It points every package to its package worktree, and it also carries the dependency_overrides of the root pubspec.yaml and the plain path dependencies of the repos (relative paths rebased), so the whole graph resolves from the worktrees. pubspec.yaml is never edited by create_workspace, add_repo or any other tool except the opt-in link_remote (see REMOTE LINK), which only runs when the user asks for it.
 - That file is listed in the root repository's .git/info/exclude (never committed; .gitignore is untouched).
 - A VSCode <name>.code-workspace file with the root and package folders is written in <name>/ unless workspace.generate is false.
 - Files matching .env and .env.* are copied from each source repo into its worktree (extra patterns: copy_root_files).
@@ -33,13 +33,21 @@ RECOMMENDED FLOW
 9. Cleanup: prune reports the workspaces that are merged, broken, missing or stale, with size, age and what removal would lose (read-only). prune(apply=true) removes the safe ones, plus any the user names in select, only after the user confirms (it always asks when the client can elicit; otherwise confirm=true after you asked). It never deletes branches.
 10. Health: doctor reports registry vs disk, broken or prunable worktrees, missing source clones, merged branches, dirty worktrees, disk size and the MCP binary. It is read-only; doctor(fix=true) lists the safe repairs (drop registry entries whose folder is gone, removes the git worktree metadata of flutree worktrees whose folder is gone) and applies them only after the user confirms.
 11. Remote check: verify_remote(name, analyze?) copies the root worktree to a temporary folder without pubspec_overrides.yaml and runs pub get (and with analyze=true flutter/dart analyze) there, to see whether the code resolves against the git refs CI will use. It never changes the workspace (the result proves it) but it runs network commands and needs git credentials. ok=false is a normal result: show the failed step's output_tail.
+12. Remote link (opt-in, see REMOTE LINK): link_remote(name, dry_run=true) plans temporary git overrides for CI; link_remote(..., confirm=true) writes them; unlink_remote(name) removes them; check_unlinked(path) says whether any pubspec.yaml still holds them.
+
+REMOTE LINK (opt-in, the only edit of pubspec.yaml)
+- Why: locally the workspace resolves packages through pubspec_overrides.yaml, but CI only sees the committed pubspec.yaml. When a ticket spans several repositories and the user wants CI to resolve the ticket branches, link_remote writes, between '# flutree:managed-begin <workspace>' and '# flutree:managed-end', a git override (url = origin URL of that repository, ref = the branch actually checked out in that worktree, path = subfolder when the package is not at the repository root) in dependency_overrides of every repository of the workspace, for every OTHER workspace package it depends on, directly or transitively (through a hub too). Comments, order and every other entry stay untouched; unlink_remote restores the files byte for byte. It never commits or pushes. Use it only when the user asks.
+- Flow: 1) link_remote(name, dry_run=true) writes nothing and returns the plan: repos[].entries, conflicts, branches[].on_origin, unpushed, push_order, tracked_lockfiles. 2) Show it to the user. push_order is the order to push in: leaf packages first, root last. tracked_lockfiles lists repositories that track pubspec.lock: it must be refreshed against the remote refs (verify_remote can do it). 3) conflicts means a package already has a manual override outside the block: ask the user take-over (replaced while linked, given back by unlink_remote), keep (left alone, not linked) or abort, and pass it as on_conflict. unpushed means a branch is not on origin yet (looked up with git ls-remote --heads, so the network is used): ask continue or abort and pass it as on_unpushed. 4) After the user approved, call link_remote with the same arguments, the answers and confirm=true. Without the answers it returns needs_user_input (status decision_required) and writes nothing; a client that can elicit is asked the yes/no itself.
+- via_hub=true links the hub (an aggregator package that depends on several other workspace packages) instead of every package behind it; the hub is detected from the dependency graph, pass hub=<package> when it is ambiguous.
+- Tell the user: the pubspec.yaml changes are temporary and uncommitted, which files changed (repos[].pubspec), and that before merging they must run unlink_remote(name) (pin={package: tag} replaces a managed override with a pinned tag/ref outside the block after the package was merged and tagged) or CI's check_unlinked will fail. workspace_status and doctor show whether a workspace is linked (linked, linked_files).
+- check_unlinked(path?) is read-only: ok=false lists the linked files ([{file, workspace, line}]); it is the same check as the CLI 'flutree check-unlinked' that CI and git hooks run. flutree never installs hooks or files in the user's repositories; the snippets are in docs/usage.md.
 
 PROJECT CONFIG (local, per root repository)
 - The user may store project defaults for a root repository in their local flutree config (flutree config set --project <root> <key> <value>; nothing is read from the repository): packages, base_branch, package_base.<selector>, branch_template (for example feature/{name}), copy_root_files, sdk.manager and sync.update_local_base. Precedence: explicit tool arguments > project section > global config (get_config) > built-in defaults. plan_create fills what you omit from it, does not ask the user again for what it decides, and reports config_sources ({setting: flag|project|global|default}) plus config_file (the local config file holding the section).
 - You can manage those defaults over MCP, but only when the user asks for it: set_config/get_config accept project=<root repo path> with the per-project keys (get_config returns value and source), unset_config(project, key?) removes one key or the whole section, list_config(project?) lists a project section or, without project, the global settings plus the roots that have a section. Saving the user's answers once (packages, base_branch, package_base.<selector>, branch_template) makes every later workspace for that repo a single create_workspace call with just the name. Offer it after the user answered the same questions twice; never save silently.
 
 ASKING THE USER
-- If the client supports elicitation, plan_create and create_workspace ask the user directly for a missing base_branch, the packages (when you omit the argument) and each package's base branch, and create_workspace, complete_worktree and force=true on pubget ask a yes/no question before acting. A decline or cancel comes back as a normal result with status declined_by_user or cancelled_by_user and user_declined=true: nothing was executed, so do not retry on your own.
+- If the client supports elicitation, plan_create and create_workspace ask the user directly for a missing base_branch, the packages (when you omit the argument) and each package's base branch, and create_workspace, link_remote, unlink_remote, complete_worktree and force=true on pubget ask a yes/no question before acting. A decline or cancel comes back as a normal result with status declined_by_user or cancelled_by_user and user_declined=true: nothing was executed, so do not retry on your own.
 - If the client cannot elicit, the same tools return a normal result with needs_user_input=true, a questions list (field, prompt, type, options) and an instruction, and execute nothing. Ask the user those questions and call the tool again with the answers or confirm=true.
 - complete_worktree always asks the user when the client can elicit, even with confirm=true. Without elicitation it needs confirm=true after you asked the user.
 - Prompts: create_workspace_flow(name?, root_path?), add_package_flow(workspace) and finish_workspace_flow(workspace) give you the full step-by-step conversation for the three main flows.
@@ -100,7 +108,8 @@ precedence first:
 3. entries already in the worktree's ` + "`pubspec_overrides.yaml`" + `;
 4. the selected package worktrees (they win on conflict).
 
-` + "`pubspec.yaml`" + ` is never modified. The override file is listed in the root
+` + "`pubspec.yaml`" + ` is not modified by flutree's workspace tools; only the opt-in
+` + "`link_remote`" + ` edits it (see "Remote link" below). The override file is listed in the root
 repository's ` + "`.git/info/exclude`" + ` so it is never committed; ` + "`.gitignore`" + ` is untouched.
 
 Each selected package worktree gets its own ` + "`pubspec_overrides.yaml`" + ` too, because
@@ -122,6 +131,48 @@ dependency_overrides:
   ui:
     path: ../../packages/ui
 ` + "```" + `
+
+## Remote link (opt-in): link_remote, unlink_remote, check_unlinked
+
+Locally the workspace resolves packages through ` + "`pubspec_overrides.yaml`" + `; CI only sees the
+committed ` + "`pubspec.yaml`" + `. When the user wants CI to resolve the ticket branches of every
+repository, ` + "`link_remote`" + ` writes temporary git overrides into the ` + "`pubspec.yaml`" + ` of each repository
+of the workspace. **It is the only tool that edits ` + "`pubspec.yaml`" + `**, so use it only when the user asks.
+
+` + "```yaml" + `
+dependency_overrides:
+  # flutree:managed-begin feature-login
+  # Temporary: remove before merging into develop
+  core:
+    git:
+      url: git@github.com:team/core.git   # origin URL of that package's repository
+      ref: Feature/ABC-1/login              # the branch checked out in that worktree
+      path: packages/core                   # only when the package is in a subfolder
+  # flutree:managed-end
+` + "```" + `
+
+Every repository gets an entry for every OTHER workspace package it depends on, directly or
+transitively (through other git/path dependencies and through a hub). Comments, order and every
+other entry stay untouched and ` + "`unlink_remote`" + ` restores the file byte for byte. flutree never
+commits or pushes; ` + "`pubspec_overrides.yaml`" + ` is regenerated so a local ` + "`pub get`" + ` still resolves to the
+worktrees.
+
+1. ` + "`link_remote {name, dry_run: true}`" + ` writes nothing and returns the plan: ` + "`repos[].entries`" + `,
+   ` + "`conflicts`" + `, ` + "`branches[].on_origin`" + `, ` + "`unpushed`" + `, ` + "`push_order`" + ` (leaf packages first, root last) and
+   ` + "`tracked_lockfiles`" + ` (they must be refreshed against the remote refs; ` + "`verify_remote`" + ` can do it).
+2. Show the plan. **Ask the user** when it lists ` + "`conflicts`" + ` (a manual override of the same package:
+   ` + "`take-over`" + `, ` + "`keep`" + ` or ` + "`abort`" + `, passed as ` + "`on_conflict`" + `) or ` + "`unpushed`" + ` branches (` + "`continue`" + ` or
+   ` + "`abort`" + `, passed as ` + "`on_unpushed`" + `; branches are looked up with ` + "`git ls-remote --heads`" + `).
+3. After an explicit yes: ` + "`link_remote`" + ` with the same arguments, the answers and ` + "`confirm: true`" + `.
+   Without the answers it returns ` + "`needs_user_input`" + ` and changes nothing.
+4. Before merging: ` + "`unlink_remote {name}`" + ` (asks the user too). ` + "`pin: {\"core\": \"v1.4.0\"}`" + ` replaces a managed
+   override with a pinned tag outside the block, for a package that was merged and tagged.
+5. ` + "`check_unlinked {path?}`" + ` is read-only and tells whether any ` + "`pubspec.yaml`" + ` still holds a block (the same
+   check as ` + "`flutree check-unlinked`" + `, for CI and git hooks; flutree never installs hooks or files in the
+   repositories). ` + "`workspace_status`" + ` shows ` + "`linked`" + ` and ` + "`linked_files`" + `.
+
+` + "`via_hub: true`" + ` links an aggregator package (the hub) instead of every package behind it; pass ` + "`hub`" + ` when
+the graph has several candidates.
 
 ## Other generated state
 

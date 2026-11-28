@@ -14,7 +14,7 @@ stdout is the JSON-RPC transport: `--json` is rejected and nothing else is writt
 | Resources | `flutree://guide`, `flutree://workspaces`, `flutree://config` and the template `flutree://workspace/{name}`. |
 | Prompts | `create_workspace_flow(name?, root_path?)`, `add_package_flow(workspace)`, `finish_workspace_flow(workspace)`. |
 | Elicitation | Asks the user directly when the client declares the `elicitation` capability; see [Asking the user](#asking-the-user). |
-| Tools | 20 tools: 9 original ones plus `discover_repos`, `inspect_repo`, `list_branches`, `plan_create`, `create_workspace`, `workspace_status`, `doctor`, `prune`, `verify_remote`, `unset_config`, `list_config`. |
+| Tools | 23 tools: 9 original ones plus `discover_repos`, `inspect_repo`, `list_branches`, `plan_create`, `create_workspace`, `workspace_status`, `doctor`, `prune`, `verify_remote`, `unset_config`, `list_config`, `link_remote`, `unlink_remote`, `check_unlinked`. |
 
 Tool results are JSON in a text content block. The new tools also return the same object as
 `structuredContent`. Errors are tool results with `isError: true` and a JSON body
@@ -30,6 +30,7 @@ Tool results are JSON in a text content block. The new tools also return the sam
 5. After an explicit yes, `create_workspace(..., confirm=true)`.
 6. `workspace_status(name)` and `pubget(name)`. Then tell the user where the workspace is (`result.container_path`) and the exact directory to open the agent from (`result.agent_dir`).
 7. `add_repo` to attach more repositories; `complete_worktree` when the work is done.
+8. Optional, only when the user wants CI to resolve the ticket branches: `link_remote(name, dry_run=true)`, show the plan, ask about conflicts and unpushed branches, then `link_remote(..., confirm=true)`; before merging `unlink_remote(name)`; `check_unlinked(path)` says whether a `pubspec.yaml` still holds the temporary block.
 
 ## Asking the user
 
@@ -154,7 +155,7 @@ registry, optional `.code-workspace`, fvm/puro setup, rollback on failure) and t
 Read-only state of one workspace.
 
 - Arguments: `name` (required).
-- Result: `{name, branch, status, reason?, container_path, workspace_file?, root, packages[], pubspec_overrides}`.
+- Result: `{name, branch, status, reason?, container_path, workspace_file?, root, packages[], pubspec_overrides, linked, linked_files[]}`. `linked` is true when a `pubspec.yaml` of the workspace holds a `link_remote` block and `linked_files` lists those files (additive fields).
   `root` and each package are `{name, role, path, repo_root, branch, status, reason?, exists, dirty, dirty_error?, base_branch?, ahead?, behind?, ahead_behind_note?, compared_to?, local_base_behind?, base_warning?}`;
   `pubspec_overrides` is `{path, exists, entries: {<package>: <spec>}}`. Each package also carries its own `pubspec_overrides` with the same shape, so the agent can see whether its override file exists.
 - `ahead` / `behind` compare each worktree `HEAD` with the base it was created from (`git rev-list --left-right --count <base>...HEAD`): `ahead` is the commits only in the worktree, `behind` the commits only in the base. The base is stored in the registry as the optional `base_branch` field and resolved like at creation (a local commit-ish, else `origin/<base>`).
@@ -174,7 +175,7 @@ Read-only state of one workspace.
 Health report and safe repairs.
 
 - Arguments: `fix` (bool, default false), `confirm` (bool).
-- Read-only by default. Result: `{schema: "flutree.doctor/v1", ok, summary: {ok, warn, err}, checks: [{id, title, status, items: [{status, subject?, message, path?, size_bytes?}]}], fixes: [{action, subject, description}]}`. Check ids: `registry_vs_disk`, `worktree_health`, `prunable_worktrees`, `source_repos`, `merged_branches`, `dirty_worktrees`, `disk_usage`, `mcp_binary`. It is a normal result even when `ok` is false.
+- Read-only by default. Result: `{schema: "flutree.doctor/v1", ok, summary: {ok, warn, err}, checks: [{id, title, status, items: [{status, subject?, message, path?, size_bytes?}]}], fixes: [{action, subject, description}]}`. Check ids: `registry_vs_disk`, `worktree_health`, `prunable_worktrees`, `source_repos`, `merged_branches`, `dirty_worktrees`, `disk_usage`, `mcp_binary`, and `linked_overrides` only when a workspace holds a `link_remote` block (`warn`, with the `unlink_remote` command). It is a normal result even when `ok` is false.
 - `fix=true` applies the actions listed in `fixes` (`remove_registry_entry`: drop registry entries whose folder is gone; `remove_worktree_metadata`: remove the git worktree metadata of a flutree worktree whose folder is gone, leaving every other worktree of that repository untouched) and never deletes folders or branches. It uses the same confirmation as the other state-changing tools: a client that supports elicitation is asked yes/no, and any other client gets `needs_user_input: true` with `fixed: false` until the agent asks the user and calls again with `confirm=true`. After applying, the result is the new report plus `applied: [{action, subject, status, message?}]`.
 
 ### verify_remote
@@ -186,6 +187,39 @@ Checks that a workspace resolves, and optionally compiles, the way CI will, with
 - Result: `{schema: "flutree.verify_remote/v1", workspace, root, tool, analyze, ok, steps: [{name: copy|pub_get|analyze, status: passed|failed|skipped, command?, exit_code?, output_tail?, output_truncated?, message?, kind?: network|credentials|interrupted}], warnings?, temp_dir, temp_dir_removed, worktree: {unchanged, checked[], differences?}}`. `worktree.unchanged` proves that `git status --porcelain` and every `pubspec_overrides.yaml` are identical before and after. `ok: false` is a normal result: show the failed step's `output_tail` to the user. Credentials inside URLs are redacted.
 - Path dependencies that point outside the repository resolve against the copy's location; they are listed in `warnings` and not rewritten.
 - A workspace that is not registered is a `precondition` error.
+
+### link_remote
+
+**Opt-in and the only tool that edits `pubspec.yaml`.** Writes temporary git overrides, pointing at the ticket branches, into the `pubspec.yaml` of every repository of a workspace so CI (which never sees `pubspec_overrides.yaml`) resolves them. Use it only when the user asks. It never commits or pushes.
+
+- Arguments: `name` (required), `dry_run` (bool), `on_conflict` (`take-over` | `keep` | `abort`), `on_unpushed` (`continue` | `abort`), `via_hub` (bool), `hub` (package name), `confirm` (bool).
+- What it writes, between `# flutree:managed-begin <workspace>` and `# flutree:managed-end` with the note `Temporary: remove before merging into <base>`: for every repository, a `git: {url, ref, path?}` override in `dependency_overrides` for every OTHER workspace package it depends on, directly or transitively (through git/path dependencies and through a hub). `url` is the `origin` URL of that package's repository, `ref` is the branch actually checked out in that worktree (never derived; the case can differ per repository) and `path` is the subfolder when the package is not at the repository root. Comments, order, blank lines and every entry outside the block stay byte-identical; `unlink_remote` restores the file byte for byte. `pubspec_overrides.yaml` of the root and of every package is regenerated so a local `pub get` keeps resolving to the worktrees.
+- Flow for an agent that knows nothing: (1) `dry_run=true` returns the plan and writes nothing; (2) show it to the user, with `push_order` (leaf packages first, root last) and `tracked_lockfiles` (repositories that track `pubspec.lock`: it must be refreshed against the remote refs, `verify_remote` can do it); (3) ask the user about every `conflicts` entry (a manual override of the same package outside the block: `take-over`, `keep` or `abort`) and about `unpushed` branches (`continue` or `abort`) and pass the answers as `on_conflict` / `on_unpushed`; (4) after an explicit yes call it again with the same arguments, the answers and `confirm=true`.
+- Branches are looked up with `git ls-remote --heads` (network, nothing is fetched). An unreachable origin is an error with category `git` whose message ends in `fetch failed`.
+- Confirmation: a client that supports elicitation is asked yes/no; any other client gets `needs_user_input: true` with `status: "confirmation_required"` (and the `plan`) or, while a decision is missing, `status: "decision_required"` with `questions` for `on_conflict` / `on_unpushed`; nothing is written until the call is repeated with the answers and `confirm=true`. `dry_run=true` needs no confirmation.
+- Result: `{schema: "flutree.link_remote/v1", workspace, applied, dry_run, hub?, repos: [{repo, role, package, pubspec, branch, base, status: linked|unchanged|planned, entries: [{package, url, ref, path?, repo, took_over?}], kept?}], conflicts: [{repo, package, pubspec, existing, resolution?}], branches: [{repo, branch, url, on_origin}], unpushed[], push_order: [{order, repo, role, branch, path}], tracked_lockfiles[], overrides[], warnings?}`. A workspace without package repositories has nothing to link (`applied: false` with a warning).
+- `via_hub=true` links the hub (an aggregator package that depends on two or more other workspace packages and that another repository depends on) instead of every package behind it; `hub` names it when the dependency graph has several candidates (team profiles will name it in a later release).
+- Errors: `input` for an invalid `on_conflict` / `on_unpushed` or an unknown `hub`; `precondition` when the workspace is not registered, a worktree folder is missing, a repository has no `origin`, a manual override conflicts and the decision is `abort`, or a branch is not on origin and the decision is not `continue`; `git` (`fetch failed`) when origin cannot be reached.
+- Tell the user: the `pubspec.yaml` changes are temporary and uncommitted, which files changed (`repos[].pubspec`), and that `unlink_remote` (and `check_unlinked` in CI) takes them out before merging.
+
+### unlink_remote
+
+Removes exactly the managed blocks `link_remote` wrote, gives back the manual entries a take-over kept and regenerates `pubspec_overrides.yaml`. If nothing else changed, every `pubspec.yaml` ends up byte-identical to its content before `link_remote`. Edits `pubspec.yaml` files, so it asks the user first.
+
+- Arguments: `name` (required), `pin` (object `{package: tag-or-ref}`), `confirm` (bool).
+- `pin` replaces that package's managed override with a pinned git override outside the block (same `url` and `path`, the given `ref`): the step after "merge the package, tag it". The pin stays in `pubspec.yaml` for the user to commit. Pinning a package without a managed override is an `input` error and changes nothing.
+- Confirmation like `link_remote` (elicitation, or `needs_user_input` with `unlinked: false` until called again with `confirm=true` after the user agreed). Running it on a workspace that is not linked changes nothing (`unlinked: false`).
+- Result: `{schema: "flutree.unlink_remote/v1", workspace, unlinked, files: [{repo, pubspec, status: unlinked|unchanged, pinned?, restored?}], overrides[], warnings?}`.
+- Errors: `precondition` when the workspace is not registered or a worktree folder is missing.
+
+### check_unlinked
+
+**Read-only.** Looks for flutree managed blocks in the `pubspec.yaml` files under a path; it is the same check as `flutree check-unlinked`, which CI and git hooks run to stop a temporary link from being merged.
+
+- Arguments: `path` (a folder searched recursively, or a `pubspec.yaml`; default the server's working directory).
+- It only reads files, needs no registry, skips `.git`, `.dart_tool`, `build` and `node_modules` and never follows symlinks.
+- Result: `{schema: "flutree.check_unlinked/v1", path, ok, checked, linked: [{file, workspace, line}]}`. `ok: false` is a normal result: show the files and tell the user to run `unlink_remote` with the workspace name.
+- Errors: `input` when the path does not exist.
 
 ### Existing tools
 

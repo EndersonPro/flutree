@@ -739,3 +739,71 @@ func TestLinkRemoteRejectsUnknownWorkspaceAndWorkspaceWithoutPackages(t *testing
 		t.Errorf("a root-only workspace has nothing to link: %+v", out)
 	}
 }
+
+func TestLinkRemoteMCPToolsEndToEnd(t *testing.T) {
+	s := newLinkScenario(t)
+	s.push(t, "root-app", "pkg-hub", "mono") // pkg-a is not on origin
+	call := func(tool string, args map[string]any) map[string]any {
+		return toolJSON(t, s.root, s.env, tool, args)
+	}
+
+	// An agent plans first: nothing is written and the plan says what to ask.
+	plan := call("link_remote", map[string]any{"name": s.name, "dry_run": true})
+	if plan["schema"] != "flutree.link_remote/v1" || plan["dry_run"] != true || plan["applied"] != false {
+		t.Fatalf("plan = %v", plan)
+	}
+	if unpushed := asSlice(t, plan["unpushed"]); len(unpushed) != 1 || unpushed[0] != "pkg-a" {
+		t.Fatalf("unpushed = %v", plan["unpushed"])
+	}
+	if order := asSlice(t, plan["push_order"]); len(order) == 0 || order[len(order)-1].(map[string]any)["repo"] != "root-app" {
+		t.Fatalf("push_order = %v", plan["push_order"])
+	}
+	s.requirePubspecsUnchanged(t, "dry_run")
+
+	// A client that cannot elicit gets the question, and nothing changes.
+	asked := call("link_remote", map[string]any{"name": s.name, "confirm": true})
+	if asked["needs_user_input"] != true || asked["status"] != "decision_required" {
+		t.Fatalf("an unpushed branch needs the user's decision: %v", asked)
+	}
+	s.requirePubspecsUnchanged(t, "decision required")
+	unconfirmed := call("link_remote", map[string]any{"name": s.name, "on_unpushed": "continue"})
+	if unconfirmed["needs_user_input"] != true || unconfirmed["status"] != "confirmation_required" || unconfirmed["applied"] != false {
+		t.Fatalf("without confirm the link must not run: %v", unconfirmed)
+	}
+	s.requirePubspecsUnchanged(t, "no confirm")
+
+	done := call("link_remote", map[string]any{"name": s.name, "on_unpushed": "continue", "confirm": true})
+	if done["applied"] != true || done["dry_run"] != false {
+		t.Fatalf("link = %v", done)
+	}
+	if !strings.Contains(s.read(t, "root-app", "pubspec.yaml"), "# flutree:managed-begin ticket-1") {
+		t.Fatal("link_remote must write the block")
+	}
+	if status := call("workspace_status", map[string]any{"name": s.name}); status["linked"] != true || len(asSlice(t, status["linked_files"])) != 2 {
+		t.Fatalf("workspace_status must show the link: %v", status["linked"])
+	}
+	if check := call("check_unlinked", map[string]any{"path": filepath.Dir(filepath.Dir(s.wt["root-app"]))}); check["ok"] != false || len(asSlice(t, check["linked"])) != 2 {
+		t.Fatalf("check_unlinked = %v", check)
+	}
+	if clean := call("check_unlinked", map[string]any{"path": s.wt["pkg-a"]}); clean["ok"] != true {
+		t.Fatalf("an unlinked worktree is clean: %v", clean)
+	}
+
+	if askedUnlink := call("unlink_remote", map[string]any{"name": s.name}); askedUnlink["needs_user_input"] != true || askedUnlink["unlinked"] != false {
+		t.Fatalf("unlink needs the user's approval: %v", askedUnlink)
+	}
+	if !strings.Contains(s.read(t, "root-app", "pubspec.yaml"), "flutree:managed-begin") {
+		t.Fatal("an unconfirmed unlink must not change anything")
+	}
+	if category := toolErrorCategory(t, s.root, s.env, "unlink_remote", map[string]any{"name": s.name, "confirm": true, "pin": map[string]any{"ghost": "v1"}}); category != "input" {
+		t.Fatalf("pinning a package that is not linked is an input error, got %s", category)
+	}
+	un := call("unlink_remote", map[string]any{"name": s.name, "confirm": true})
+	if un["schema"] != "flutree.unlink_remote/v1" || un["unlinked"] != true {
+		t.Fatalf("unlink = %v", un)
+	}
+	s.requirePubspecsUnchanged(t, "after MCP unlink")
+	if category := toolErrorCategory(t, s.root, s.env, "link_remote", map[string]any{"name": "nope", "dry_run": true}); category != "precondition" {
+		t.Fatalf("an unknown workspace is a precondition error, got %s", category)
+	}
+}

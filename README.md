@@ -65,7 +65,7 @@ Install and set up flutree (https://github.com/EndersonPro/flutree) for me:
 
 ## Features
 
-- **AI-native (MCP)**: a built-in MCP server (`flutree mcp serve`) with 20 tools, resources and prompts. The agent discovers your repos, plans a workspace, asks you for the missing decisions and creates it only after you confirm.
+- **AI-native (MCP)**: a built-in MCP server (`flutree mcp serve`) with 23 tools, resources and prompts. The agent discovers your repos, plans a workspace, asks you for the missing decisions and creates it only after you confirm.
 - **Interactive create**: a wizard that works from any directory, with a folder navigator, filter-as-you-type lists and a dry plan before anything is written.
 - **Overrides and dependency graph**: a `pubspec_overrides.yaml` in the root worktree and in every package worktree that depends on other selected packages. They keep the overrides already in your `pubspec.yaml` and resolve the whole dependency graph from the selected worktrees.
 - **Remote-linked overrides (opt-in)**: `link-remote` / `unlink-remote` write and remove a marked block of git overrides in every `pubspec.yaml` (real branch per repository, origin URL, `path:` for subfolders, transitive and hub dependencies), and `check-unlinked` stops them from being merged.
@@ -280,7 +280,7 @@ Detection never makes network calls: a client counts as present when its binary 
 
 ### What the agent gets
 
-**Tools (20).** All paths in results are absolute.
+**Tools (23).** All paths in results are absolute.
 
 | Tool | Use it to |
 |------|-----------|
@@ -298,6 +298,9 @@ Detection never makes network calls: a client counts as present when its binary 
 | `prune` | Report the workspaces that are merged, broken, missing or stale, with size, age and what removal would lose. Read-only; `apply=true` removes the safe ones (plus any named in `select`) after confirmation. Branches are never deleted. |
 | `pubget` | Run `pub get` across the packages of a workspace. |
 | `verify_remote` | Check that a workspace resolves (and with `analyze=true` compiles) without its local overrides, in a temporary copy. Read-only for the workspace, but it runs network commands and needs git credentials. |
+| `link_remote` | Opt-in: write temporary git overrides (ticket branches) into every `pubspec.yaml` of a workspace so CI resolves them. Edits `pubspec.yaml`, so it always asks the user first; `dry_run=true` only reports. Conflicts with manual overrides and unpushed branches come back as questions (`on_conflict`, `on_unpushed`). |
+| `unlink_remote` | Remove exactly what `link_remote` wrote (byte-identical restore) and regenerate `pubspec_overrides.yaml`; `pin` replaces a managed override with a pinned tag/ref. Asks the user first. |
+| `check_unlinked` | Read-only: report the `pubspec.yaml` files under a path that still hold a flutree managed block (what CI and hooks run through `flutree check-unlinked`). |
 | `clean_worktree` | Clean the managed worktree that contains the server's working directory. |
 | `get_config` | Read `scope.root`, `workspace.generate`, `sdk.manager`, `cleanup.stale_days` or `sync.update_local_base`. With `project` (a root repository path) it also reads the per-project keys and returns the value with its `source`. |
 | `set_config` | Write one of those config keys; with `project` it saves a per-project default in your local config (same validation as `flutree config set --project`). Only when you ask. |
@@ -309,7 +312,7 @@ Detection never makes network calls: a client counts as present when its binary 
 
 **Prompts.** `create_workspace_flow`, `add_package_flow` and `finish_workspace_flow` walk the agent through the recommended steps.
 
-**Asking the user and confirmation.** The agent never decides base branches, packages or destructive actions for you. When the client supports MCP elicitation, flutree asks you directly with a form (missing base branch, packages, a yes/no before `create_workspace`, and always before `complete_worktree` and `prune` with `apply=true`; `pubget` only with `force=true`). If you decline or cancel, nothing is executed and the agent must not retry on its own.
+**Asking the user and confirmation.** The agent never decides base branches, packages or destructive actions for you. When the client supports MCP elicitation, flutree asks you directly with a form (missing base branch, packages, a yes/no before `create_workspace`, `link_remote` and `unlink_remote`, and always before `complete_worktree` and `prune` with `apply=true`; `pubget` only with `force=true`). If you decline or cancel, nothing is executed and the agent must not retry on its own.
 
 **Fallback without elicitation.** Nothing is executed. The tool returns `needs_user_input: true` (for example `status: "confirmation_required"`) with a `questions` list; the agent asks you in the chat and calls the tool again with your answers or `confirm=true`.
 

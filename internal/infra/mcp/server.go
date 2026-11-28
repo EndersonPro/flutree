@@ -83,6 +83,8 @@ type MCPServices struct {
 	Prune    pruneRunner
 	// VerifyRemote runs the verify_remote tool.
 	VerifyRemote verifyRemoteRunner
+	// LinkRemote runs link_remote, unlink_remote and check_unlinked.
+	LinkRemote linkRemoteRunner
 	// Project reads the root repository's project section of the local config
 	// so plan_create and create_workspace can tell which inputs it already
 	// provides. Optional:
@@ -133,6 +135,9 @@ func BuildServer(version string, services MCPServices) (*mcpserver.MCPServer, er
 	if services.VerifyRemote == nil {
 		nilFields = append(nilFields, "VerifyRemote")
 	}
+	if services.LinkRemote == nil {
+		nilFields = append(nilFields, "LinkRemote")
+	}
 	if len(nilFields) > 0 {
 		return nil, fmt.Errorf("BuildServer: nil service fields: %v", nilFields)
 	}
@@ -161,10 +166,13 @@ func BuildServer(version string, services MCPServices) (*mcpserver.MCPServer, er
 	s.AddTool(buildListBranchesTool(), makeListBranchesHandler(services))
 	s.AddTool(buildPlanCreateTool(), makePlanCreateHandler(services))
 	s.AddTool(buildCreateWorkspaceTool(), makeCreateWorkspaceHandler(services))
-	s.AddTool(buildWorkspaceStatusTool(), makeWorkspaceStatusHandler(services))
-	s.AddTool(buildDoctorTool(), makeDoctorHandler(services))
+	s.AddTool(withDescriptionSuffix(buildWorkspaceStatusTool(), linkedStatusNote), makeWorkspaceStatusHandler(services))
+	s.AddTool(withDescriptionSuffix(buildDoctorTool(), linkedDoctorNote), makeDoctorHandler(services))
 	s.AddTool(buildPruneTool(), makePruneHandler(services))
 	s.AddTool(buildVerifyRemoteTool(), makeVerifyRemoteHandler(services))
+	s.AddTool(buildLinkRemoteTool(), makeLinkRemoteHandler(services))
+	s.AddTool(buildUnlinkRemoteTool(), makeUnlinkRemoteHandler(services))
+	s.AddTool(buildCheckUnlinkedTool(), makeCheckUnlinkedHandler(services))
 
 	registerResources(s, services)
 	registerPrompts(s)
