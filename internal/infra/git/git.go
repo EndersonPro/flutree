@@ -613,7 +613,9 @@ func (g *Gateway) CompareBase(worktreePath, base string) (domain.BaseComparison,
 // origin/<base> when that remote-tracking ref exists and against the local base
 // otherwise (git merge-base --is-ancestor). It returns the ref compared to. A
 // branch that never received a commit of its own is not reported as merged,
-// even though its tip is trivially an ancestor of the base. It never fetches.
+// even though its tip is trivially an ancestor of the base; when the reflog
+// that tells them apart is unavailable it returns domain.ErrMergeStateUnknown
+// instead of guessing. It never fetches.
 func (g *Gateway) BranchMergedInto(repoRoot, branch, base string) (bool, string, error) {
 	branch, base = strings.TrimSpace(branch), strings.TrimSpace(base)
 	if branch == "" || base == "" {
@@ -636,7 +638,8 @@ func (g *Gateway) BranchMergedInto(repoRoot, branch, base string) (bool, string,
 		// An ancestor of the base. A branch that never got a commit is trivially
 		// one, so require some history of its own (the reflog, since the tips
 		// of a fast-forwarded branch and its base are equal).
-		return g.branchHasOwnHistory(repoRoot, branch), compared, nil
+		own, histErr := g.branchHasOwnHistory(repoRoot, branch)
+		return own, compared, histErr
 	case 1:
 		return false, compared, nil
 	default:
@@ -646,19 +649,30 @@ func (g *Gateway) BranchMergedInto(repoRoot, branch, base string) (bool, string,
 
 // branchHasOwnHistory reports whether the reflog of a local branch records
 // anything besides its creation (a commit, a merge, a reset...). A branch
-// created and never touched has nothing but "branch:" entries.
-func (g *Gateway) branchHasOwnHistory(repoRoot, branch string) bool {
+// created and never touched has nothing but "branch:" entries. When there is
+// no reflog at all (disabled or expired) the answer cannot be known and
+// domain.ErrMergeStateUnknown is returned, so a caller never reads "no
+// history" as "unmerged" or "merged".
+func (g *Gateway) branchHasOwnHistory(repoRoot, branch string) (bool, error) {
 	out, err := g.run(repoRoot, "reflog", "show", "--format=%gs", "refs/heads/"+branch)
 	if err != nil {
-		return false
+		return false, domain.NewError(domain.CategoryGit, 1, "Could not read the reflog of branch '"+branch+"'.", repoRoot, errors.Join(domain.ErrMergeStateUnknown, err))
 	}
+	entries := 0
 	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
 		line = strings.TrimSpace(line)
-		if line != "" && !strings.HasPrefix(line, "branch:") {
-			return true
+		if line == "" {
+			continue
+		}
+		entries++
+		if !strings.HasPrefix(line, "branch:") {
+			return true, nil
 		}
 	}
-	return false
+	if entries == 0 {
+		return false, domain.NewError(domain.CategoryGit, 1, "Branch '"+branch+"' is an ancestor of its base but has no reflog, so it cannot be told whether it ever received commits (merge state unknown: reflog unavailable).", repoRoot, domain.ErrMergeStateUnknown)
+	}
+	return false, nil
 }
 
 // RevParseGitDir succeeds when path is inside a usable git repository or

@@ -155,7 +155,7 @@ Read-only state of one workspace.
 
 - Arguments: `name` (required).
 - Result: `{name, branch, status, reason?, container_path, workspace_file?, root, packages[], pubspec_overrides}`.
-  `root` and each package are `{name, role, path, repo_root, branch, status, reason?, exists, dirty, base_branch?, ahead?, behind?, ahead_behind_note?, compared_to?, local_base_behind?, base_warning?}`;
+  `root` and each package are `{name, role, path, repo_root, branch, status, reason?, exists, dirty, dirty_error?, base_branch?, ahead?, behind?, ahead_behind_note?, compared_to?, local_base_behind?, base_warning?}`;
   `pubspec_overrides` is `{path, exists, entries: {<package>: <spec>}}`. Each package also carries its own `pubspec_overrides` with the same shape, so the agent can see whether its override file exists.
 - `ahead` / `behind` compare each worktree `HEAD` with the base it was created from (`git rev-list --left-right --count <base>...HEAD`): `ahead` is the commits only in the worktree, `behind` the commits only in the base. The base is stored in the registry as the optional `base_branch` field and resolved like at creation (a local commit-ish, else `origin/<base>`).
 - `status` is validated, never assumed (the same helper as `list_worktrees`, `flutree list` and `flutree status`): the folder exists, `git rev-parse --git-dir` succeeds inside it, the source repository exists and the worktree is in its `git worktree list`. It is `active`, `missing` (folder gone), `broken` or `completed`; `broken` carries `reason`: `source_repo_missing`, `gitdir_missing` or `not_registered_in_source`. The workspace `status` is the worst of its worktrees (`broken`, then `missing`, then `active`).

@@ -208,13 +208,13 @@ Notes:
 
 `flutree status WORKSPACE [--json]` prints one row per worktree (root and packages) with its status (and reason when `broken`), dirty state and ahead/behind, plus warnings.
 
-- `--json` prints the same object as the MCP `workspace_status` tool: `{name, branch, status, reason?, container_path, workspace_file?, root, packages[], pubspec_overrides}`; each worktree has `{name, role, path, repo_root, branch, status, reason?, exists, dirty, base_branch?, ahead?, behind?, ahead_behind_note?, compared_to?, local_base_behind?, base_warning?}`.
+- `--json` prints the same object as the MCP `workspace_status` tool: `{name, branch, status, reason?, container_path, workspace_file?, root, packages[], pubspec_overrides}`; each worktree has `{name, role, path, repo_root, branch, status, reason?, exists, dirty, dirty_error?, base_branch?, ahead?, behind?, ahead_behind_note?, compared_to?, local_base_behind?, base_warning?}`.
 - When `refs/remotes/origin/<base>` exists, `ahead`/`behind` are measured against it (`compared_to`), `local_base_behind` says how far the local `<base>` is behind it and `base_warning` explains it, for example `local develop is 270 commits behind origin/develop; ahead/behind is measured against origin/develop`. Without that ref the local base is used. flutree never fetches; run `git fetch` to refresh the refs.
 - The exit code is `0` whenever the workspace is registered, whatever its status; an unknown workspace is a `precondition` error.
 
 ## doctor
 
-`flutree doctor [--json] [--fix] [--yes]` is a read-only health report grouped by check with `[OK]`, `[WARN]` and `[ERR]`: `registry_vs_disk` (entries without a folder `[ERR]`, orphan worktree folders `[WARN]`), `worktree_health` (broken worktrees), `prunable_worktrees` (per source repo, from `git worktree list --porcelain`), `source_repos` (source clone gone), `merged_branches` (merged into `origin/<base>`, or the local base without an origin ref, via `git merge-base --is-ancestor`), `dirty_worktrees`, `disk_usage` (per workspace, symlinks skipped) and `mcp_binary` (path, live handshake, client entries).
+`flutree doctor [--json] [--fix] [--yes]` is a read-only health report grouped by check with `[OK]`, `[WARN]` and `[ERR]`: `registry_vs_disk` (entries without a folder `[ERR]`, orphan worktree folders `[WARN]`), `worktree_health` (broken worktrees), `prunable_worktrees` (per source repo, from `git worktree list --porcelain`), `source_repos` (source clone gone), `merged_branches` (merged into `origin/<base>`, or the local base without an origin ref, via `git merge-base --is-ancestor`; a branch whose reflog is gone is reported as "merge state unknown: reflog unavailable", never as unmerged), `dirty_worktrees`, `disk_usage` (per workspace, symlinks skipped) and `mcp_binary` (path, live handshake, client entries).
 
 - Exit code `0` when there is no `[ERR]`, `1` otherwise.
 - `--json` prints `{schema: "flutree.doctor/v1", ok, summary: {ok, warn, err}, checks: [{id, title, status, items[]}], fixes[], applied?}`.

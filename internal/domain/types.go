@@ -37,6 +37,12 @@ func NewError(category ErrorCategory, code int, message, hint string, cause erro
 // errors.Is(err, ErrFetchFailed) to detect it.
 var ErrFetchFailed = errors.New("fetch from remote failed")
 
+// ErrMergeStateUnknown marks a branch whose merged state cannot be proven
+// because git has no reflog for it (reflogs are optional and expire), so
+// "ancestor of the base" cannot be told apart from "never committed to".
+// Callers must report it as unknown, never as merged or unmerged.
+var ErrMergeStateUnknown = errors.New("merge state unknown: reflog unavailable")
+
 // NewFetchError builds the typed error for a failed fetch. It names the
 // repository and the remote and carries git's own output as the hint.
 func NewFetchError(repoName, remote, remoteURL, gitOutput string, cause error) *AppError {
@@ -159,6 +165,9 @@ type WorktreeStatus struct {
 	Branch   string `json:"branch"`
 	Exists   bool   `json:"exists"`
 	Dirty    bool   `json:"dirty"`
+	// DirtyError is set when git could not inspect the worktree for changes
+	// (for example a corrupt index); Dirty is then not a statement about it.
+	DirtyError string `json:"dirty_error,omitempty"`
 	// Status is active, missing or broken (see the Status* constants); Reason
 	// says why a worktree is broken.
 	Status string `json:"status"`
