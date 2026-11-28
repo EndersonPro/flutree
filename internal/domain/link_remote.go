@@ -1,0 +1,182 @@
+package domain
+
+// Schemas of the link-remote family of JSON documents.
+const (
+	LinkRemoteSchema    = "flutree.link_remote/v1"
+	UnlinkRemoteSchema  = "flutree.unlink_remote/v1"
+	CheckUnlinkedSchema = "flutree.check_unlinked/v1"
+)
+
+// Markers that fence the text flutree manages inside a pubspec.yaml. Everything
+// between them (markers included) is flutree's; everything outside is the
+// user's and is never touched.
+const (
+	ManagedBlockBegin = "# flutree:managed-begin"
+	ManagedBlockEnd   = "# flutree:managed-end"
+	// ManagedBlockWas prefixes, inside a block, a line of a manual override
+	// that link-remote took over; unlink-remote gives those lines back.
+	ManagedBlockWas = "# flutree:was "
+)
+
+// Conflict policies for a manual override of a package that link-remote also
+// wants to write.
+const (
+	ConflictTakeOver = "take-over"
+	ConflictKeep     = "keep"
+	ConflictAbort    = "abort"
+)
+
+// Policies for a workspace branch that is not on origin yet.
+const (
+	UnpushedContinue = "continue"
+	UnpushedAbort    = "abort"
+)
+
+// LinkRemoteInput selects the workspace to link and how to settle the decisions
+// link-remote can ask for. An empty policy means "ask" (interactive CLI) or
+// "fail with the decision needed" (everything else).
+type LinkRemoteInput struct {
+	Name       string
+	OnConflict string
+	OnUnpushed string
+	// ViaHub links the hub (an aggregator package) instead of every package
+	// reached through it. Hub names it; empty means "detect it".
+	ViaHub bool
+	Hub    string
+	// DryRun computes and reports everything without writing a file.
+	DryRun bool
+	// NonInteractive forbids prompts: an undecided choice becomes an error.
+	NonInteractive bool
+}
+
+// LinkRemoteEntry is one git override written into a pubspec.yaml.
+type LinkRemoteEntry struct {
+	Package string `json:"package"`
+	URL     string `json:"url"`
+	Ref     string `json:"ref"`
+	Path    string `json:"path,omitempty"`
+	// Repo is the workspace repository the package lives in.
+	Repo string `json:"repo"`
+	// TookOver is true when it replaced a manual entry (kept in the block).
+	TookOver bool `json:"took_over,omitempty"`
+}
+
+// LinkRemoteRepo is the outcome for one repository of the workspace.
+type LinkRemoteRepo struct {
+	Repo    string `json:"repo"`
+	Role    string `json:"role"`
+	Package string `json:"package"`
+	// Pubspec is the absolute path of the pubspec.yaml that holds the block.
+	Pubspec string `json:"pubspec"`
+	Branch  string `json:"branch"`
+	// Base is the branch named in the "remove before merging into <base>" note.
+	Base string `json:"base,omitempty"`
+	// Status is linked, unchanged (the block was already identical) or
+	// planned (dry run).
+	Status  string            `json:"status"`
+	Entries []LinkRemoteEntry `json:"entries"`
+	// Kept lists packages whose manual entry was kept (no managed entry).
+	Kept []string `json:"kept,omitempty"`
+}
+
+// LinkRemoteConflict is a manual override outside the managed block for a
+// package link-remote wants to write.
+type LinkRemoteConflict struct {
+	Repo    string `json:"repo"`
+	Package string `json:"package"`
+	Pubspec string `json:"pubspec"`
+	// Existing is the manual entry as written in the file.
+	Existing string `json:"existing"`
+	// Resolution is the policy applied (take-over, keep) once decided.
+	Resolution string `json:"resolution,omitempty"`
+}
+
+// LinkRemoteBranch is a workspace branch and whether origin has it.
+type LinkRemoteBranch struct {
+	Repo   string `json:"repo"`
+	Branch string `json:"branch"`
+	URL    string `json:"url"`
+	// OnOrigin is false for an unpushed branch.
+	OnOrigin bool `json:"on_origin"`
+}
+
+// LinkRemotePushStep is one step of the recommended push order: leaves first,
+// dependents next, the root last.
+type LinkRemotePushStep struct {
+	Order  int    `json:"order"`
+	Repo   string `json:"repo"`
+	Role   string `json:"role"`
+	Branch string `json:"branch"`
+	Path   string `json:"path"`
+}
+
+// LinkRemoteResult is the report of `flutree link-remote`.
+type LinkRemoteResult struct {
+	Schema    string `json:"schema"`
+	Workspace string `json:"workspace"`
+	// Applied is false for a dry run and when nothing needed to be linked.
+	Applied bool `json:"applied"`
+	DryRun  bool `json:"dry_run"`
+	// Hub is the aggregator package linked instead of its dependencies
+	// (--via-hub), when one was used.
+	Hub       string               `json:"hub,omitempty"`
+	Repos     []LinkRemoteRepo     `json:"repos"`
+	Conflicts []LinkRemoteConflict `json:"conflicts"`
+	Branches  []LinkRemoteBranch   `json:"branches"`
+	// Unpushed lists the repo names whose branch is not on origin.
+	Unpushed  []string             `json:"unpushed"`
+	PushOrder []LinkRemotePushStep `json:"push_order"`
+	// TrackedLockfiles lists repositories that track pubspec.lock; it must be
+	// refreshed against the remote refs (verify-remote can do it).
+	TrackedLockfiles []string `json:"tracked_lockfiles"`
+	// Overrides lists the pubspec_overrides.yaml files regenerated.
+	Overrides []string `json:"overrides"`
+	Warnings  []string `json:"warnings,omitempty"`
+}
+
+// UnlinkRemoteInput selects the workspace to unlink. Pin maps a package name
+// to the tag or ref its managed override is replaced with, outside the block.
+type UnlinkRemoteInput struct {
+	Name string
+	Pin  map[string]string
+}
+
+// UnlinkRemoteFile is one pubspec.yaml unlink-remote handled.
+type UnlinkRemoteFile struct {
+	Repo    string `json:"repo"`
+	Pubspec string `json:"pubspec"`
+	// Status is unlinked (block removed) or unchanged (no block).
+	Status string `json:"status"`
+	// Pinned lists packages replaced by a pin outside the block.
+	Pinned []string `json:"pinned,omitempty"`
+	// Restored lists manual entries given back after a take-over.
+	Restored []string `json:"restored,omitempty"`
+}
+
+// UnlinkRemoteResult is the report of `flutree unlink-remote`.
+type UnlinkRemoteResult struct {
+	Schema    string             `json:"schema"`
+	Workspace string             `json:"workspace"`
+	Unlinked  bool               `json:"unlinked"`
+	Files     []UnlinkRemoteFile `json:"files"`
+	Overrides []string           `json:"overrides"`
+	Warnings  []string           `json:"warnings,omitempty"`
+}
+
+// LinkedFile is a pubspec.yaml that holds a flutree managed block.
+type LinkedFile struct {
+	File string `json:"file"`
+	// Workspace is the workspace named by the block's begin marker.
+	Workspace string `json:"workspace"`
+	// Line is the 1-based line of the begin marker.
+	Line int `json:"line"`
+}
+
+// CheckUnlinkedResult is the report of `flutree check-unlinked`.
+type CheckUnlinkedResult struct {
+	Schema  string       `json:"schema"`
+	Path    string       `json:"path"`
+	OK      bool         `json:"ok"`
+	Checked int          `json:"checked"`
+	Linked  []LinkedFile `json:"linked"`
+}
