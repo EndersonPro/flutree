@@ -295,8 +295,16 @@ func TestABranchDeletedOnOriginIsMergedOnlyWhenTheForgeConfirms(t *testing.T) {
 	if pruneCandidate(t, doc, "pr-merged") != nil || strings.Contains(res.stderr, "gh") {
 		t.Fatalf("a failing forge CLI must be skipped silently and leave the branch unmerged: %v / %s", doc["candidates"], res.stderr)
 	}
-	// A forge that says the pull request is merged.
-	res, doc = run(fakeGH(t, `[{"number":7}]`, 0))
+	tip := strings.TrimSpace(runGit(t, w.wt, "rev-parse", "HEAD"))
+	// A merged pull request whose head is an older commit: the work after it
+	// is not covered, so the branch stays unmerged.
+	res, doc = run(fakeGH(t, `[{"number":7,"headRefOid":"0000000000000000000000000000000000000000"}]`, 0))
+	res.requireCode(t, 0)
+	if pruneCandidate(t, doc, "pr-merged") != nil {
+		t.Fatalf("a merged pull request that does not cover the tip is no evidence: %v", doc["candidates"])
+	}
+	// A forge that says the pull request whose head is the tip is merged.
+	res, doc = run(fakeGH(t, `[{"number":7,"headRefOid":"`+tip+`"}]`, 0))
 	res.requireCode(t, 0)
 	c := pruneCandidate(t, doc, "pr-merged")
 	if c == nil || c["merged"] != true || firstWorktree(t, c)["merge_method"] != "forge_pr" {
@@ -315,7 +323,7 @@ func TestABranchStillOnOriginNeverAsksTheForge(t *testing.T) {
 	w.commitWork(t)
 	runGit(t, w.wt, "push", "-q", "-u", "origin", w.branch)
 
-	env := append(testEnv(home), fakeGH(t, `[{"number":9}]`, 0)...)
+	env := append(testEnv(home), fakeGH(t, `[{"number":9,"headRefOid":"`+strings.TrimSpace(runGit(t, w.wt, "rev-parse", "HEAD"))+`"}]`, 0)...)
 	res := runE2E(t, t.TempDir(), env, "prune", "--json")
 	res.requireCode(t, 0)
 	if pruneCandidate(t, parseJSONMap(t, res.stdout), "still-there") != nil {
