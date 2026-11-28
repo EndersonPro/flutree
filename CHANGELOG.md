@@ -2,6 +2,31 @@
 
 All notable changes to this project will be documented in this file.
 
+## [2.3.0](https://github.com/EndersonPro/flutree/compare/v2.2.0...v2.3.0) (2026-11-28)
+
+
+### Features
+
+* **link-remote:** add link-remote, unlink-remote and check-unlinked ([e710f30](https://github.com/EndersonPro/flutree/commit/e710f30b178091317ec4db79d3a557d87cc847a4))
+* **link-remote:** add the managed pubspec block engine ([2640110](https://github.com/EndersonPro/flutree/commit/26401106007d994effe500ddb6ec8bb1f9759bcb))
+* **mcp:** add link_remote, unlink_remote and check_unlinked tools ([3e834ab](https://github.com/EndersonPro/flutree/commit/3e834ab4583d61be5c5ce66090d35e250be6c75b))
+* **mcp:** add mcp install --repair and a doctor repair action ([0c5e51e](https://github.com/EndersonPro/flutree/commit/0c5e51efdd79dbb6af3cf632890232f05eff22d6))
+* **mcp:** add the team profile tools and report the applied profile ([595d00d](https://github.com/EndersonPro/flutree/commit/595d00db98cffb66b21e557ea8918a4039b7c938))
+* **profile:** add the team profile model, origin matching and the https/file source ([18515b3](https://github.com/EndersonPro/flutree/commit/18515b323f2a6e29276678063fe39f0fad337b4b))
+* **profile:** apply team profiles in create, add-repo, link-remote and prune ([328bb44](https://github.com/EndersonPro/flutree/commit/328bb447b8ce408d2302e4fdd3d5626a07339548))
+* **prune:** infer the base of records without one and detect squash merges ([cbf6540](https://github.com/EndersonPro/flutree/commit/cbf65407cb95ad4d49950bb2e6c99eb02bc41d79))
+* **prune:** remove everything, legacy entries and unregistered folders consistently ([ff26da4](https://github.com/EndersonPro/flutree/commit/ff26da46dce09c9dcdea64f8622623eb5534d024))
+
+
+### Bug Fixes
+
+* **link-remote:** follow dependencies declared by nested packages ([14878a5](https://github.com/EndersonPro/flutree/commit/14878a510e0e0934abbd2409315b2f701167c4b7))
+* **link-remote:** give taken-over entries back exactly where they were ([418396f](https://github.com/EndersonPro/flutree/commit/418396f6beb8969db9ba5228ea08242dfed49bee))
+* **link-remote:** write removal-only changes when nothing is linked any more ([2546a07](https://github.com/EndersonPro/flutree/commit/2546a075809add85892c61017135a08d626ddfbf))
+* **mcp:** report unreadable client configs in mcp install --repair ([e369fbb](https://github.com/EndersonPro/flutree/commit/e369fbb5cbde783e73b1565962de79d0df7f616a))
+* **mcp:** treat an existing file as executable on Windows ([6139f94](https://github.com/EndersonPro/flutree/commit/6139f94f55df1a6e979cef03cb448cd91d1e5353))
+* **prune:** accept a merged pull request only when it covers the branch tip ([ad54bde](https://github.com/EndersonPro/flutree/commit/ad54bde9dfc20c5f517bb9a5e2decd0bb4473d3e))
+
 ## [2.2.0](https://github.com/EndersonPro/flutree/compare/v2.1.0...v2.2.0) (2026-11-28)
 
 
