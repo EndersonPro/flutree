@@ -1033,12 +1033,18 @@ func (g *Gateway) BranchGoneFromOrigin(repoRoot, branch string) bool {
 	return !g.refExists(repoRoot, "refs/remotes/origin/"+branch)
 }
 
-// BranchPRMerged asks the GitHub CLI whether a merged pull request exists for
-// branch. known is false whenever the answer is not available (no gh, no auth,
-// no network, not a GitHub remote, timeout): callers must treat that as "no
+// BranchPRMerged asks the GitHub CLI whether a merged pull request covers the
+// current tip of branch: its head commit must be the branch's tip, so commits
+// made after the pull request merged keep the branch unmerged. known is false
+// whenever the answer is not available (no gh, no auth, no network, not a
+// GitHub remote, timeout, unknown tip): callers must treat that as "no
 // evidence", never as an error.
 func (g *Gateway) BranchPRMerged(repoRoot, branch string) (merged bool, known bool) {
 	if strings.TrimSpace(branch) == "" {
+		return false, false
+	}
+	tip, err := g.run(repoRoot, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch)
+	if err != nil || strings.TrimSpace(tip) == "" {
 		return false, false
 	}
 	gh, err := exec.LookPath("gh")
@@ -1047,17 +1053,29 @@ func (g *Gateway) BranchPRMerged(repoRoot, branch string) (merged bool, known bo
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, gh, "pr", "list", "--head", branch, "--state", "merged", "--json", "number", "--limit", "1")
+	cmd := exec.CommandContext(ctx, gh, "pr", "list", "--head", branch, "--state", "merged", "--json", "number,headRefOid", "--limit", "20")
 	cmd.Dir = repoRoot
 	out, err := cmd.Output()
 	if err != nil {
 		return false, false
 	}
+	return mergedPRCoversTip(out, strings.TrimSpace(tip))
+}
+
+// mergedPRCoversTip reads `gh pr list --json number,headRefOid` output and
+// reports whether one of the merged pull requests has tip as its head commit.
+func mergedPRCoversTip(out []byte, tip string) (merged bool, known bool) {
 	var prs []struct {
-		Number int `json:"number"`
+		Number     int    `json:"number"`
+		HeadRefOid string `json:"headRefOid"`
 	}
 	if json.Unmarshal(out, &prs) != nil {
 		return false, false
 	}
-	return len(prs) > 0, true
+	for _, pr := range prs {
+		if pr.HeadRefOid != "" && pr.HeadRefOid == tip {
+			return true, true
+		}
+	}
+	return false, true
 }

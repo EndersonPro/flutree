@@ -318,3 +318,20 @@ func TestPruneWorktreesDropsMetadataOfGoneFolders(t *testing.T) {
 		t.Fatalf("only the main worktree must remain: %v %v", entries, err)
 	}
 }
+
+func TestMergedPRCoversTipRequiresTheCurrentTip(t *testing.T) {
+	out := []byte(`[{"number":7,"headRefOid":"aaa111"},{"number":9,"headRefOid":"bbb222"}]`)
+	if merged, ok := mergedPRCoversTip(out, "bbb222"); !ok || !merged {
+		t.Fatalf("a merged PR whose head is the tip: merged=%v ok=%v", merged, ok)
+	}
+	// Commits made after the PR merged: the PR no longer covers the branch.
+	if merged, ok := mergedPRCoversTip(out, "ccc333"); !ok || merged {
+		t.Fatalf("follow-up work after a merged PR must stay unmerged: merged=%v ok=%v", merged, ok)
+	}
+	if merged, ok := mergedPRCoversTip([]byte(`[]`), "ccc333"); !ok || merged {
+		t.Fatalf("no merged PR: merged=%v ok=%v", merged, ok)
+	}
+	if _, ok := mergedPRCoversTip([]byte(`not json`), "ccc333"); ok {
+		t.Fatal("unparseable output is no evidence")
+	}
+}
