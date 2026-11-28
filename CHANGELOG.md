@@ -8,7 +8,6 @@ All notable changes to this project will be documented in this file.
 ### Features
 
 * **cleanup:** add prune, delete merged branches on complete, show size and age ([190b8a8](https://github.com/EndersonPro/flutree/commit/190b8a8581ae221b823381ed4702262050080ed3))
-* **config:** add per-project .flutree.yaml ([3985817](https://github.com/EndersonPro/flutree/commit/3985817184fdbe9d2d404d50eb6a0d7f004c0c3e))
 * **config:** store per-project defaults in the local config instead of .flutree.yaml ([fd80df9](https://github.com/EndersonPro/flutree/commit/fd80df9594a5ae2e28b1f9440a0f27c51b0b956f))
 * **create:** leave no side effects in the repos and keep the local base current ([31521ad](https://github.com/EndersonPro/flutree/commit/31521adeefe42b4badfe1fbe0e83efae700b7cb2))
 * **mcp:** expose per-project config and report where to open the agent ([6207397](https://github.com/EndersonPro/flutree/commit/6207397b174484f723e27fed4700ce151878da26))
