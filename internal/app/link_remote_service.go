@@ -248,6 +248,15 @@ func (s *LinkRemoteService) Run(input domain.LinkRemoteInput) (domain.LinkRemote
 				}
 			}
 			result.Repos = append(result.Repos, repo)
+		} else if p.stripped != p.original {
+			// Nothing to link here any more, but an earlier block of this
+			// workspace must still go (for example keep after a take-over gives
+			// the manual entries back).
+			contents[p.member] = p.stripped
+			if !input.DryRun {
+				repo.Status = "unlinked"
+			}
+			result.Repos = append(result.Repos, repo)
 		}
 	}
 	for n, i := range pushOrder(members, deps, include) {

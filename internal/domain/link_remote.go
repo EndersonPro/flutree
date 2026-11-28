@@ -74,8 +74,9 @@ type LinkRemoteRepo struct {
 	Branch  string `json:"branch"`
 	// Base is the branch named in the "remove before merging into <base>" note.
 	Base string `json:"base,omitempty"`
-	// Status is linked, unchanged (the block was already identical) or
-	// planned (dry run).
+	// Status is linked, unchanged (the block was already identical),
+	// unlinked (an earlier block was removed and nothing is linked any more,
+	// for example keep after a take-over) or planned (dry run).
 	Status  string            `json:"status"`
 	Entries []LinkRemoteEntry `json:"entries"`
 	// Kept lists packages whose manual entry was kept (no managed entry).

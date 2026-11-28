@@ -807,3 +807,27 @@ func TestLinkRemoteMCPToolsEndToEnd(t *testing.T) {
 		t.Fatalf("an unknown workspace is a precondition error, got %s", category)
 	}
 }
+
+// A relink with keep after a take-over must give the manual entries back even
+// when no managed entry is left in that repository.
+func TestLinkRemoteKeepAfterTakeOverRestoresTheManualEntries(t *testing.T) {
+	s := newLinkScenario(t)
+	s.pushAll(t)
+	manual := s.read(t, "pkg-hub", "pubspec.yaml") + "dependency_overrides:\n  pkg_a:\n    path: ../manual/pkg_a\n  inner:\n    path: ../manual/inner\n"
+	writeFile(t, filepath.Join(s.wt["pkg-hub"], "pubspec.yaml"), manual)
+
+	s.link(t, "--on-conflict", "take-over")
+	if got := s.read(t, "pkg-hub", "pubspec.yaml"); !strings.Contains(got, "# flutree:was") {
+		t.Fatalf("setup: the hub's manual entries are taken over:\n%s", got)
+	}
+	kept := s.link(t, "--on-conflict", "keep")
+	if hasEntry(kept, "pkg-hub", "pkg_a") || hasEntry(kept, "pkg-hub", "inner") {
+		t.Errorf("kept manual entries get no managed entry: %+v", kept.Repos)
+	}
+	if got := s.read(t, "pkg-hub", "pubspec.yaml"); got != manual {
+		t.Fatalf("keep must give the manual entries back, not leave the old managed block:\n%s", got)
+	}
+	if !kept.Applied {
+		t.Error("restoring the manual entries is a change, so applied must be true")
+	}
+}
