@@ -14,7 +14,7 @@ stdout is the JSON-RPC transport: `--json` is rejected and nothing else is writt
 | Resources | `flutree://guide`, `flutree://workspaces`, `flutree://config` and the template `flutree://workspace/{name}`. |
 | Prompts | `create_workspace_flow(name?, root_path?)`, `add_package_flow(workspace)`, `finish_workspace_flow(workspace)`. |
 | Elicitation | Asks the user directly when the client declares the `elicitation` capability; see [Asking the user](#asking-the-user). |
-| Tools | 15 tools: 9 original ones plus `discover_repos`, `inspect_repo`, `list_branches`, `plan_create`, `create_workspace`, `workspace_status`. |
+| Tools | 16 tools: 9 original ones plus `discover_repos`, `inspect_repo`, `list_branches`, `plan_create`, `create_workspace`, `workspace_status`, `doctor`. |
 
 Tool results are JSON in a text content block. The new tools also return the same object as
 `structuredContent`. Errors are tool results with `isError: true` and a JSON body
@@ -84,7 +84,7 @@ user and calls the tool again with the answers or `confirm=true`. `complete_work
 | URI | MIME | Content |
 | --- | --- | --- |
 | `flutree://guide` | `text/markdown` | Layout, branches, `pubspec_overrides.yaml`, registry, SDK setup, config, flow and examples. |
-| `flutree://workspaces` | `application/json` | Array of `{name, branch, path, repo_root, status, package_count}` (same rows as `list_worktrees` with `global_scope=true`). |
+| `flutree://workspaces` | `application/json` | Array of `{name, branch, path, repo_root, status, reason?, package_count}` (same rows as `list_worktrees` with `global_scope=true`). |
 | `flutree://workspace/{name}` | `application/json` | The `workspace_status` object for `{name}`. An unknown name is a JSON-RPC error. |
 | `flutree://config` | `application/json` | `{"scope.root", "workspace.generate", "sdk.manager"}` as strings (effective values; `scope.root` is empty when unset). |
 
@@ -152,12 +152,22 @@ registry, optional `.code-workspace`, fvm/puro setup, rollback on failure) and t
 Read-only state of one workspace.
 
 - Arguments: `name` (required).
-- Result: `{name, branch, status, container_path, workspace_file?, root, packages[], pubspec_overrides}`.
-  `root` and each package are `{name, role, path, repo_root, branch, exists, dirty, base_branch?, ahead?, behind?, ahead_behind_note?}`;
+- Result: `{name, branch, status, reason?, container_path, workspace_file?, root, packages[], pubspec_overrides}`.
+  `root` and each package are `{name, role, path, repo_root, branch, status, reason?, exists, dirty, dirty_error?, base_branch?, ahead?, behind?, ahead_behind_note?, compared_to?, local_base_behind?, base_warning?}`;
   `pubspec_overrides` is `{path, exists, entries: {<package>: <spec>}}`. Each package also carries its own `pubspec_overrides` with the same shape, so the agent can see whether its override file exists.
 - `ahead` / `behind` compare each worktree `HEAD` with the base it was created from (`git rev-list --left-right --count <base>...HEAD`): `ahead` is the commits only in the worktree, `behind` the commits only in the base. The base is stored in the registry as the optional `base_branch` field and resolved like at creation (a local commit-ish, else `origin/<base>`).
+- `status` is validated, never assumed (the same helper as `list_worktrees`, `flutree list` and `flutree status`): the folder exists, `git rev-parse --git-dir` succeeds inside it, the source repository exists and the worktree is in its `git worktree list`. It is `active`, `missing` (folder gone), `broken` or `completed`; `broken` carries `reason`: `source_repo_missing`, `gitdir_missing` or `not_registered_in_source`. The workspace `status` is the worst of its worktrees (`broken`, then `missing`, then `active`).
+- When `refs/remotes/origin/<base>` exists, `ahead`/`behind` are measured against it and `compared_to` is `origin/<base>`; `local_base_behind` is how many commits the local `<base>` is behind it, and `base_warning` explains a non-zero value (`local develop is 270 commits behind origin/develop; ahead/behind is measured against origin/develop`). Without that ref the local base is used and `compared_to` is the local ref. Nothing is fetched.
 - Worktrees created before the base was stored, or whose base no longer resolves, omit `ahead`/`behind` and carry a short `ahead_behind_note`. The status never fails because of it.
 - Errors: `precondition` when the workspace is not registered.
+
+### doctor
+
+Health report and safe repairs.
+
+- Arguments: `fix` (bool, default false), `confirm` (bool).
+- Read-only by default. Result: `{schema: "flutree.doctor/v1", ok, summary: {ok, warn, err}, checks: [{id, title, status, items: [{status, subject?, message, path?, size_bytes?}]}], fixes: [{action, subject, description}]}`. Check ids: `registry_vs_disk`, `worktree_health`, `prunable_worktrees`, `source_repos`, `merged_branches`, `dirty_worktrees`, `disk_usage`, `mcp_binary`. It is a normal result even when `ok` is false.
+- `fix=true` applies the actions listed in `fixes` (`remove_registry_entry`: drop registry entries whose folder is gone; `remove_worktree_metadata`: remove the git worktree metadata of a flutree worktree whose folder is gone, leaving every other worktree of that repository untouched) and never deletes folders or branches. It uses the same confirmation as the other state-changing tools: a client that supports elicitation is asked yes/no, and any other client gets `needs_user_input: true` with `fixed: false` until the agent asks the user and calls again with `confirm=true`. After applying, the result is the new report plus `applied: [{action, subject, status, message?}]`.
 
 ### Existing tools
 
@@ -165,7 +175,7 @@ Names and arguments are unchanged apart from the new optional `confirm` on `comp
 
 | Tool | Notes |
 | --- | --- |
-| `list_worktrees` | `show_all`, `global_scope`. Read-only. |
+| `list_worktrees` | `show_all`, `global_scope`. Read-only. Rows are `{name, branch, path, repo_root, status, reason?, package_count}`; `status` is `active`, `missing`, `broken` (with `reason`) or `completed`, validated for every worktree of the workspace. |
 | `create_worktree` | Legacy one-shot create without a confirmation step; prefer `plan_create` + `create_workspace`. |
 | `add_repo` | `workspace_name`, `repos`, `scope`, `package_branch_source`, `package_base`, `sync_policy`, `reuse_existing_branch`, `copy_root_files`. |
 | `complete_worktree` | Destructive: removes the worktrees (branches stay). Refuses dirty worktrees unless `force`. Asks the user first (elicitation), or needs `confirm=true` after the agent asked. Check `workspace_status` first. |

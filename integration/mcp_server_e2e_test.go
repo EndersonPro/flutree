@@ -163,7 +163,7 @@ func TestE2EMCPListsToolsResourcesAndTemplate(t *testing.T) {
 	}
 	for _, name := range []string{
 		"list_worktrees", "create_worktree", "add_repo", "complete_worktree", "pubget", "clean_worktree", "get_config", "set_config", "get_version",
-		"discover_repos", "inspect_repo", "list_branches", "plan_create", "create_workspace", "workspace_status",
+		"discover_repos", "inspect_repo", "list_branches", "plan_create", "create_workspace", "workspace_status", "doctor",
 	} {
 		desc, ok := got[name]
 		if !ok {
@@ -173,8 +173,8 @@ func TestE2EMCPListsToolsResourcesAndTemplate(t *testing.T) {
 			t.Errorf("tool %q needs a description that says when to use it, got %q", name, desc)
 		}
 	}
-	if len(got) != 15 {
-		t.Errorf("expected 15 tools, got %d: %v", len(got), got)
+	if len(got) != 16 {
+		t.Errorf("expected 16 tools, got %d: %v", len(got), got)
 	}
 	if !strings.Contains(got["create_worktree"], "create_workspace") {
 		t.Errorf("create_worktree must point to create_workspace, got %q", got["create_worktree"])
@@ -565,6 +565,9 @@ func TestE2EMCPWorkspaceStatusReportsAheadBehind(t *testing.T) {
 	writeFile(t, filepath.Join(ws.rootRepo, "upstream.txt"), "x\n")
 	runGit(t, ws.rootRepo, "add", "-A")
 	runGit(t, ws.rootRepo, "commit", "-m", "base moved")
+	// origin/main exists, so ahead/behind are measured against it: publish the
+	// moved base so the worktree falls behind it.
+	runGit(t, ws.rootRepo, "push", "origin", "main")
 	root = asMap(t, toolJSON(t, cwd, env, "workspace_status", map[string]any{"name": ws.name})["root"])
 	if intField(t, root, "ahead") != 1 || intField(t, root, "behind") != 1 {
 		t.Errorf("after a new base commit root should be ahead=1 behind=1: %v", root)

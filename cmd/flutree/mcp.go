@@ -56,6 +56,7 @@ func newMCPServeCmd() *cobra.Command {
 				Clean:    app.NewCleanService(&infraGit.Gateway{}, registry.NewDefault(), &infraPub.Gateway{}),
 				Config:   configService,
 				Inspect:  app.NewInspectService(&infraGit.Gateway{}, &infraSDK.Gateway{}, registry.NewDefault()),
+				Doctor:   newDoctorService(),
 			}
 			srv, err := infraMCP.BuildServer(displayVersion(), services)
 			if err != nil {

@@ -211,6 +211,29 @@ func (c *codexMerger) EntryCommand() (string, bool, error) {
 	return cmd, true, nil
 }
 
+// SetCommand replaces only the command of [mcp_servers.flutree]; args, env and
+// every other key are kept.
+func (c *codexMerger) SetCommand(absCmd string) (Outcome, error) {
+	path := c.ConfigPath()
+	root, err := loadTOMLMap(path)
+	if err != nil {
+		return OutcomeError, fmt.Errorf("codex: %w", err)
+	}
+	servers, err := getOrCreateAnyMap(root, "mcp_servers")
+	if err != nil {
+		return OutcomeError, fmt.Errorf("codex: mcp_servers key: %w", err)
+	}
+	e, ok := servers[entryName].(map[string]any)
+	if !ok {
+		return OutcomeNotFound, nil
+	}
+	e["command"] = absCmd
+	if err := writeTOMLMap(path, root); err != nil {
+		return OutcomeError, fmt.Errorf("codex: write config: %w", err)
+	}
+	return OutcomeConfigured, nil
+}
+
 // tomlHasComments returns true when raw TOML bytes contain a '#' character
 // that is outside a quoted string.  The check is conservative: it returns
 // true on any '#' that is not preceded on the same line by an odd number of

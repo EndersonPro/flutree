@@ -1838,7 +1838,7 @@ func TestMCPServeToolsListContainsAllTools(t *testing.T) {
 		"complete_worktree", "pubget", "clean_worktree",
 		"get_config", "set_config", "get_version",
 		"discover_repos", "inspect_repo", "list_branches",
-		"plan_create", "create_workspace", "workspace_status",
+		"plan_create", "create_workspace", "workspace_status", "doctor",
 	}
 	if len(tools) != len(wantTools) {
 		t.Fatalf("expected %d tools, got %d: %v", len(wantTools), len(tools), tools)

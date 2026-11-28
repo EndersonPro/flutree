@@ -9,6 +9,9 @@ import (
 type Installer struct {
 	mergers      []Merger
 	execResolver ExecResolverFunc
+	// stable, when set, supersedes execResolver and also reports the versioned
+	// path that was avoided and any warning.
+	stable func() (StablePath, error)
 }
 
 // NewInstaller builds an Installer from a list of Merger implementations and
@@ -22,7 +25,7 @@ func NewInstaller(mergers []Merger, resolver ExecResolverFunc) *Installer {
 // and the real binary resolver. Use this in the CLI dispatch layer.
 func DefaultInstaller() *Installer {
 	home := "" // empty → real home dir
-	return NewInstaller(
+	inst := NewInstaller(
 		[]Merger{
 			NewClaudeMerger(home),
 			NewOpenCodeMerger(home),
@@ -35,6 +38,8 @@ func DefaultInstaller() *Installer {
 		},
 		RealExecResolver(),
 	)
+	inst.stable = ResolveStablePath
+	return inst
 }
 
 // Run installs with default options (user scope, no dry run). It is kept for
@@ -51,12 +56,19 @@ func (inst *Installer) Install(opts Options) ([]InstallResult, error) {
 	if err := inst.validateFilter(opts.Clients); err != nil {
 		return nil, err
 	}
-	absCmd, err := inst.execResolver()
+	var sp StablePath
+	var err error
+	if inst.stable != nil {
+		sp, err = inst.stable()
+	} else {
+		sp.Path, err = inst.execResolver()
+	}
 	if err != nil {
 		return nil, fmt.Errorf("resolve binary path: %w", err)
 	}
+	absCmd := sp.Path
 	return inst.each(opts, func(m Merger) InstallResult {
-		res := InstallResult{Client: m.Name(), DryRun: opts.DryRun}
+		res := InstallResult{Client: m.Name(), DryRun: opts.DryRun, Avoided: sp.Avoided, Warning: sp.Warning}
 		c, isClient := m.(Client)
 		if opts.DryRun {
 			// A dry run must never reach Merge, which writes the config.
@@ -183,7 +195,10 @@ type ClientCheck struct {
 	EntryPresent bool   `json:"entry_present"`
 	Command      string `json:"command,omitempty"`
 	CommandOK    bool   `json:"command_ok"`
-	Message      string `json:"message,omitempty"`
+	// Versioned is true when Command lives in a per-version directory (for
+	// example a Homebrew Cellar path) that an upgrade deletes.
+	Versioned bool   `json:"versioned"`
+	Message   string `json:"message,omitempty"`
 }
 
 // Diagnose inspects each targeted client without writing anything.
@@ -221,6 +236,7 @@ func (inst *Installer) Diagnose(opts Options) ([]ClientCheck, error) {
 		case found:
 			chk.EntryPresent, chk.Command = true, cmd
 			chk.CommandOK = commandExecutable(cmd)
+			chk.Versioned = IsVersionedPath(cmd)
 		}
 		checks = append(checks, chk)
 	}

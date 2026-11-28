@@ -170,6 +170,14 @@ func (c *claudeMerger) EntryCommand() (string, bool, error) {
 	return jsonLookupCommand(c.ConfigPath(), "mcpServers")
 }
 
+func (c *claudeMerger) SetCommand(absCmd string) (Outcome, error) {
+	out, err := jsonSetCommandOpt(c.ConfigPath(), "mcpServers", false)(absCmd)
+	if err != nil {
+		return OutcomeError, fmt.Errorf("claude-code: %w", err)
+	}
+	return out, nil
+}
+
 // claudeEntry is the JSON shape expected by Claude Code for a stdio MCP server.
 type claudeEntry struct {
 	Type    string   `json:"type"`

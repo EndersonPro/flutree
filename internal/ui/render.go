@@ -246,10 +246,74 @@ func RenderList(rows []domain.ListRow, includeUnmanaged bool) {
 		if row.PackageCount > 0 {
 			displayName = fmt.Sprintf("%s (+%d packages)", row.Name, row.PackageCount)
 		}
-		tableRows = append(tableRows, []string{displayName, row.Branch, row.Status, row.Path})
+		tableRows = append(tableRows, []string{displayName, row.Branch, statusWithReason(row.Status, row.Reason), row.Path})
 	}
 
 	header := uiIconStyle.Render("🌳") + uiHeaderStyle.Render("Managed Worktrees")
 	fmt.Println(header)
 	fmt.Println(uiBodyStyle.Render(renderStyledTable([]string{"Name", "Branch", "Status", "Path"}, tableRows, rows)))
+}
+
+// statusWithReason shows "broken (source_repo_missing)" for a broken status.
+func statusWithReason(status, reason string) string {
+	if reason == "" {
+		return status
+	}
+	return status + " (" + reason + ")"
+}
+
+// RenderWorkspaceStatus prints the validated state of a workspace: one row per
+// worktree with its status, dirtiness and ahead/behind, then any warnings.
+func RenderWorkspaceStatus(status domain.WorkspaceStatus) {
+	var b strings.Builder
+	b.WriteString(KeyValue("Workspace", status.Name))
+	b.WriteString("\n")
+	b.WriteString(KeyValue("Branch", status.Branch))
+	b.WriteString("\n")
+	b.WriteString(KeyValue("Status", statusWithReason(status.Status, status.Reason)))
+	b.WriteString("\n")
+	b.WriteString(KeyValue("Container", status.ContainerPath))
+	if status.WorkspaceFile != "" {
+		b.WriteString("\n")
+		b.WriteString(KeyValue("Workspace file", status.WorkspaceFile))
+	}
+
+	worktrees := append([]domain.WorktreeStatus{status.Root}, status.Packages...)
+	rows := make([][]string, 0, len(worktrees))
+	var notes []string
+	for _, wt := range worktrees {
+		dirty := "clean"
+		if wt.DirtyError != "" {
+			dirty = "unknown"
+			notes = append(notes, wt.Name+": could not check for uncommitted changes: "+wt.DirtyError)
+		} else if wt.Dirty {
+			dirty = "dirty"
+		}
+		rows = append(rows, []string{wt.Role, wt.Name, statusWithReason(wt.Status, wt.Reason), wt.Branch, dirty, aheadBehindCell(wt), wt.Path})
+		if wt.BaseWarning != "" {
+			notes = append(notes, wt.Name+": "+wt.BaseWarning)
+		}
+		if wt.Ahead == nil && wt.AheadBehindNote != "" {
+			notes = append(notes, wt.Name+": "+wt.AheadBehindNote)
+		}
+	}
+
+	fmt.Println(uiIconStyle.Render("🌳") + uiHeaderStyle.Render("Workspace Status"))
+	fmt.Println(InfoBox(b.String()))
+	fmt.Println(uiBodyStyle.Render(renderStyledTableNoZebra(
+		[]string{"Role", "Name", "Status", "Branch", "Changes", "Ahead/Behind", "Path"}, rows)))
+	for _, note := range notes {
+		fmt.Println(uiMutedStyle.Render("note: " + note))
+	}
+}
+
+func aheadBehindCell(wt domain.WorktreeStatus) string {
+	if wt.Ahead == nil || wt.Behind == nil {
+		return "-"
+	}
+	cell := fmt.Sprintf("+%d/-%d", *wt.Ahead, *wt.Behind)
+	if wt.ComparedTo != "" {
+		cell += " vs " + wt.ComparedTo
+	}
+	return cell
 }

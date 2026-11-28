@@ -1,0 +1,38 @@
+package main
+
+import (
+	"github.com/EndersonPro/flutree/internal/app"
+	infraGit "github.com/EndersonPro/flutree/internal/infra/git"
+	"github.com/EndersonPro/flutree/internal/infra/registry"
+	infraSDK "github.com/EndersonPro/flutree/internal/infra/sdk"
+	"github.com/EndersonPro/flutree/internal/ui"
+	"github.com/spf13/cobra"
+)
+
+func newStatusCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "status <workspace>",
+		Short: "Show the validated state of a workspace",
+		Long: "Show a workspace's worktrees with their validated status, dirtiness and ahead/behind.\n\n" +
+			"Every worktree is checked, never assumed: the folder exists, git accepts it, the source repository " +
+			"exists and lists the worktree. The status is active, missing (folder gone), broken (with a reason: " +
+			"source_repo_missing, gitdir_missing or not_registered_in_source) or completed; the workspace takes the " +
+			"worst status of its worktrees.\n\n" +
+			"When origin/<base> exists, ahead/behind are measured against it and a warning says how far the local " +
+			"<base> is behind. Nothing is fetched: refs are used as they are.",
+		Args: requireName("Missing workspace name.", "Usage: flutree status <workspace> [--json]"),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			service := app.NewInspectService(&infraGit.Gateway{}, &infraSDK.Gateway{}, registry.NewDefault())
+			status, err := service.WorkspaceStatus(args[0])
+			if err != nil {
+				return err
+			}
+			if jsonOutput(cmd) {
+				printJSON(cmd.OutOrStdout(), status)
+				return nil
+			}
+			ui.RenderWorkspaceStatus(status)
+			return nil
+		},
+	}
+}

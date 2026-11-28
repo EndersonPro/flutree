@@ -64,7 +64,7 @@ Install and set up flutree (https://github.com/EndersonPro/flutree) for me:
 
 ## Features
 
-- **AI-native (MCP)**: a built-in MCP server (`flutree mcp serve`) with 15 tools, resources and prompts. The agent discovers your repos, plans a workspace, asks you for the missing decisions and creates it only after you confirm.
+- **AI-native (MCP)**: a built-in MCP server (`flutree mcp serve`) with 16 tools, resources and prompts. The agent discovers your repos, plans a workspace, asks you for the missing decisions and creates it only after you confirm.
 - **Interactive create**: a wizard that works from any directory, with a folder navigator, filter-as-you-type lists and a dry plan before anything is written.
 - **Overrides and dependency graph**: a `pubspec_overrides.yaml` in the root worktree and in every package worktree that depends on other selected packages. They keep the overrides already in your `pubspec.yaml` and resolve the whole dependency graph from the selected worktrees.
 - **Multi-repo workspaces**: root and package worktrees grouped in one folder, with an optional VSCode `.code-workspace`.
@@ -278,7 +278,7 @@ Detection never makes network calls: a client counts as present when its binary 
 
 ### What the agent gets
 
-**Tools (15).** All paths in results are absolute.
+**Tools (16).** All paths in results are absolute.
 
 | Tool | Use it to |
 |------|-----------|
@@ -287,8 +287,9 @@ Detection never makes network calls: a client counts as present when its binary 
 | `list_branches` | List local and `origin/*` branches of a repository, to propose base branches. |
 | `plan_create` | Dry-run a workspace: validates everything and returns the plan, changes nothing. |
 | `create_workspace` | Create the workspace after the plan; needs `confirm=true` or the user's confirmation. |
-| `workspace_status` | Read one workspace: branches, dirty state, ahead/behind, overrides. |
-| `list_worktrees` | List registered workspaces (`show_all`, `global_scope`). |
+| `workspace_status` | Read one workspace: validated status, branches, dirty state, ahead/behind (against `origin/<base>` when it exists), overrides. |
+| `list_worktrees` | List registered workspaces with their validated status (`show_all`, `global_scope`). |
+| `doctor` | Diagnose the state (registry vs disk, broken/prunable worktrees, missing source clones, merged branches, dirty worktrees, disk size, MCP binary). Read-only; `fix=true` applies the safe repairs after confirmation. |
 | `create_worktree` | Legacy one-shot create with no confirmation step; prefer `plan_create` + `create_workspace`. |
 | `add_repo` | Attach more repositories to an existing workspace. |
 | `complete_worktree` | Remove a workspace's worktrees (branches stay). Always asks the user first. |
@@ -478,6 +479,16 @@ After `create` and `add-repo`, flutree prepares the Flutter SDK in the root and 
 
 Lists managed workspaces. Inside a repository the scope is that repo; outside one it falls back to the global registry.
 
+The status of every workspace is checked, never assumed. For each worktree flutree verifies that the folder exists, that `git rev-parse --git-dir` succeeds inside it, that the source repository exists and is a git repository, and that the worktree appears in the source repository's `git worktree list --porcelain`. A workspace takes the worst status of its worktrees (`broken`, then `missing`, then `active`).
+
+| Status | Meaning |
+|--------|---------|
+| `active` | Every worktree passed all four checks. |
+| `missing` | A worktree folder is gone. |
+| `broken` | A folder exists but git does not accept it. `list --json` and `status --json` add a `reason`: `source_repo_missing` (the source clone is gone), `gitdir_missing` (git cannot read the worktree's `.git`) or `not_registered_in_source` (the source repository does not list this path). |
+| `completed` | The workspace was completed. |
+| `unmanaged` | Only with `--all`: a git worktree flutree does not manage. |
+
 ```
 flutree list [flags]
 ```
@@ -490,6 +501,21 @@ flutree list [flags]
 ```bash
 flutree list
 flutree list --global --all
+```
+
+### status
+
+Shows the validated state of one workspace: its root and package worktrees with their status, dirtiness and ahead/behind.
+
+```
+flutree status <workspace> [--json]
+```
+
+Statuses and reasons are the ones described in [list](#list); the workspace status rolls up from its worktrees. Ahead/behind are measured against `origin/<base>` when that remote-tracking ref exists (`compared_to` names the ref used). `local_base_behind` says how far the local `<base>` branch is behind `origin/<base>`, with a `base_warning` such as `local develop is 270 commits behind origin/develop; ahead/behind is measured against origin/develop`. Without an `origin/<base>` ref the local base is used, as before. Nothing is fetched: run `git fetch` yourself to refresh the refs.
+
+```bash
+flutree status feature-login
+flutree status feature-login --json
 ```
 
 ### complete
@@ -593,6 +619,42 @@ flutree completion bash > /etc/bash_completion.d/flutree
 flutree completion zsh > "${fpath[1]}/_flutree"
 flutree completion fish > ~/.config/fish/completions/flutree.fish
 flutree completion powershell | Out-String | Invoke-Expression
+```
+
+### doctor
+
+Read-only health report of everything flutree tracks.
+
+```
+flutree doctor [--json] [--fix] [--yes]
+```
+
+| Flag | Type | Default | Description |
+|------|------|---------|-------------|
+| `--fix` | bool | `false` | Apply the safe fixes listed in the report, after confirmation |
+| `--yes` | bool | `false` | Confirm `--fix` without prompting (required when there is no terminal) |
+
+Checks, each printed as a group with `[OK]`, `[WARN]` or `[ERR]` items:
+
+| Check | Reports |
+|-------|---------|
+| `registry_vs_disk` | Registry entries whose folder is gone `[ERR]`, and worktree folders under `~/Documents/worktrees` that are not in the registry (orphans) `[WARN]`. |
+| `worktree_health` | Worktrees whose folder exists but git rejects them (`gitdir_missing`, `not_registered_in_source`) `[ERR]`. |
+| `prunable_worktrees` | Per source repository, `git worktree list --porcelain` entries that are prunable `[WARN]`. |
+| `source_repos` | Workspaces whose source clone no longer exists `[ERR]`. |
+| `merged_branches` | Workspace branches already merged into `origin/<base>` (the local base when there is no origin ref), via `git merge-base --is-ancestor` `[WARN]`. |
+| `dirty_worktrees` | Worktrees with uncommitted changes `[WARN]`; a worktree whose `git status` fails is also a `[WARN]` ("could not check"), never counted as clean. |
+| `disk_usage` | Disk size per workspace (symlinks are not followed). |
+| `mcp_binary` | The flutree binary path, a live `mcp serve` handshake and the flutree entry of each detected MCP client. |
+
+The exit code is `0` when there is no `[ERR]` and `1` otherwise. `--json` prints one stable document with `"schema": "flutree.doctor/v1"`: `{schema, ok, summary: {ok, warn, err}, checks: [{id, title, status, items: [{status, subject?, message, path?, size_bytes?}]}], fixes: [{action, subject, description}], applied?}`.
+
+`--fix` lists the safe actions, asks for confirmation (or needs `--yes` when stdin or stdout is not a terminal; otherwise it exits `2` without changing anything) and applies only those: removing registry entries whose folder is gone, and removing the git metadata of exactly those flutree worktrees (`remove git metadata of <path> in <repo>`); worktrees you added yourself are never touched. A workspace whose root folder is gone but whose package folders still exist is left alone and the report suggests `flutree complete <ws> --force`. It never deletes folders or branches. After the fixes it checks again; `applied` lists what was done.
+
+```bash
+flutree doctor
+flutree doctor --json
+flutree doctor --fix --yes
 ```
 
 ### mcp
@@ -716,6 +778,8 @@ With `--json`, commands print machine-readable results on stdout and errors as a
 
 `code` equals the process exit code. Create and add-repo results include `sdk_setup` entries.
 
+A remote that cannot be reached while syncing (network, authentication, unknown host, a path that is not a repository) is a `git` error (exit code 1, message ending in "fetch failed.") that names the repository and the remote and carries git's own output as the hint. It is never confused with "the branch does not exist on origin", which is a normal answer. A repository with no `origin` remote at all keeps its previous behavior (the sync fails with the base-sync git error).
+
 ## Exit Codes
 
 - `0`: success
@@ -726,7 +790,7 @@ With `--json`, commands print machine-readable results on stdout and errors as a
 
 Global registry file: `~/Documents/worktrees/.worktrees_registry.json`.
 
-Each record stores the workspace name, branch, paths, status and, since v2, an optional `base_branch` per worktree (the base it was created from). `workspace_status` uses it to compute ahead/behind; records created before it was stored simply omit those numbers. Writes are atomic and schema-validated.
+Each record stores the workspace name, branch, paths, status and, since v2, an optional `base_branch` per worktree (the base it was created from). `workspace_status` and `flutree status` use it to compute ahead/behind; records created before it was stored simply omit those numbers. Writes are atomic and schema-validated.
 
 ## Testing
 

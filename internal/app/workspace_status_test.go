@@ -1,8 +1,10 @@
 package app
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/EndersonPro/flutree/internal/domain"
@@ -144,5 +146,24 @@ func TestWorkspaceStatusReportsAheadBehindAgainstStoredBase(t *testing.T) {
 	}
 	if pkg := byName["old"]; pkg.Ahead != nil || pkg.Behind != nil || pkg.AheadBehindNote == "" || pkg.BaseBranch != "" {
 		t.Errorf("a record without base must omit counts and carry a note: %+v", pkg)
+	}
+}
+
+func TestWorkspaceStatusReportsAFailedDirtyInspection(t *testing.T) {
+	container := t.TempDir()
+	rootPath := filepath.Join(container, "root", "app")
+	if err := os.MkdirAll(rootPath, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	reg := &fakeRegistry{records: []domain.RegistryRecord{
+		{Name: "demo", Branch: "feature/demo", Path: rootPath, RepoRoot: "/src/app", Status: "active"},
+	}}
+	git := &inspectFakeGit{fakeGit: fakeGit{dirtyErrByPath: map[string]error{rootPath: errors.New("index file corrupt")}}}
+	got, err := NewInspectService(git, nil, reg).WorkspaceStatus("demo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Root.Dirty || !strings.Contains(got.Root.DirtyError, "index file corrupt") {
+		t.Fatalf("a failed inspection must be reported, not silently clean: %+v", got.Root)
 	}
 }

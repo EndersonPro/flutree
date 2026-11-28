@@ -62,6 +62,11 @@ type Client interface {
 	Remove() (Outcome, error)
 	// EntryCommand returns the command of the existing flutree entry.
 	EntryCommand() (command string, found bool, err error)
+	// SetCommand replaces only the executable of the existing flutree entry,
+	// keeping args, every other field of the entry and the rest of the file.
+	// It returns OutcomeConfigured, OutcomeNotFound when there is no entry, or
+	// OutcomeError. Comment policy is the caller's (see Installer.ApplyFix).
+	SetCommand(absCmd string) (Outcome, error)
 }
 
 // Merger is the per-client seam. Each client (claude-code, opencode, codex)
@@ -95,6 +100,11 @@ type InstallResult struct {
 	DryRun bool `json:"dry_run,omitempty"`
 	// Entry is the exact entry that would be written (dry-run install only).
 	Entry string `json:"entry,omitempty"`
+	// Avoided is the versioned binary path that was not written because a
+	// stable path exists.
+	Avoided string `json:"avoided_versioned_path,omitempty"`
+	// Warning is set when only a versioned path was available.
+	Warning string `json:"warning,omitempty"`
 }
 
 // MergerWithConfigPath optionally extends Merger to expose the config path so

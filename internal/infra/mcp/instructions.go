@@ -27,12 +27,18 @@ RECOMMENDED FLOW
 6. Create: create_workspace with the same arguments plus confirm=true. Without confirm=true nothing is created and the plan is returned again.
 7. Verify and prepare: workspace_status(name) for paths, branches, dirty state and overrides; pubget(name) to run pub get (packages first, then root).
 8. Later: add_repo adds repositories to an existing workspace; complete_worktree(name) removes the worktrees (the local branches stay).
+9. Health: doctor reports registry vs disk, broken or prunable worktrees, missing source clones, merged branches, dirty worktrees, disk size and the MCP binary. It is read-only; doctor(fix=true) lists the safe repairs (drop registry entries whose folder is gone, removes the git worktree metadata of flutree worktrees whose folder is gone) and applies them only after the user confirms.
 
 ASKING THE USER
 - If the client supports elicitation, plan_create and create_workspace ask the user directly for a missing base_branch, the packages (when you omit the argument) and each package's base branch, and create_workspace, complete_worktree and force=true on pubget ask a yes/no question before acting. A decline or cancel comes back as a normal result with status declined_by_user or cancelled_by_user and user_declined=true: nothing was executed, so do not retry on your own.
 - If the client cannot elicit, the same tools return a normal result with needs_user_input=true, a questions list (field, prompt, type, options) and an instruction, and execute nothing. Ask the user those questions and call the tool again with the answers or confirm=true.
 - complete_worktree always asks the user when the client can elicit, even with confirm=true. Without elicitation it needs confirm=true after you asked the user.
 - Prompts: create_workspace_flow(name?, root_path?), add_package_flow(workspace) and finish_workspace_flow(workspace) give you the full step-by-step conversation for the three main flows.
+
+STATUS IS CHECKED, NOT ASSUMED
+- list_worktrees, workspace_status and flutree://workspace/{name} validate every worktree: the folder exists, git accepts it (rev-parse --git-dir), the source repository exists and lists the worktree in git worktree list. status is active, missing (folder gone), broken or completed; broken carries a reason: source_repo_missing, gitdir_missing or not_registered_in_source. A workspace takes the worst status of its worktrees (broken, then missing, then active).
+- When origin/<base> exists, workspace_status measures ahead/behind against it (compared_to) and reports local_base_behind plus a base_warning when the local base branch is stale. flutree never fetches on its own; it uses the refs as they are.
+- Fetching from a remote that cannot be reached (network, auth, unknown host) is an error with category git whose message says "fetch failed", never "the branch does not exist". A branch that is absent on a reachable remote is reported as not found.
 
 RULES
 - Paths in results are absolute. Repo selectors accept a repo folder name, a package name or a path (absolute, ~ or relative to the server's cwd); a path may be outside scope.
@@ -133,7 +139,7 @@ dependency_overrides:
 3. **Ask the user**: name, root repo, packages, base branch of the root and of each package.
 4. ` + "`plan_create`" + ` (no side effects). Show the plan.
 5. After an explicit yes: ` + "`create_workspace`" + ` with ` + "`confirm: true`" + `.
-6. ` + "`workspace_status`" + ` and ` + "`pubget`" + `.
+6. ` + "`workspace_status`" + ` and ` + "`pubget`" + `. ` + "`doctor`" + ` checks the overall health (read-only unless ` + "`fix: true`" + ` and the user confirms).
 7. ` + "`add_repo`" + ` to attach more repositories later.
 8. ` + "`complete_worktree`" + ` when the work is merged: removes the worktrees, keeps the local branches.
 

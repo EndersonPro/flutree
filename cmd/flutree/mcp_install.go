@@ -63,6 +63,7 @@ func reportResults(cmd *cobra.Command, results []mcpinstall.InstallResult) bool 
 		case mcpinstall.OutcomeConfigured:
 			fmt.Fprintf(out, "[OK]   %s: %sconfigured%s\n", r.Client, prefix, pathSuffix(r.ConfigPath))
 			printEntry(out, r)
+			printPathNotes(out, r)
 		case mcpinstall.OutcomeRemoved:
 			fmt.Fprintf(out, "[OK]   %s: %sremoved%s\n", r.Client, prefix, pathSuffix(r.ConfigPath))
 		case mcpinstall.OutcomeAlreadyExists:
@@ -79,6 +80,17 @@ func reportResults(cmd *cobra.Command, results []mcpinstall.InstallResult) bool 
 		}
 	}
 	return hasError
+}
+
+// printPathNotes explains a stable-path decision: the versioned path avoided,
+// or the warning when only a versioned path exists.
+func printPathNotes(out io.Writer, r mcpinstall.InstallResult) {
+	if r.Avoided != "" {
+		fmt.Fprintf(out, "         avoided versioned path %s (breaks on upgrade)\n", r.Avoided)
+	}
+	if r.Warning != "" {
+		fmt.Fprintf(out, "         warning: %s\n", r.Warning)
+	}
 }
 
 func printEntry(out io.Writer, r mcpinstall.InstallResult) {

@@ -84,7 +84,7 @@ func (f *fakeCreateGit) SyncBaseBranch(repoRoot, baseBranch string) (string, err
 	}
 	return "origin/" + baseBranch, nil
 }
-func (f *fakeCreateGit) PruneWorktrees(string) error { return nil }
+func (f *fakeCreateGit) RemoveWorktreeMetadata(string, string) error { return nil }
 func (f *fakeCreateGit) RemoveWorktree(repoRoot, path string, force bool) error {
 	f.removed = append(f.removed, repoRoot+"::"+path)
 	return nil
@@ -1071,3 +1071,11 @@ func (f *fakeCreateGit) ListBranches(string) ([]string, []string, error) {
 }
 
 func (f *fakeCreateGit) AheadBehind(string, string) (int, int, error) { return 0, 0, nil }
+
+func (f *fakeCreateGit) CompareBase(string, string) (domain.BaseComparison, error) {
+	return domain.BaseComparison{}, nil
+}
+func (f *fakeCreateGit) BranchMergedInto(string, string, string) (bool, string, error) {
+	return false, "", nil
+}
+func (f *fakeCreateGit) RevParseGitDir(string) error { return nil }

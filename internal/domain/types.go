@@ -1,6 +1,10 @@
 package domain
 
-import "path/filepath"
+import (
+	"errors"
+	"path/filepath"
+	"regexp"
+)
 
 type ErrorCategory string
 
@@ -25,6 +29,52 @@ func (e *AppError) Unwrap() error { return e.Cause }
 
 func NewError(category ErrorCategory, code int, message, hint string, cause error) *AppError {
 	return &AppError{Category: category, Code: code, Message: message, Hint: hint, Cause: cause}
+}
+
+// ErrFetchFailed marks a fetch (or remote lookup) that could not complete:
+// network, authentication, unknown host or a remote that is not a repository.
+// It is distinct from "the branch does not exist on the remote". Use
+// errors.Is(err, ErrFetchFailed) to detect it.
+var ErrFetchFailed = errors.New("fetch from remote failed")
+
+// ErrMergeStateUnknown marks a branch whose merged state cannot be proven
+// because git has no reflog for it (reflogs are optional and expire), so
+// "ancestor of the base" cannot be told apart from "never committed to".
+// Callers must report it as unknown, never as merged or unmerged.
+var ErrMergeStateUnknown = errors.New("merge state unknown: reflog unavailable")
+
+// NewFetchError builds the typed error for a failed fetch. It names the
+// repository and the remote and carries git's own output as the hint.
+func NewFetchError(repoName, remote, remoteURL, gitOutput string, cause error) *AppError {
+	// Remote URLs may embed credentials (https://user:token@host/...). Never
+	// let them reach stderr, --json or an MCP agent.
+	remoteURL = RedactURLCredentials(remoteURL)
+	gitOutput = RedactURLCredentials(gitOutput)
+	hint := "Remote '" + remote + "'"
+	if remoteURL != "" {
+		hint += " (" + remoteURL + ")"
+	}
+	if gitOutput != "" {
+		hint += ". git said: " + gitOutput
+	}
+	hint += ". Nothing was created from a stale ref; check the network and credentials, or run without remote sync."
+	wrapped := ErrFetchFailed
+	if cause != nil {
+		wrapped = errors.Join(ErrFetchFailed, cause)
+	}
+	// Same category as the previous fetch failures ("git"), so --json
+	// consumers keep seeing the category they already handle.
+	return NewError(CategoryGit, 1,
+		"Failed to sync repository '"+repoName+"' with remote '"+remote+"': fetch failed.", hint, wrapped)
+}
+
+// urlUserinfo matches the userinfo part of a URL ("scheme://user:pass@").
+var urlUserinfo = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://)[^/@\s'"]+@`)
+
+// RedactURLCredentials replaces the userinfo of every URL in text with "***",
+// so "https://user:token@host/repo" becomes "https://***@host/repo".
+func RedactURLCredentials(text string) string {
+	return urlUserinfo.ReplaceAllString(text, "${1}***@")
 }
 
 type DiscoveredFlutterRepo struct {
@@ -73,6 +123,39 @@ type BranchList struct {
 	Remote []string `json:"remote"`
 }
 
+// Worktree and workspace statuses reported by list, status and the MCP tools.
+const (
+	StatusActive    = "active"
+	StatusMissing   = "missing"
+	StatusBroken    = "broken"
+	StatusCompleted = "completed"
+)
+
+// Reasons that explain a broken worktree (the "reason" JSON field).
+const (
+	ReasonSourceRepoMissing     = "source_repo_missing"
+	ReasonGitdirMissing         = "gitdir_missing"
+	ReasonNotRegisteredInSource = "not_registered_in_source"
+)
+
+// RollupStatus folds the statuses of the worktrees of a workspace into one,
+// worst first: broken, then missing, then active. Completed worktrees do not
+// take part; a workspace with no checked worktree rolls up to active only
+// when it has at least one active worktree, otherwise to completed.
+func RollupStatus(statuses []string) string {
+	rank := map[string]int{StatusActive: 1, StatusMissing: 2, StatusBroken: 3}
+	worst := ""
+	for _, st := range statuses {
+		if rank[st] > rank[worst] {
+			worst = st
+		}
+	}
+	if worst == "" {
+		return StatusCompleted
+	}
+	return worst
+}
+
 // WorktreeStatus is the live state of one worktree of a workspace.
 type WorktreeStatus struct {
 	Name     string `json:"name"`
@@ -82,6 +165,13 @@ type WorktreeStatus struct {
 	Branch   string `json:"branch"`
 	Exists   bool   `json:"exists"`
 	Dirty    bool   `json:"dirty"`
+	// DirtyError is set when git could not inspect the worktree for changes
+	// (for example a corrupt index); Dirty is then not a statement about it.
+	DirtyError string `json:"dirty_error,omitempty"`
+	// Status is active, missing or broken (see the Status* constants); Reason
+	// says why a worktree is broken.
+	Status string `json:"status"`
+	Reason string `json:"reason,omitempty"`
 	// Overrides describes the pubspec_overrides.yaml of a package worktree; it
 	// is omitted for the root, whose file is WorkspaceStatus.Overrides.
 	Overrides *OverridesInfo `json:"pubspec_overrides,omitempty"`
@@ -92,6 +182,24 @@ type WorktreeStatus struct {
 	Ahead           *int   `json:"ahead,omitempty"`
 	Behind          *int   `json:"behind,omitempty"`
 	AheadBehindNote string `json:"ahead_behind_note,omitempty"`
+	// ComparedTo names the ref ahead/behind were measured against: origin/<base>
+	// when that remote-tracking ref exists, else the local base.
+	ComparedTo string `json:"compared_to,omitempty"`
+	// LocalBaseBehind is how many commits the local <base> lacks versus
+	// origin/<base>; it is present only when both refs exist. BaseWarning
+	// explains a non-zero value.
+	LocalBaseBehind *int   `json:"local_base_behind,omitempty"`
+	BaseWarning     string `json:"base_warning,omitempty"`
+}
+
+// BaseComparison is the result of comparing a worktree HEAD with its base.
+type BaseComparison struct {
+	// ComparedTo is the ref used: origin/<base> when it exists, else the local base.
+	ComparedTo string
+	Ahead      int
+	Behind     int
+	// LocalBaseBehind is set when origin/<base> and the local <base> both exist.
+	LocalBaseBehind *int
 }
 
 // OverridesInfo describes the generated pubspec_overrides.yaml of a workspace.
@@ -106,9 +214,13 @@ type OverridesInfo struct {
 // WorkspaceStatus is the state of a managed workspace: its worktrees, git
 // dirtiness and generated files.
 type WorkspaceStatus struct {
-	Name          string           `json:"name"`
-	Branch        string           `json:"branch"`
+	Name   string `json:"name"`
+	Branch string `json:"branch"`
+	// Status rolls up from the worktrees, worst first (broken, missing, active);
+	// a completed workspace stays completed. Reason is the reason of the worst
+	// broken worktree.
 	Status        string           `json:"status"`
+	Reason        string           `json:"reason,omitempty"`
 	ContainerPath string           `json:"container_path"`
 	WorkspaceFile string           `json:"workspace_file,omitempty"`
 	Root          WorktreeStatus   `json:"root"`
@@ -189,14 +301,19 @@ type GitWorktreeEntry struct {
 	IsDetached  bool
 	IsLocked    bool
 	PruneReason string
+	// Prunable is set when git reports the entry as prunable (its folder is gone).
+	Prunable bool
 }
 
 type ListRow struct {
-	Name         string `json:"name"`
-	Branch       string `json:"branch"`
-	Path         string `json:"path"`
-	RepoRoot     string `json:"repo_root"`
-	Status       string `json:"status"`
+	Name     string `json:"name"`
+	Branch   string `json:"branch"`
+	Path     string `json:"path"`
+	RepoRoot string `json:"repo_root"`
+	Status   string `json:"status"`
+	// Reason explains a broken status (source_repo_missing, gitdir_missing,
+	// not_registered_in_source); it is omitted otherwise.
+	Reason       string `json:"reason,omitempty"`
 	PackageCount int    `json:"package_count"`
 }
 
@@ -382,4 +499,86 @@ func NormalizePath(path string) string {
 		return filepath.Clean(path)
 	}
 	return abs
+}
+
+// DoctorSchema is the stable identifier of the `flutree doctor --json` document.
+const DoctorSchema = "flutree.doctor/v1"
+
+// Doctor item statuses.
+const (
+	DoctorOK   = "ok"
+	DoctorWarn = "warn"
+	DoctorErr  = "err"
+)
+
+// Doctor check identifiers, in report order.
+const (
+	DoctorCheckRegistry = "registry_vs_disk"
+	DoctorCheckHealth   = "worktree_health"
+	DoctorCheckPrunable = "prunable_worktrees"
+	DoctorCheckSources  = "source_repos"
+	DoctorCheckMerged   = "merged_branches"
+	DoctorCheckDirty    = "dirty_worktrees"
+	DoctorCheckDisk     = "disk_usage"
+	DoctorCheckMCP      = "mcp_binary"
+)
+
+// Doctor fix actions.
+const (
+	DoctorFixRemoveEntry            = "remove_registry_entry"
+	DoctorFixRemoveWorktreeMetadata = "remove_worktree_metadata"
+)
+
+// DoctorItem is one finding of a doctor check.
+type DoctorItem struct {
+	Status  string `json:"status"`
+	Subject string `json:"subject,omitempty"`
+	Message string `json:"message"`
+	Path    string `json:"path,omitempty"`
+	// SizeBytes is set by the disk_usage check.
+	SizeBytes *int64 `json:"size_bytes,omitempty"`
+}
+
+// DoctorCheck groups the findings of one check; Status is the worst of its items.
+type DoctorCheck struct {
+	ID     string       `json:"id"`
+	Title  string       `json:"title"`
+	Status string       `json:"status"`
+	Items  []DoctorItem `json:"items"`
+}
+
+// DoctorFix is one safe action `doctor --fix` can apply. Subject is the
+// registry record name or the source repository root.
+type DoctorFix struct {
+	Action      string `json:"action"`
+	Subject     string `json:"subject"`
+	Description string `json:"description"`
+}
+
+// DoctorFixResult reports what happened to one fix: applied, skipped or failed.
+type DoctorFixResult struct {
+	Action  string `json:"action"`
+	Subject string `json:"subject"`
+	Status  string `json:"status"`
+	Message string `json:"message,omitempty"`
+}
+
+// DoctorReport is the versioned document printed by `flutree doctor --json`
+// and returned by the MCP doctor tool.
+type DoctorReport struct {
+	Schema  string        `json:"schema"`
+	OK      bool          `json:"ok"`
+	Summary DoctorSummary `json:"summary"`
+	Checks  []DoctorCheck `json:"checks"`
+	// Fixes are the safe actions --fix would apply for this report.
+	Fixes []DoctorFix `json:"fixes"`
+	// Applied lists the fixes applied by this run; it is omitted for a read-only run.
+	Applied []DoctorFixResult `json:"applied,omitempty"`
+}
+
+// DoctorSummary counts the items per status.
+type DoctorSummary struct {
+	OK   int `json:"ok"`
+	Warn int `json:"warn"`
+	Err  int `json:"err"`
 }

@@ -62,6 +62,13 @@ go test ./...
 `flutree list [--all] [--global]`
 - Lists managed entries for the current repository when running inside a repo.
 - If running outside a repo, it falls back to the global registry view.
+- Each status is validated (see [list](#list)), never assumed from the registry.
+
+`flutree status WORKSPACE [--json]`
+- Shows the validated state of one workspace (see [status](#status)).
+
+`flutree doctor [--json] [--fix] [--yes]`
+- Read-only health report; `--fix` applies only the safe repairs after confirmation (see [doctor](#doctor)).
 - `--global` forces global registry scope from any current directory.
 - `--all` also includes unmanaged Git worktrees discovered from `git worktree list --porcelain` for discovered managed repos.
 
@@ -175,10 +182,28 @@ Output fields:
 - `Name`: managed name, or `-` for unmanaged rows.
 - `Branch`: tracked branch for managed, detected branch for unmanaged.
 - `Path`: filesystem path.
-- `Status`: `active`, `missing`, `unmanaged`, or `completed`.
+- `Status`: `active`, `missing`, `broken`, `unmanaged`, or `completed`. A `broken` row shows its reason (`source_repo_missing`, `gitdir_missing` or `not_registered_in_source`; `reason` in `--json`).
+
+Status validation, for every worktree of the workspace: the folder exists; `git -C <path> rev-parse --git-dir` succeeds; the source repository (`repo_root`) exists and is a git repository; the path appears in `git -C <repo_root> worktree list --porcelain`. The workspace status is the worst of its worktrees: `broken`, then `missing`, then `active`. One `git worktree list` runs per source repository.
 
 Notes:
 - In the current remove-only MVP flow, completed records are removed from registry, so `completed` is uncommon unless injected externally.
+
+## status
+
+`flutree status WORKSPACE [--json]` prints one row per worktree (root and packages) with its status (and reason when `broken`), dirty state and ahead/behind, plus warnings.
+
+- `--json` prints the same object as the MCP `workspace_status` tool: `{name, branch, status, reason?, container_path, workspace_file?, root, packages[], pubspec_overrides}`; each worktree has `{name, role, path, repo_root, branch, status, reason?, exists, dirty, dirty_error?, base_branch?, ahead?, behind?, ahead_behind_note?, compared_to?, local_base_behind?, base_warning?}`.
+- When `refs/remotes/origin/<base>` exists, `ahead`/`behind` are measured against it (`compared_to`), `local_base_behind` says how far the local `<base>` is behind it and `base_warning` explains it, for example `local develop is 270 commits behind origin/develop; ahead/behind is measured against origin/develop`. Without that ref the local base is used. flutree never fetches; run `git fetch` to refresh the refs.
+- The exit code is `0` whenever the workspace is registered, whatever its status; an unknown workspace is a `precondition` error.
+
+## doctor
+
+`flutree doctor [--json] [--fix] [--yes]` is a read-only health report grouped by check with `[OK]`, `[WARN]` and `[ERR]`: `registry_vs_disk` (entries without a folder `[ERR]`, orphan worktree folders `[WARN]`), `worktree_health` (broken worktrees), `prunable_worktrees` (per source repo, from `git worktree list --porcelain`), `source_repos` (source clone gone), `merged_branches` (merged into `origin/<base>`, or the local base without an origin ref, via `git merge-base --is-ancestor`; a branch whose reflog is gone is reported as "merge state unknown: reflog unavailable", never as unmerged), `dirty_worktrees`, `disk_usage` (per workspace, symlinks skipped) and `mcp_binary` (path, live handshake, client entries).
+
+- Exit code `0` when there is no `[ERR]`, `1` otherwise.
+- `--json` prints `{schema: "flutree.doctor/v1", ok, summary: {ok, warn, err}, checks: [{id, title, status, items[]}], fixes[], applied?}`.
+- `--fix` lists the safe actions (remove registry entries whose folder is gone, together with the git metadata of exactly those flutree worktrees, never worktrees you added yourself; a workspace whose root folder is gone while package folders still exist is skipped and the report suggests `flutree complete <ws> --force`), asks for confirmation and applies only those. Without a terminal it needs `--yes` and otherwise exits `2` without changing anything. It never deletes folders or branches.
 
 ## complete
 
@@ -234,6 +259,14 @@ Branch already in use:
 Dirty worktree on complete:
 - Error category: `precondition`
 - Fix: commit or stash changes, or use `--force` deliberately.
+
+Sync failed while creating or attaching (`create` with sync, `add-repo --sync-policy always`, MCP `sync_with_remote`):
+- Error category: `git` (exit code 1, message ending in "fetch failed.") when the remote cannot be reached (network, authentication, unknown host, a path that is not a repository). The message names the repository and the remote; the hint carries git's output.
+- A branch that is absent on a reachable origin is not an error: the worktree is created from the base. A repository with no `origin` remote keeps its previous behavior (the base-sync `git` error).
+- Fix: check the network and credentials, or run without remote sync.
+
+Worktree shows `broken` or `missing`:
+- Run `flutree status <workspace>` to see which worktree and why, and `flutree doctor` for the whole picture. `flutree doctor --fix` removes registry entries whose folder is gone and prunes stale git worktree entries; it never deletes folders or branches.
 
 Registry/persistence issues:
 - Error category: `persistence`
