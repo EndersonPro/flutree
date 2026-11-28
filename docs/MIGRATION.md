@@ -14,6 +14,31 @@ No flag, command, JSON field or MCP argument was removed or renamed. The items
 below change what existing commands report or do, so scripts that depended on the
 old behavior may notice.
 
+### `prune`, `complete` and `doctor` clean up more consistently
+
+- **What changed:** (1) `prune --stale-days 0` is accepted and means "everything is
+  stale"; it used to be rejected with exit code `2` (a negative value still is).
+  (2) `prune` and `complete` remove an entry whose folders are gone whatever its
+  folder layout, like `doctor --fix`; before, a legacy entry not at
+  `<container>/root/<repo>` failed with "Cannot determine worktree container for
+  root completion". A legacy layout whose folder still exists is still refused.
+  (3) A record without `base_branch` is no longer skipped by `doctor` and `prune`:
+  its base is inferred (configured default base, `origin/HEAD`, closest of
+  `develop`, `main`, `master`; `base_inferred: true` marks it), and squash or
+  rebase merges (and branches deleted on origin whose pull request `gh` reports
+  as merged) now count as merged. (4) `prune --json` gains `unregistered`,
+  `summary.unregistered` and per-worktree `base_branch`, `base_inferred`,
+  `base_source`, `merge_method`, `warning`; `doctor --json` items gain `kind`,
+  `base_branch`, `base_inferred`, `merge_method`. Orphan folders are now listed
+  by `prune` too, classified; nothing is removed without `prune
+  --include-unregistered`.
+- **Who is affected:** scripts that relied on `--stale-days 0` failing, on the
+  "Cannot determine worktree container" error, or on `doctor` skipping
+  worktrees without a recorded base; and anything that treats a not-yet-ancestor
+  branch as unmerged (a squash-merged workspace is now a safe `prune` candidate).
+- **What to do:** nothing for most users. Pass `--base <branch>` to force a base,
+  and review the report before `--yes`: more workspaces can be candidates.
+
 ### Statuses are verified, and `broken` exists
 
 - **What changed:** `list`, `status`, `doctor` and the MCP tools `list_worktrees`
