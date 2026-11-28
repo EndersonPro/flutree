@@ -18,6 +18,17 @@ type AddRepoService struct {
 	sdkPref  func() (domain.SDKManager, error)
 	// localBasePolicy reads sync.update_local_base; nil disables the update.
 	localBasePolicy func() (string, error)
+	// resolver layers the project section of the local config between the flags
+	// and the global config.
+	resolver *ConfigResolver
+}
+
+// WithProjectConfig makes the service read the root repository's project
+// section of the local config (package_base, copy_root_files, sdk.manager and
+// sync.update_local_base apply to add-repo).
+func (s *AddRepoService) WithProjectConfig(resolver *ConfigResolver) *AddRepoService {
+	s.resolver = resolver
+	return s
 }
 
 // WithLocalBasePolicy enables the offer to fast-forward the local base branch
@@ -176,14 +187,25 @@ func (s *AddRepoService) Run(input domain.AddRepoInput) (domain.AddRepoResult, e
 		return domain.AddRepoResult{}, err
 	}
 
+	settings := ResolvedSettings{RootFiles: input.RootFiles}
+	if s.resolver != nil {
+		settings, err = s.resolver.ResolveAddRepo(rootRecord.RepoRoot, input)
+		if err != nil {
+			return domain.AddRepoResult{}, err
+		}
+	}
+	filePackageBase := normalizeAssignmentKeys(s.git, selectedRepos, settings.PackageBase)
 	input.PackageBaseBranch = normalizeAssignmentKeys(s.git, selectedRepos, input.PackageBaseBranch)
+	for _, repo := range selectedRepos {
+		markPackageBaseSource(settings.Sources, repo, input.PackageBaseBranch, filePackageBase)
+	}
 	input.PackageBranchSource = normalizeAssignmentKeys(s.git, selectedRepos, input.PackageBranchSource)
 
 	createSvc := NewCreateService(s.git, s.registry, s.prompt)
 	newPlans := []domain.PlannedWorktree{}
 	hasExplicitPackageBase := len(input.PackageBaseBranch) > 0
 	for _, repo := range selectedRepos {
-		branch, base, resolveErr := s.resolvePackageBranching(input, repo, rootBranch, hasExplicitPackageBase)
+		branch, base, resolveErr := s.resolvePackageBranching(input, repo, rootBranch, hasExplicitPackageBase, filePackageBase)
 		if resolveErr != nil {
 			return domain.AddRepoResult{}, resolveErr
 		}
@@ -216,7 +238,7 @@ func (s *AddRepoService) Run(input domain.AddRepoInput) (domain.AddRepoResult, e
 		}
 	}
 
-	rootFilePatterns := mergeRootFilePatterns(input.RootFiles)
+	rootFilePatterns := mergeRootFilePatterns(settings.RootFiles)
 	// Bases fetched during this run, kept per call.
 	var syncedBases []syncedBase
 	for _, plan := range newPlans {
@@ -329,20 +351,34 @@ func (s *AddRepoService) Run(input domain.AddRepoInput) (domain.AddRepoResult, e
 		added = append(added, plan.Repo.Name)
 		targets = append(targets, sdkTarget{repo: plan.Repo.Name, path: plan.Path, sourceRoot: plan.Repo.RepoRoot, owned: ownedFiles(plan.Repo.RepoRoot, rootFilePatterns)})
 	}
-	sdkResults := setupSDKs(s.sdk, s.git, s.sdkPref, targets)
+	sdkPref, basePolicy := s.sdkPref, s.localBasePolicy
+	if settings.SDKManager != "" {
+		manager := settings.SDKManager
+		sdkPref = func() (domain.SDKManager, error) { return manager, nil }
+	}
+	if settings.UpdateLocalBase != "" {
+		policy := settings.UpdateLocalBase
+		basePolicy = func() (string, error) { return policy, nil }
+	}
+	sdkResults := setupSDKs(s.sdk, s.git, sdkPref, targets)
 	// Moving a local branch is the last step, once the worktrees exist: a
 	// failed add-repo never touches it.
-	localBase := updateLocalBases(s.git, s.localBasePolicy, input.ConfirmLocalBaseUpdate, syncedBases)
+	localBase := updateLocalBases(s.git, basePolicy, input.ConfirmLocalBaseUpdate, syncedBases)
+	agentDir, agentDirReason := domain.AgentDirFor(containerPath, rootRecord.Path, true)
 	return domain.AddRepoResult{
 		WorkspaceName:  rootRecord.Name,
 		AddedRepos:     added,
 		OverridePath:   overridePath,
 		SelectedBranch: rootRecord.Branch,
+		ContainerPath:  containerPath,
+		AgentDir:       agentDir,
+		AgentDirReason: agentDirReason,
 		SDKSetup:       sdkResults,
 
 		PackageOverrides: packageOverrideResults,
 		PostCreateDirty:  postCreateDirty(s.git, targets),
 		LocalBaseUpdates: localBase,
+		ConfigSources:    settings.Sources,
 	}, nil
 }
 
@@ -445,7 +481,7 @@ func (s *AddRepoService) resolveSyncPolicy(input domain.AddRepoInput) (bool, err
 	}
 }
 
-func (s *AddRepoService) resolvePackageBranching(input domain.AddRepoInput, repo domain.DiscoveredFlutterRepo, rootBranch string, hasExplicitPackageBase bool) (string, string, error) {
+func (s *AddRepoService) resolvePackageBranching(input domain.AddRepoInput, repo domain.DiscoveredFlutterRepo, rootBranch string, hasExplicitPackageBase bool, filePackageBase map[string]string) (string, string, error) {
 	branch := strings.TrimSpace(input.PackageBranchSource[repo.Name])
 	if branch == "" {
 		branch = strings.TrimSpace(input.PackageBranchSource[repo.RepoRoot])
@@ -465,6 +501,12 @@ func (s *AddRepoService) resolvePackageBranching(input domain.AddRepoInput, repo
 	base := strings.TrimSpace(input.PackageBaseBranch[repo.Name])
 	if base == "" {
 		base = strings.TrimSpace(input.PackageBaseBranch[repo.RepoRoot])
+	}
+	if base == "" {
+		// An explicit value wins; then the project's package_base.
+		if fromFile, ok := lookupPackageBase(filePackageBase, repo); ok {
+			base = strings.TrimSpace(fromFile)
+		}
 	}
 	if base == "" {
 		switch {

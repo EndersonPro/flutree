@@ -106,7 +106,7 @@ func (f *fakePrompt) AskText(message, defaultValue string, nonInteractive bool) 
 func managedPaths(t *testing.T, name string) (container, rootPath, packagePath string) {
 	t.Helper()
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setTestHome(t, home)
 	container = filepath.Join(destinationRoot(), normalizeWorktreeName(name))
 	rootPath = filepath.Join(container, "root", "root-app")
 	packagePath = filepath.Join(container, "packages", "core")
@@ -264,7 +264,7 @@ func TestCompleteExistingPathDoesNotMarkStaleCleanup(t *testing.T) {
 
 func TestCompleteRootRefusesContainerOutsideManagedScope(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setTestHome(t, home)
 
 	g := &fakeGit{}
 	r := &fakeRegistry{records: []domain.RegistryRecord{{
@@ -287,7 +287,7 @@ func TestCompleteRootRefusesContainerOutsideManagedScope(t *testing.T) {
 
 func TestCompleteRootRefusesUnexpectedRootPathLayout(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setTestHome(t, home)
 
 	g := &fakeGit{}
 	r := &fakeRegistry{records: []domain.RegistryRecord{{
@@ -307,7 +307,7 @@ func TestCompleteRootRefusesUnexpectedRootPathLayout(t *testing.T) {
 
 func TestCompleteMarksMissingPathAsStaleCleanup(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setTestHome(t, home)
 
 	missing := filepath.Join(destinationRoot(), "demo", "root", "root-app")
 	g := &fakeGit{}
@@ -433,22 +433,27 @@ func TestListGlobalScopeIgnoresCurrentRepoFilter(t *testing.T) {
 }
 
 func TestListGlobalAllIncludesUnmanagedAcrossRegisteredRepos(t *testing.T) {
+	// Native paths: filepath.Clean (used by the service) rewrites "/tmp/x" on Windows.
+	base := t.TempDir()
+	repoA := filepath.Join(base, "repo-a")
+	repoB := filepath.Join(base, "repo-b")
+	wt := func(name string) string { return filepath.Join(base, "wt", name) }
 	g := &fakeGit{
-		currentRepo: "/tmp/repo-a",
+		currentRepo: repoA,
 		worktrees: map[string][]domain.GitWorktreeEntry{
-			"/tmp/repo-a": {
-				{Path: "/tmp/wt/a", Branch: "feature/a"},
-				{Path: "/tmp/wt/a-unmanaged", Branch: "feature/unmanaged-a"},
+			repoA: {
+				{Path: wt("a"), Branch: "feature/a"},
+				{Path: wt("a-unmanaged"), Branch: "feature/unmanaged-a"},
 			},
-			"/tmp/repo-b": {
-				{Path: "/tmp/wt/b", Branch: "feature/b"},
-				{Path: "/tmp/wt/b-unmanaged", Branch: "feature/unmanaged-b"},
+			repoB: {
+				{Path: wt("b"), Branch: "feature/b"},
+				{Path: wt("b-unmanaged"), Branch: "feature/unmanaged-b"},
 			},
 		},
 	}
 	r := &fakeRegistry{records: []domain.RegistryRecord{
-		{Name: "a", Branch: "feature/a", Path: "/tmp/wt/a", RepoRoot: "/tmp/repo-a", Status: "active"},
-		{Name: "b", Branch: "feature/b", Path: "/tmp/wt/b", RepoRoot: "/tmp/repo-b", Status: "active"},
+		{Name: "a", Branch: "feature/a", Path: wt("a"), RepoRoot: repoA, Status: "active"},
+		{Name: "b", Branch: "feature/b", Path: wt("b"), RepoRoot: repoB, Status: "active"},
 	}}
 
 	s := NewListService(g, r)
@@ -494,3 +499,11 @@ func (f *fakeGit) RevParseGitDir(string) error { return nil }
 
 func (f *fakeGit) DeleteMergedBranch(string, string) error { return nil }
 func (f *fakeGit) DirtyFileCount(string) (int, error)      { return 0, nil }
+
+// setTestHome points the user home directory at dir on every OS:
+// os.UserHomeDir reads HOME on POSIX and USERPROFILE on Windows.
+func setTestHome(t *testing.T, dir string) {
+	t.Helper()
+	t.Setenv("HOME", dir)
+	t.Setenv("USERPROFILE", dir)
+}

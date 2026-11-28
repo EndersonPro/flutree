@@ -48,11 +48,24 @@ go test ./...
 - If a target branch already exists, asks for explicit reuse confirmation (or requires `--reuse-existing-branch` in non-interactive mode).
 - Syncs the configured base branch before any new branch worktree creation.
 
+After `flutree create` succeeds
+- The output says where the workspace is (`Location`) and `Open your agent from`: the workspace folder when it has packages, the root worktree when it is root-only. `--json` adds `container_path`, `agent_dir` and `agent_dir_reason` (`next_step` is unchanged). `add-repo` reports the same fields.
+
 `flutree add-repo WORKSPACE [OPTIONS]`
 - Attaches additional repositories to an existing managed workspace.
 - In interactive mode, missing branch/base values can be entered per attached repo.
 - In non-interactive mode, the command never prompts and uses deterministic defaults (`source=<workspace branch>`, `base=main`) unless explicit overrides are provided.
 - `--sync-policy auto|always|never` controls pre-create remote sync behavior for attached repos.
+
+Project config (per root repository, local)
+- Per-project defaults are stored in your local flutree config, never in the repository: `flutree config set --project <root> <key> <value>` with the keys `packages` (comma-separated), `base_branch`, `package_base.<selector>`, `sdk.manager`, `sync.update_local_base`, `branch_template` (`{name}` placeholder) and `copy_root_files` (comma-separated). A `.flutree.yaml` in a repo is ignored. See the README section "Project config (per root repository)".
+- The MCP tools `set_config`/`get_config` (with `project`), `unset_config` and `list_config` do the same from an agent, with the same validation.
+- `flutree config get <key> --project <root>` prints the effective value and its source; `flutree config list [--project <root>] [--json]` lists what is set; `flutree config unset --project <root> [<key>]` removes a key or the whole section.
+- Precedence: explicit CLI flags > project section > global config (`flutree config`) > built-in defaults. `create` uses every key; `add-repo` uses `package_base`, `copy_root_files`, `sdk.manager` and `sync.update_local_base`.
+- With a section present the dry plan prints which layer decided each value and `--json` adds `config_sources` and `config_file`. An invalid value exits `2` naming the key.
+
+`flutree verify-remote WORKSPACE [--analyze]`
+- Runs `pub get` (and with `--analyze` the analyzer) in a temporary copy of the root worktree without `pubspec_overrides.yaml`, to see whether the code resolves against the git refs CI will use. See the `verify-remote` section below.
 
 `flutree config set scope.root PATH` / `flutree config get scope.root`
 - Persists and reads the default discovery scope root.
@@ -241,6 +254,21 @@ Examples:
 ```bash
 flutree pubget auth-fix
 flutree pubget auth-fix --force
+```
+
+## verify-remote
+
+`flutree verify-remote <workspace> [--analyze] [--json]`
+
+- Copies the root worktree's source tree to a temporary directory outside the workspace (without `.git`, `.dart_tool`, `build` and `pubspec_overrides.yaml`), runs `pub get` there with the same tool detection as `pubget` (flutter or dart) and, with `--analyze`, `flutter analyze` / `dart analyze`. The copy is removed always, also on failure and on Ctrl-C.
+- Never modifies the workspace: `git status --porcelain` and every `pubspec_overrides.yaml` are compared before and after and the report says so.
+- Path dependencies that point outside the repository resolve against the copy's location, so they are reported as warnings and not rewritten.
+- Needs the network and git credentials for git dependencies; git terminal prompts are disabled. Network and credential failures are named in the step (`kind`), URL credentials are redacted.
+- Exit `0` when every step passes, `1` otherwise. `--json` prints schema `flutree.verify_remote/v1`.
+
+```bash
+flutree verify-remote auth-fix
+flutree verify-remote auth-fix --analyze --json
 ```
 
 ## Exit and Error Behavior

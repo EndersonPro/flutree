@@ -1,5 +1,7 @@
 //go:build !windows
 
+// Not built on Windows: uses sh fake toolchain scripts and a PTY.
+
 package integration_test
 
 import (
@@ -230,7 +232,7 @@ func TestSideEffectsSDKStepWithoutPinsIsUnchanged(t *testing.T) {
 	}
 	for _, key := range jsonKeys(t, res.stdout) {
 		switch key {
-		case "record", "next_step", "selected_packages", "workspace_path", "package_overrides":
+		case "record", "next_step", "selected_packages", "workspace_path", "package_overrides", "container_path", "agent_dir", "agent_dir_reason":
 		default:
 			t.Fatalf("create without pins must keep its previous output fields, found %q in %s", key, res.stdout)
 		}
@@ -603,7 +605,7 @@ func TestSideEffectsAddRepoWithoutSyncKeepsItsOutputFields(t *testing.T) {
 
 	for _, key := range jsonKeys(t, res.stdout) {
 		switch key {
-		case "workspace_name", "added_repos", "override_path", "selected_branch", "package_overrides":
+		case "workspace_name", "added_repos", "override_path", "selected_branch", "package_overrides", "container_path", "agent_dir", "agent_dir_reason":
 		default:
 			t.Fatalf("add-repo without sync or pins must keep its previous fields, found %q in %s", key, res.stdout)
 		}

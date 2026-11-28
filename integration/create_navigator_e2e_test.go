@@ -1,5 +1,7 @@
 //go:build !windows
 
+// Not built on Windows: uses a PTY and symlinks.
+
 package integration_test
 
 import (

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/EndersonPro/flutree/internal/infra/fsutil"
 	"github.com/tidwall/jsonc"
 )
 
@@ -124,7 +125,7 @@ func atomicWrite(path string, data []byte, perm os.FileMode) error {
 		return fmt.Errorf("close temp file: %w", err)
 	}
 
-	if err := os.Rename(tmpPath, path); err != nil {
+	if err := fsutil.ReplaceFile(tmpPath, path); err != nil {
 		cleanup()
 		return fmt.Errorf("rename temp file: %w", err)
 	}

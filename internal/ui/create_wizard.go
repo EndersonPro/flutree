@@ -36,9 +36,24 @@ type CreateWizardInput struct {
 	Inspect func(path string) (domain.DiscoveredFlutterRepo, bool)
 	// BaseBranchExists checks a package base branch exists in a repository.
 	BaseBranchExists func(repoRoot, branch string) bool
+	// ProjectDefaults, when set, returns the project-config defaults of the root
+	// repository the user picked (empty when the repo has no such file). It is
+	// called once per chosen root, with the current workspace name; only values
+	// the file decided may be returned, so explicit flags are never replaced.
+	ProjectDefaults func(root domain.DiscoveredFlutterRepo, name string) WizardProjectDefaults
 	// ScanInitial makes the wizard discover Scope itself (showing "Scanning")
 	// when it is started without repositories.
 	ScanInitial bool
+}
+
+// WizardProjectDefaults are the wizard defaults a root's project section decides.
+type WizardProjectDefaults struct {
+	Branch     string
+	BaseBranch string
+	// Packages are selectors to preselect on the packages step.
+	Packages []string
+	// PackageBase maps a package selector to its base branch.
+	PackageBase map[string]string
 }
 
 type CreateWizardResult struct {
@@ -152,6 +167,9 @@ type createWizardModel struct {
 	initCmd     tea.Cmd
 	initRoot    string
 	initPkgs    []string
+
+	projectDefaults  func(root domain.DiscoveredFlutterRepo, name string) WizardProjectDefaults
+	projectAppliedTo string
 
 	branchFieldIndex int
 	selectedPackages []domain.DiscoveredFlutterRepo
@@ -326,6 +344,7 @@ func newCreateWizardModel(input CreateWizardInput, repos []domain.DiscoveredFlut
 		baseExists:        input.BaseBranchExists,
 		initRoot:          input.RootSelector,
 		initPkgs:          input.PackageSelectors,
+		projectDefaults:   input.ProjectDefaults,
 	}
 	if len(orderedRepos) == 0 {
 		if input.ScanInitial && input.Discover != nil {
@@ -1107,6 +1126,7 @@ func (m *createWizardModel) openAddPackages() {
 // branches step when packages are skipped).
 func (m *createWizardModel) advanceFromRoot() {
 	m.errMsg = ""
+	defaults := m.projectDefaultsForRoot()
 	if m.noPackage {
 		m.selectedPackages = nil
 		m.pkgBaseBranch = map[string]string{}
@@ -1114,8 +1134,43 @@ func (m *createWizardModel) advanceFromRoot() {
 		m.prepareBranchFieldInput()
 		return
 	}
-	m.refreshPackageCandidates(m.selectedPackageSelectors())
+	preselected := m.selectedPackageSelectors()
+	if len(defaults.Packages) > 0 {
+		preselected = defaults.Packages
+	}
+	m.refreshPackageCandidates(preselected)
+	for _, repo := range m.packageCandidates {
+		for selector, branch := range defaults.PackageBase {
+			if _, set := m.pkgBaseBranch[repo.Name]; !set && matchesSelector(repo, selector) {
+				m.pkgBaseBranch[repo.Name] = branch
+			}
+		}
+	}
 	m.step = stepPackages
+}
+
+// projectDefaultsForRoot applies the root repo's project-config defaults to the
+// branch fields, once per chosen root, and returns them for the package step.
+func (m *createWizardModel) projectDefaultsForRoot() WizardProjectDefaults {
+	if m.projectDefaults == nil || m.rootIndex >= len(m.repos) {
+		return WizardProjectDefaults{}
+	}
+	root := m.repos[m.rootIndex]
+	if m.projectAppliedTo == root.RepoRoot {
+		return WizardProjectDefaults{}
+	}
+	m.projectAppliedTo = root.RepoRoot
+	defaults := m.projectDefaults(root, m.name)
+	if defaults.Branch != "" {
+		m.branch = defaults.Branch
+	}
+	if defaults.BaseBranch != "" {
+		m.baseBranch = defaults.BaseBranch
+	}
+	if m.pkgBaseBranch == nil {
+		m.pkgBaseBranch = map[string]string{}
+	}
+	return defaults
 }
 
 func (m createWizardModel) updateScope(msg tea.KeyMsg) (tea.Model, tea.Cmd) {

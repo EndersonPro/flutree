@@ -1,5 +1,3 @@
-//go:build !windows
-
 package integration_test
 
 import (
@@ -8,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -22,6 +21,14 @@ var cliBuild struct {
 }
 
 func TestMain(m *testing.M) {
+	if runtime.GOOS != "windows" {
+		// macOS temp dirs live behind a symlink (/var -> /private/var), so paths
+		// built from t.TempDir() differ from the resolved paths git and flutree
+		// report. Pointing TMPDIR at the resolved directory keeps both equal.
+		if resolved, err := filepath.EvalSymlinks(os.TempDir()); err == nil {
+			_ = os.Setenv("TMPDIR", resolved)
+		}
+	}
 	dir, err := os.MkdirTemp("", "flutree-e2e-bin-")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "create e2e build dir:", err)

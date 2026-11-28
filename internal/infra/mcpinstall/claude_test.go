@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/EndersonPro/flutree/internal/infra/mcpinstall"
@@ -220,6 +221,9 @@ func TestClaudeMerger_Merge_EmptyFile_FreshStart(t *testing.T) {
 // config file has restrictive permissions (e.g. 0o600), those permissions are
 // preserved after the merge write — tokens must not be exposed by a perm downgrade.
 func TestClaudeMerger_Merge_PreservesPermissions(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows has no POSIX permission bits: os.Stat always reports 0666/0444, so 0600 cannot be asserted")
+	}
 	dir := t.TempDir()
 	path := filepath.Join(dir, ".claude.json")
 

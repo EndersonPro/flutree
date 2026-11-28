@@ -28,9 +28,15 @@ RECOMMENDED FLOW
 5. Show the plan to the user and get an explicit yes.
 6. Create: create_workspace with the same arguments plus confirm=true. Without confirm=true nothing is created and the plan is returned again.
 7. Verify and prepare: workspace_status(name) for paths, branches, dirty state and overrides; pubget(name) to run pub get (packages first, then root).
+7b. TELL THE USER WHERE IT IS: after create_workspace (and add_repo) always end by telling the user where the workspace lives (result.container_path) and the exact directory to open the coding agent from (result.agent_dir; agent_dir_reason says why). agent_dir is the workspace folder when it has packages (so the agent sees root/ and packages/) and the root worktree when it is root-only. next_step (cd <root worktree>) is unchanged and is not the agent directory for a workspace with packages. plan_create already shows agent_dir.
 8. Later: add_repo adds repositories to an existing workspace; complete_worktree(name) removes the worktrees (the local branches stay; delete_merged_branches=true also deletes the ones merged into origin/<base> with git branch -d).
 9. Cleanup: prune reports the workspaces that are merged, broken, missing or stale, with size, age and what removal would lose (read-only). prune(apply=true) removes the safe ones, plus any the user names in select, only after the user confirms (it always asks when the client can elicit; otherwise confirm=true after you asked). It never deletes branches.
 10. Health: doctor reports registry vs disk, broken or prunable worktrees, missing source clones, merged branches, dirty worktrees, disk size and the MCP binary. It is read-only; doctor(fix=true) lists the safe repairs (drop registry entries whose folder is gone, removes the git worktree metadata of flutree worktrees whose folder is gone) and applies them only after the user confirms.
+11. Remote check: verify_remote(name, analyze?) copies the root worktree to a temporary folder without pubspec_overrides.yaml and runs pub get (and with analyze=true flutter/dart analyze) there, to see whether the code resolves against the git refs CI will use. It never changes the workspace (the result proves it) but it runs network commands and needs git credentials. ok=false is a normal result: show the failed step's output_tail.
+
+PROJECT CONFIG (local, per root repository)
+- The user may store project defaults for a root repository in their local flutree config (flutree config set --project <root> <key> <value>; nothing is read from the repository): packages, base_branch, package_base.<selector>, branch_template (for example feature/{name}), copy_root_files, sdk.manager and sync.update_local_base. Precedence: explicit tool arguments > project section > global config (get_config) > built-in defaults. plan_create fills what you omit from it, does not ask the user again for what it decides, and reports config_sources ({setting: flag|project|global|default}) plus config_file (the local config file holding the section).
+- You can manage those defaults over MCP, but only when the user asks for it: set_config/get_config accept project=<root repo path> with the per-project keys (get_config returns value and source), unset_config(project, key?) removes one key or the whole section, list_config(project?) lists a project section or, without project, the global settings plus the roots that have a section. Saving the user's answers once (packages, base_branch, package_base.<selector>, branch_template) makes every later workspace for that repo a single create_workspace call with just the name. Offer it after the user answered the same questions twice; never save silently.
 
 ASKING THE USER
 - If the client supports elicitation, plan_create and create_workspace ask the user directly for a missing base_branch, the packages (when you omit the argument) and each package's base branch, and create_workspace, complete_worktree and force=true on pubget ask a yes/no question before acting. A decline or cancel comes back as a normal result with status declined_by_user or cancelled_by_user and user_declined=true: nothing was executed, so do not retry on your own.
@@ -127,6 +133,21 @@ dependency_overrides:
 - Registry: ` + "`~/Documents/worktrees/.worktrees_registry.json`" + `. Package worktrees are
   stored as ` + "`<name>__pkg__<repo>`" + ` records but are folded into their workspace by the tools.
 
+## Project config (local, per root repository)
+
+The user may store project defaults for a root repository in their local flutree config (` + "`flutree config set --project <root> <key> <value>`" + `; nothing is read from the repository): ` + "`packages`" + `, ` + "`base_branch`" + `,
+` + "`package_base.<selector>`" + `, ` + "`branch_template`" + ` (for example ` + "`feature/{name}`" + `), ` + "`copy_root_files`" + `, ` + "`sdk.manager`" + `
+and ` + "`sync.update_local_base`" + `. Precedence: explicit arguments > project section > global config
+(the table below) > built-in defaults. ` + "`plan_create`" + ` and ` + "`create_workspace`" + ` fill what you omit
+from it and report ` + "`config_file`" + ` and ` + "`config_sources`" + ` (` + "`flag`" + `, ` + "`project`" + `, ` + "`global`" + ` or
+` + "`default`" + ` per setting). ` + "`verify_remote`" + ` checks a workspace against its remote refs.
+
+Over MCP, and only when the user asks: ` + "`set_config`" + ` / ` + "`get_config`" + ` take ` + "`project`" + ` (the root repository path) for these keys (` + "`get_config`" + ` returns ` + "`value`" + ` and ` + "`source`" + `), ` + "`unset_config`" + ` removes a key or the whole section and ` + "`list_config`" + ` lists them. Without ` + "`project`" + ` they act on the global config as before.
+
+## Where the workspace is
+
+The result of ` + "`create_workspace`" + ` (and ` + "`add_repo`" + `) has ` + "`container_path`" + ` (the workspace folder with ` + "`root/`" + `, ` + "`packages/`" + ` and the ` + "`.code-workspace`" + ` file), ` + "`agent_dir`" + ` and ` + "`agent_dir_reason`" + `. ` + "`agent_dir`" + ` is the directory to open a coding agent from: the container when the workspace has packages, the root worktree when it is root-only. Always tell the user both after creating. ` + "`next_step`" + ` stays ` + "`cd <root worktree>`" + `.
+
 ## Configuration
 
 | Key | Meaning |
@@ -142,8 +163,8 @@ dependency_overrides:
 2. ` + "`discover_repos`" + ` (scope) then ` + "`inspect_repo`" + ` and ` + "`list_branches`" + ` for candidates.
 3. **Ask the user**: name, root repo, packages, base branch of the root and of each package.
 4. ` + "`plan_create`" + ` (no side effects). Show the plan.
-5. After an explicit yes: ` + "`create_workspace`" + ` with ` + "`confirm: true`" + `.
-6. ` + "`workspace_status`" + ` and ` + "`pubget`" + `. ` + "`doctor`" + ` checks the overall health (read-only unless ` + "`fix: true`" + ` and the user confirms).
+5. After an explicit yes: ` + "`create_workspace`" + ` with ` + "`confirm: true`" + `. Then tell the user where the workspace is (` + "`container_path`" + `) and the directory to open the agent from (` + "`agent_dir`" + `).
+6. ` + "`workspace_status`" + ` and ` + "`pubget`" + `. ` + "`verify_remote`" + ` checks (read-only, but it uses the network) that the workspace resolves without the local overrides, as CI will. ` + "`doctor`" + ` checks the overall health (read-only unless ` + "`fix: true`" + ` and the user confirms).
 7. ` + "`add_repo`" + ` to attach more repositories later.
 8. ` + "`complete_worktree`" + ` when the work is merged: removes the worktrees, keeps the local branches.
 

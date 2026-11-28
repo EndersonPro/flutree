@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"sort"
 	"strings"
@@ -53,8 +54,46 @@ func RenderCreateDryPlan(plan domain.CreateDryPlan) {
 		b.WriteString(uiBodyStyle.Render(filesTable))
 		b.WriteString("\n")
 	}
+	if line := configSourcesLine(plan.ConfigFile, plan.ConfigSources); line != "" {
+		b.WriteString(uiIconStyle.Render("⚙") + uiMutedStyle.Render(line))
+		b.WriteString("\n")
+	}
 	b.WriteString(safetyMsg)
 	fmt.Println(b.String())
+}
+
+// configSourcesLine is the one-line summary of which layer decided each value,
+// shown only when the root repository has a project section in the local config.
+func configSourcesLine(file string, sources domain.ConfigSources) string {
+	if file == "" || len(sources) == 0 {
+		return ""
+	}
+	groups := []struct {
+		source domain.ConfigSource
+		label  string
+	}{
+		{domain.ConfigSourceFlag, "flags"},
+		{domain.ConfigSourceProject, "project config"},
+		{domain.ConfigSourceGlobal, "global config"},
+	}
+	parts := []string{}
+	for _, g := range groups {
+		keys := []string{}
+		for key, source := range sources {
+			if source == g.source {
+				keys = append(keys, key)
+			}
+		}
+		if len(keys) == 0 {
+			continue
+		}
+		sort.Strings(keys)
+		parts = append(parts, g.label+": "+strings.Join(keys, ", "))
+	}
+	if len(parts) == 0 {
+		return "Config " + file + " found; every value is a default."
+	}
+	return "Config decided by " + strings.Join(parts, "; ") + " (" + file + ")."
 }
 
 func RenderCreateSuccess(result domain.CreateResult) {
@@ -70,11 +109,19 @@ func RenderCreateSuccess(result domain.CreateResult) {
 		b.WriteString("\n")
 		b.WriteString(KeyValue("Workspace", result.WorkspacePath))
 	}
+	if result.ContainerPath != "" {
+		b.WriteString("\n")
+		b.WriteString(KeyValue("Location", result.ContainerPath))
+	}
 	writePackageOverrideSummary(&b, result.PackageOverrides)
 	writeSDKSummary(&b, result.SDKSetup)
 	writeLocalBaseSummary(&b, result.LocalBaseUpdates)
 	b.WriteString("\n")
 	b.WriteString(KeyValue("Next", result.NextStep))
+	if result.AgentDir != "" {
+		b.WriteString("\n")
+		b.WriteString(KeyValue("Open your agent from", result.AgentDir))
+	}
 
 	header := uiIconStyle.Render("✅") + uiSuccessHeader.Render("Worktree Created")
 	fmt.Println(header)
@@ -265,9 +312,17 @@ func RenderAddRepoSuccess(result domain.AddRepoResult) {
 	b.WriteString(KeyValue("Added repos", strings.Join(result.AddedRepos, ", ")))
 	b.WriteString("\n")
 	b.WriteString(KeyValue("Override updated", result.OverridePath))
+	if result.ContainerPath != "" {
+		b.WriteString("\n")
+		b.WriteString(KeyValue("Location", result.ContainerPath))
+	}
 	writePackageOverrideSummary(&b, result.PackageOverrides)
 	writeSDKSummary(&b, result.SDKSetup)
 	writeLocalBaseSummary(&b, result.LocalBaseUpdates)
+	if result.AgentDir != "" {
+		b.WriteString("\n")
+		b.WriteString(KeyValue("Open your agent from", result.AgentDir))
+	}
 
 	header := uiIconStyle.Render("✅") + uiSuccessHeader.Render("Repository Attached")
 	fmt.Println(header)
@@ -400,4 +455,59 @@ func aheadBehindCell(wt domain.WorktreeStatus) string {
 		cell += " vs " + wt.ComparedTo
 	}
 	return cell
+}
+
+// RenderVerifyRemote prints the verify-remote report: one block per step with
+// its status and the tail of the tool output, the path-dependency warnings and
+// the proof that the workspace was left untouched.
+func RenderVerifyRemote(w io.Writer, result domain.VerifyRemoteResult) {
+	fmt.Fprintf(w, "verify-remote %s (root: %s)\n", result.Workspace, result.Root)
+	labels := map[string]string{
+		domain.VerifyStatusPassed:  "[OK]  ",
+		domain.VerifyStatusFailed:  "[FAIL]",
+		domain.VerifyStatusSkipped: "[SKIP]",
+	}
+	for _, step := range result.Steps {
+		line := labels[step.Status] + " " + step.Name
+		if step.Command != "" {
+			line += ": " + step.Command
+		}
+		if step.ExitCode != nil && *step.ExitCode != 0 {
+			line += fmt.Sprintf(" (exit %d)", *step.ExitCode)
+		}
+		fmt.Fprintln(w, line)
+		if step.Message != "" {
+			fmt.Fprintf(w, "       %s\n", step.Message)
+		}
+		if step.Status == domain.VerifyStatusFailed && step.OutputTail != "" {
+			prefix := "       | "
+			if step.OutputTruncated {
+				fmt.Fprintf(w, "%s(output truncated to its tail)\n", prefix)
+			}
+			for _, outLine := range strings.Split(step.OutputTail, "\n") {
+				fmt.Fprintf(w, "%s%s\n", prefix, outLine)
+			}
+		}
+	}
+	for _, warning := range result.Warnings {
+		fmt.Fprintf(w, "[WARN] %s\n", warning)
+	}
+	if result.Worktree.Unchanged {
+		fmt.Fprintf(w, "Workspace unchanged: git status and pubspec_overrides.yaml are identical before and after (%d worktree(s) checked).\n", len(result.Worktree.Checked))
+	} else {
+		fmt.Fprintln(w, "[FAIL] Workspace CHANGED while verifying:")
+		for _, diff := range result.Worktree.Differences {
+			fmt.Fprintf(w, "       %s\n", diff)
+		}
+	}
+	if result.TempDirRemoved {
+		fmt.Fprintln(w, "Temporary copy removed.")
+	} else if result.TempDir != "" {
+		fmt.Fprintf(w, "[WARN] Temporary copy NOT removed: %s\n", result.TempDir)
+	}
+	if result.OK {
+		fmt.Fprintln(w, "Result: the workspace resolves without its local overrides.")
+	} else {
+		fmt.Fprintln(w, "Result: FAILED.")
+	}
 }

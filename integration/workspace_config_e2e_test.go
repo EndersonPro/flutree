@@ -1,5 +1,7 @@
 //go:build !windows
 
+// Not built on Windows: drives MCP through mcp_e2e_test.go helpers (not built on Windows).
+
 package integration_test
 
 import (

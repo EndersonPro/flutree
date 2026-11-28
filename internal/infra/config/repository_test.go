@@ -2,6 +2,7 @@ package config
 
 import (
 	"encoding/json"
+	"github.com/EndersonPro/flutree/internal/infra/fsutil"
 	"os"
 	"path/filepath"
 	"strings"
@@ -112,7 +113,8 @@ func TestRepositorySaveUsesAtomicReplaceForReaders(t *testing.T) {
 			case <-stop:
 				return
 			default:
-				b, err := os.ReadFile(path)
+				// flutree reads its own files with fsutil.ReadFile; see read_windows.go.
+				b, err := fsutil.ReadFile(path)
 				if err != nil {
 					errCh <- err
 					return

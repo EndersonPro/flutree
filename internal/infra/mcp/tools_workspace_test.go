@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -179,4 +180,48 @@ func TestBuildServerRegistersInstructionsAndResources(t *testing.T) {
 		t.Error("instructions and guide must describe the recommended flow")
 	}
 	_ = s
+}
+
+func TestCreateWorkspaceResultCarriesAgentDirFromTheService(t *testing.T) {
+	fake := &fakeCreateRunner{result: domain.CreateResult{ContainerPath: "/w/x", AgentDir: "/w/x", AgentDirReason: "r", NextStep: "cd /w/x/root/app"}}
+	svc := MCPServices{Create: fake, Config: &fakeConfigRunner{}}
+	res, err := makeCreateWorkspaceHandler(svc)(context.Background(), makeRequest(map[string]any{
+		"name": "x", "root_repo": "/r/app", "base_branch": "main", "confirm": true, "scope": "/r",
+	}))
+	if err != nil || res.IsError {
+		t.Fatalf("create_workspace failed: %v %v", err, res)
+	}
+	var out struct {
+		Result map[string]any `json:"result"`
+	}
+	_ = json.Unmarshal([]byte(extractTextContent(t, res.Content)), &out)
+	if out.Result["agent_dir"] != "/w/x" || out.Result["container_path"] != "/w/x" || out.Result["agent_dir_reason"] != "r" || out.Result["next_step"] != "cd /w/x/root/app" {
+		t.Errorf("result = %v", out.Result)
+	}
+}
+
+// hasPackageBase backs both the create pre-validation and the elicitation form:
+// project keys (relative, name, absolute) and explicit keys all match the
+// package by repository identity.
+func TestHasPackageBase_MatchesByRepositoryIdentity(t *testing.T) {
+	svc := MCPServices{}
+	// Absolute for the current OS (drive letter on Windows), as real repo roots are.
+	abs := func(p string) string { a, _ := filepath.Abs(filepath.FromSlash(p)); return a }
+	codeRoot, codeCore, codeOther := abs("/code/app"), abs("/code/core"), abs("/code/other")
+	project := &domain.ProjectConfig{}
+	project.PackageBase = map[string]string{"../core": "develop"}
+	if !hasPackageBase(svc, "", nil, project, codeRoot, codeCore) {
+		t.Error("a project-relative key must match the package passed as an absolute path")
+	}
+	if hasPackageBase(svc, "", nil, project, codeRoot, codeOther) {
+		t.Error("another repository must not match")
+	}
+	byName := &domain.ProjectConfig{}
+	byName.PackageBase = map[string]string{"core": "develop"}
+	if !hasPackageBase(svc, "", nil, byName, codeRoot, codeCore) {
+		t.Error("a folder-name key must match")
+	}
+	if !hasPackageBase(svc, "", map[string]string{codeCore: "main"}, nil, "", codeCore+string(filepath.Separator)) {
+		t.Error("an explicit absolute key must match the cleaned path")
+	}
 }

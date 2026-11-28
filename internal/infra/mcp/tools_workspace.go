@@ -126,19 +126,19 @@ func createToolOptions() []mcplib.ToolOption {
 	return []mcplib.ToolOption{
 		mcplib.WithString("name", mcplib.Required(), mcplib.Description("Name of the new workspace. Lowercased and slugified for the folder name; the default branch is feature/<name>. It must not already exist (see list_worktrees).")),
 		mcplib.WithString("root_repo", mcplib.Required(), mcplib.Description("The root repository: a folder name or package name found by discover_repos, or a path (absolute, ~ or relative to the server's working directory), which may lie outside scope.")),
-		mcplib.WithString("base_branch", mcplib.Required(), mcplib.Description("Branch (or tag/commit) the ROOT worktree starts from, for example 'main' or 'develop'. Ask the user; do not guess. Use list_branches to offer choices.")),
-		mcplib.WithArray("packages", mcplib.Description("Package repositories to create worktrees for; same selector forms as root_repo. Empty or omitted creates a root-only workspace. Every entry needs a package_base entry."), mcplib.WithStringItems()),
-		mcplib.WithObject("package_base", mcplib.Description("Base branch per package, {\"<package folder name or repo path>\": \"<branch>\"}. Required for every entry of packages. Ask the user; the branch must exist locally or as origin/<branch>.")),
+		mcplib.WithString("base_branch", mcplib.Description("Branch (or tag/commit) the ROOT worktree starts from, for example 'main' or 'develop'. Ask the user; do not guess. Use list_branches to offer choices. Required unless the root repository's project config (flutree config set --project) sets base_branch; an explicit value always wins over it.")),
+		mcplib.WithArray("packages", mcplib.Description("Package repositories to create worktrees for; same selector forms as root_repo. Empty creates a root-only workspace; omitted uses the packages of the root repository's project config, or none. Every entry needs a package_base entry (a package_base of the project config counts)."), mcplib.WithStringItems()),
+		mcplib.WithObject("package_base", mcplib.Description("Base branch per package, {\"<package folder name or repo path>\": \"<branch>\"}. Required for every entry of packages unless the root repository's project config has a package_base for it. Ask the user; the branch must exist locally or as origin/<branch>.")),
 		mcplib.WithString("scope", mcplib.Description("Folder searched for repositories when root_repo or packages are names. Defaults to the configured scope.root. Not needed when every selector is a path.")),
-		mcplib.WithString("branch", mcplib.Description("Name of the new branch created in every worktree. Defaults to feature/<name>.")),
+		mcplib.WithString("branch", mcplib.Description("Name of the new branch created in every worktree. Defaults to the project config's branch_template, else feature/<name>.")),
 		mcplib.WithBoolean("generate_workspace", mcplib.Description("Write a VSCode <name>.code-workspace file. Defaults to the workspace.generate config (true unless changed).")),
-		mcplib.WithArray("copy_root_files", mcplib.Description("Extra file patterns to copy from each source repo into its worktree. .env and .env.* are always copied."), mcplib.WithStringItems()),
+		mcplib.WithArray("copy_root_files", mcplib.Description("Extra file patterns to copy from each source repo into its worktree. .env and .env.* are always copied. Overrides the project config's copy_root_files; pass [] to copy only the always-copied patterns even when the project config lists more. Omit it to use the project config."), mcplib.WithStringItems()),
 	}
 }
 
 func buildPlanCreateTool() mcplib.Tool {
 	opts := append([]mcplib.ToolOption{
-		mcplib.WithDescription("Dry-run a workspace creation. Use it AFTER asking the user for the name, root repo, packages and base branches, and BEFORE create_workspace. It validates everything (selectors, that every base branch exists, that the target folder is free) and returns the exact plan without creating any directory, branch or registry entry: root and package worktree paths, branches and base branches, the full pubspec_overrides.yaml content of the root and of each package worktree that needs one (package_overrides), and the workspace file. Show the plan to the user and wait for an explicit yes. Returns {name, container_path, root, packages[], override_path, override_content, package_overrides[], workspace_file, workspace_folders, copy_root_files}."),
+		mcplib.WithDescription("Dry-run a workspace creation. Use it AFTER asking the user for the name, root repo, packages and base branches, and BEFORE create_workspace. It validates everything (selectors, that every base branch exists, that the target folder is free) and returns the exact plan without creating any directory, branch or registry entry: root and package worktree paths, branches and base branches, the full pubspec_overrides.yaml content of the root and of each package worktree that needs one (package_overrides), and the workspace file. Show the plan to the user and wait for an explicit yes. If the root repository has a project section in the user's local flutree config (set with `flutree config set --project <root> <key> <value>`: packages, base_branch, package_base.<selector>, branch_template, copy_root_files, sdk.manager, sync.update_local_base) it fills every value you did not pass; explicit arguments win, and the project section wins over the global config. Returns {name, container_path, agent_dir (the directory the agent should be opened from once the workspace exists), root, packages[], override_path, override_content, package_overrides[], workspace_file, workspace_folders, copy_root_files, config_file, config_sources{setting: flag|project|global|default}} (the last two only when the root has a project section)."),
 		mcplib.WithReadOnlyHintAnnotation(true), mcplib.WithDestructiveHintAnnotation(false),
 	}, createToolOptions()...)
 	return mcplib.NewTool("plan_create", opts...)
@@ -146,7 +146,7 @@ func buildPlanCreateTool() mcplib.Tool {
 
 func buildCreateWorkspaceTool() mcplib.Tool {
 	opts := append([]mcplib.ToolOption{
-		mcplib.WithDescription("Create a workspace: git worktrees for the root and every package on a new branch, the generated pubspec_overrides.yaml (git-excluded), the registry entry, the optional .code-workspace file and fvm/puro SDK setup. Takes the same arguments as plan_create plus confirm. It creates NOTHING unless confirm=true: without it the result is {created:false, status:\"confirmation_required\", plan} so you can show the plan. Set confirm=true only after the user explicitly approved that plan. Preferred over the legacy create_worktree. On success returns {created:true, status:\"created\", result:{record, selected_packages, workspace_path, sdk_setup[], next_step}, plan}; then call workspace_status and pubget. If creation fails midway flutree rolls back what it made."),
+		mcplib.WithDescription("Create a workspace: git worktrees for the root and every package on a new branch, the generated pubspec_overrides.yaml (git-excluded), the registry entry, the optional .code-workspace file and fvm/puro SDK setup. Takes the same arguments as plan_create plus confirm. It creates NOTHING unless confirm=true: without it the result is {created:false, status:\"confirmation_required\", plan} so you can show the plan. Set confirm=true only after the user explicitly approved that plan. Preferred over the legacy create_worktree. On success returns {created:true, status:\"created\", result:{record, selected_packages, workspace_path, container_path, agent_dir, agent_dir_reason, sdk_setup[], next_step}, plan}; then call workspace_status and pubget. AFTER creating, tell the user where the workspace is (container_path) and the exact directory to open the coding agent from (agent_dir: the workspace folder when it has packages, the root worktree when it is root-only); never make them guess. If creation fails midway flutree rolls back what it made."),
 		mcplib.WithDestructiveHintAnnotation(false),
 	}, createToolOptions()...)
 	opts = append(opts,
@@ -159,8 +159,10 @@ func buildCreateWorkspaceTool() mcplib.Tool {
 
 // planView is the JSON shape of a dry plan.
 type planView struct {
-	Name            string        `json:"name"`
-	ContainerPath   string        `json:"container_path"`
+	Name          string `json:"name"`
+	ContainerPath string `json:"container_path"`
+	// AgentDir is the directory to open a coding agent from once created.
+	AgentDir        string        `json:"agent_dir"`
 	Root            plannedView   `json:"root"`
 	Packages        []plannedView `json:"packages"`
 	OverridePath    string        `json:"override_path,omitempty"`
@@ -173,6 +175,10 @@ type planView struct {
 	WorkspaceFolders []string                     `json:"workspace_folders,omitempty"`
 	CopyRootFiles    []string                     `json:"copy_root_files"`
 	Notes            []string                     `json:"notes,omitempty"`
+	// ConfigFile and ConfigSources are present only when the root repository
+	// has a project section in the local config; the sources say which layer decided each value.
+	ConfigFile    string               `json:"config_file,omitempty"`
+	ConfigSources domain.ConfigSources `json:"config_sources,omitempty"`
 }
 
 type plannedView struct {
@@ -198,9 +204,11 @@ func toPlannedView(p domain.PlannedWorktree) plannedView {
 }
 
 func toPlanView(plan domain.CreateDryPlan) planView {
+	agentDir, _ := domain.AgentDirFor(plan.ContainerPath, plan.Root.Path, len(plan.Packages) > 0)
 	view := planView{
 		Name:             plan.NormalizedName,
 		ContainerPath:    plan.ContainerPath,
+		AgentDir:         agentDir,
 		Root:             toPlannedView(plan.Root),
 		Packages:         make([]plannedView, 0, len(plan.Packages)),
 		OverridePath:     plan.OverridePath,
@@ -209,6 +217,8 @@ func toPlanView(plan domain.CreateDryPlan) planView {
 		WorkspaceFile:    plan.WorkspacePath,
 		WorkspaceFolders: plan.WorkspaceFolders,
 		CopyRootFiles:    plan.RootFiles,
+		ConfigFile:       plan.ConfigFile,
+		ConfigSources:    plan.ConfigSources,
 	}
 	for _, pkg := range plan.Packages {
 		view.Packages = append(view.Packages, toPlannedView(pkg))
@@ -232,27 +242,32 @@ func buildCreateInput(svc MCPServices, req mcplib.CallToolRequest) (domain.Creat
 	if rootRepo == "" {
 		return domain.CreateInput{}, missingArg("root_repo", "Ask the user which repository is the root; discover_repos lists candidates.")
 	}
-	baseBranch := strings.TrimSpace(req.GetString("base_branch", ""))
-	if baseBranch == "" {
-		return domain.CreateInput{}, missingArg("base_branch", "Ask the user which branch the root worktree starts from; list_branches lists candidates.")
-	}
-
-	packages := req.GetStringSlice("packages", nil)
-	packageBase := getStringMap(req, "package_base")
-	for _, pkg := range packages {
-		if !hasPackageBase(packageBase, pkg) {
-			return domain.CreateInput{}, inputError(
-				"Missing base branch for package '"+pkg+"'.",
-				"Ask the user for the base branch of '"+pkg+"' and pass it in package_base as {\""+filepath.Base(pkg)+"\": \"<branch>\"}.")
-		}
-	}
-
 	scope := strings.TrimSpace(req.GetString("scope", ""))
 	if scope == "" {
 		if configured, err := svc.Config.Get("scope.root"); err == nil {
 			scope = strings.TrimSpace(configured)
 		}
 	}
+	// The root repository's project section fills what the agent did not pass.
+	project, rootPath := projectConfigFor(svc, scope, rootRepo)
+
+	baseBranch := strings.TrimSpace(req.GetString("base_branch", ""))
+	if baseBranch == "" && (project == nil || project.BaseBranch == "") {
+		return domain.CreateInput{}, missingArg("base_branch", "Ask the user which branch the root worktree starts from; list_branches lists candidates.")
+	}
+
+	_, packagesGiven := req.GetArguments()["packages"]
+	_, rootFilesGiven := req.GetArguments()["copy_root_files"]
+	packages := req.GetStringSlice("packages", nil)
+	packageBase := getStringMap(req, "package_base")
+	for _, pkg := range packages {
+		if !hasPackageBase(svc, scope, packageBase, project, rootPath, pkg) {
+			return domain.CreateInput{}, inputError(
+				"Missing base branch for package '"+pkg+"'.",
+				"Ask the user for the base branch of '"+pkg+"' and pass it in package_base as {\""+filepath.Base(pkg)+"\": \"<branch>\"}.")
+		}
+	}
+
 	if scope == "" && !allPathSelectors(append([]string{rootRepo}, packages...)) {
 		return domain.CreateInput{}, inputError(
 			"Missing required argument: scope.",
@@ -267,30 +282,63 @@ func buildCreateInput(svc MCPServices, req mcplib.CallToolRequest) (domain.Creat
 	}
 
 	return domain.CreateInput{
-		Name:              name,
-		Branch:            req.GetString("branch", ""),
-		BaseBranch:        baseBranch,
-		ExecutionScope:    scope,
-		RootSelector:      rootRepo,
-		NoPackage:         len(packages) == 0,
+		Name:           name,
+		Branch:         req.GetString("branch", ""),
+		BaseBranch:     baseBranch,
+		ExecutionScope: scope,
+		RootSelector:   rootRepo,
+		// Omitted packages fall back to the project file; an empty list is an
+		// explicit root-only workspace.
+		NoPackage:         len(packages) == 0 && (packagesGiven || project == nil || len(project.Packages) == 0),
 		PackageSelectors:  packages,
 		PackageBaseBranch: packageBase,
 		RootFiles:         req.GetStringSlice("copy_root_files", nil),
+		RootFilesGiven:    rootFilesGiven,
 		GenerateWorkspace: generate,
 		Yes:               true,
 		NonInteractive:    true,
+		// An agent must ask the user for a missing base, never default it.
+		RequirePackageBase: true,
 	}, nil
 }
 
-// hasPackageBase reports whether packageBase has an entry for selector, by the
-// selector itself or by the folder name it ends with.
-func hasPackageBase(packageBase map[string]string, selector string) bool {
-	sel := strings.TrimSpace(selector)
-	if _, ok := packageBase[sel]; ok {
+// projectConfigFor returns the project section of the local config for the
+// root repository and the root's path, or nil when there is none (or the root
+// cannot be located cheaply). An invalid section is reported by BuildDryPlan,
+// not here.
+func projectConfigFor(svc MCPServices, scope, rootRepo string) (*domain.ProjectConfig, string) {
+	if svc.Project == nil {
+		return nil, ""
+	}
+	path := resolveRepoPath(svc, scope, rootRepo)
+	if path == "" {
+		return nil, ""
+	}
+	project, err := svc.Project.LoadProjectConfig(path)
+	if err != nil {
+		return nil, ""
+	}
+	return project, path
+}
+
+// hasPackageBase reports whether the package named by selector already has a base
+// branch, either in the explicit package_base argument or in the root's project
+// section. Both sides are matched by repository identity (the same matching the
+// application resolver uses): folder name, package name or repository root,
+// with project keys resolved relative to the root repository.
+func hasPackageBase(svc MCPServices, scope string, explicit map[string]string, project *domain.ProjectConfig, rootPath, selector string) bool {
+	repo := resolveRepo(svc, scope, selector)
+	if _, ok := explicit[strings.TrimSpace(selector)]; ok {
 		return true
 	}
-	_, ok := packageBase[filepath.Base(filepath.Clean(sel))]
-	return ok
+	if _, ok := domain.LookupPackageBase(explicit, repo); ok {
+		return true
+	}
+	if project != nil {
+		_, ok := domain.LookupPackageBase(project.ResolvedPackageBase(rootPath), repo)
+		return ok
+	}
+	return false
 }
 
 // allPathSelectors reports whether every selector is a path (so no discovery
@@ -298,7 +346,7 @@ func hasPackageBase(packageBase map[string]string, selector string) bool {
 func allPathSelectors(selectors []string) bool {
 	for _, sel := range selectors {
 		sel = strings.TrimSpace(sel)
-		if !(strings.HasPrefix(sel, "~") || strings.HasPrefix(sel, ".") || strings.ContainsRune(sel, filepath.Separator)) {
+		if !(domain.LooksLikePath(sel) || filepath.IsAbs(sel)) {
 			return false
 		}
 	}

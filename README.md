@@ -64,7 +64,7 @@ Install and set up flutree (https://github.com/EndersonPro/flutree) for me:
 
 ## Features
 
-- **AI-native (MCP)**: a built-in MCP server (`flutree mcp serve`) with 17 tools, resources and prompts. The agent discovers your repos, plans a workspace, asks you for the missing decisions and creates it only after you confirm.
+- **AI-native (MCP)**: a built-in MCP server (`flutree mcp serve`) with 20 tools, resources and prompts. The agent discovers your repos, plans a workspace, asks you for the missing decisions and creates it only after you confirm.
 - **Interactive create**: a wizard that works from any directory, with a folder navigator, filter-as-you-type lists and a dry plan before anything is written.
 - **Overrides and dependency graph**: a `pubspec_overrides.yaml` in the root worktree and in every package worktree that depends on other selected packages. They keep the overrides already in your `pubspec.yaml` and resolve the whole dependency graph from the selected worktrees.
 - **Multi-repo workspaces**: root and package worktrees grouped in one folder, with an optional VSCode `.code-workspace`.
@@ -278,7 +278,7 @@ Detection never makes network calls: a client counts as present when its binary 
 
 ### What the agent gets
 
-**Tools (16).** All paths in results are absolute.
+**Tools (20).** All paths in results are absolute.
 
 | Tool | Use it to |
 |------|-----------|
@@ -286,7 +286,7 @@ Detection never makes network calls: a client counts as present when its binary 
 | `inspect_repo` | Describe one repository: branches, SDK pin, path dependencies. |
 | `list_branches` | List local and `origin/*` branches of a repository, to propose base branches. |
 | `plan_create` | Dry-run a workspace: validates everything and returns the plan, changes nothing. |
-| `create_workspace` | Create the workspace after the plan; needs `confirm=true` or the user's confirmation. |
+| `create_workspace` | Create the workspace after the plan; needs `confirm=true` or the user's confirmation. The result says where it is (`container_path`) and the directory to open the agent from (`agent_dir`, with `agent_dir_reason`); the agent must tell you both. |
 | `workspace_status` | Read one workspace: validated status, branches, dirty state, ahead/behind (against `origin/<base>` when it exists), overrides. |
 | `list_worktrees` | List registered workspaces with their validated status (`show_all`, `global_scope`). |
 | `doctor` | Diagnose the state (registry vs disk, broken/prunable worktrees, missing source clones, merged branches, dirty worktrees, disk size, MCP binary). Read-only; `fix=true` applies the safe repairs after confirmation. |
@@ -295,9 +295,12 @@ Detection never makes network calls: a client counts as present when its binary 
 | `complete_worktree` | Remove a workspace's worktrees (branches stay unless `delete_merged_branches=true`, which deletes the merged ones with `git branch -d`). Always asks the user first. |
 | `prune` | Report the workspaces that are merged, broken, missing or stale, with size, age and what removal would lose. Read-only; `apply=true` removes the safe ones (plus any named in `select`) after confirmation. Branches are never deleted. |
 | `pubget` | Run `pub get` across the packages of a workspace. |
+| `verify_remote` | Check that a workspace resolves (and with `analyze=true` compiles) without its local overrides, in a temporary copy. Read-only for the workspace, but it runs network commands and needs git credentials. |
 | `clean_worktree` | Clean the managed worktree that contains the server's working directory. |
-| `get_config` | Read `scope.root`, `workspace.generate`, `sdk.manager`, `cleanup.stale_days` or `sync.update_local_base`. |
-| `set_config` | Write one of those config keys. |
+| `get_config` | Read `scope.root`, `workspace.generate`, `sdk.manager`, `cleanup.stale_days` or `sync.update_local_base`. With `project` (a root repository path) it also reads the per-project keys and returns the value with its `source`. |
+| `set_config` | Write one of those config keys; with `project` it saves a per-project default in your local config (same validation as `flutree config set --project`). Only when you ask. |
+| `unset_config` | Remove a per-project key, or the whole project section when `key` is omitted (`project` required). |
+| `list_config` | List the global settings and the roots that have a project section, or with `project` the values of that section. |
 | `get_version` | Return the flutree binary version. |
 
 **Resources.** `flutree://guide` (usage guide), `flutree://workspaces` (all workspaces), `flutree://workspace/{name}` (status of one workspace) and `flutree://config` (effective configuration).
@@ -420,6 +423,8 @@ flutree create feature-login
 flutree create feature-login --scope ~/code --root-repo app --package core --non-interactive --yes
 ```
 
+When it succeeds, `create` prints where the workspace is (`Location`) and `Open your agent from`: the workspace folder when it has packages (so the agent sees `root/` and `packages/`), the root worktree when it is root-only. `--json` adds `container_path`, `agent_dir` and `agent_dir_reason` (`next_step` is unchanged); `add-repo` reports the same fields.
+
 If `create` fails, the branches it created are deleted again; pre-existing branches are never touched. If the scope you picked in the navigator differs from `scope.root`, the review step offers to save it as the default (`s` toggles, on by default).
 
 ### add-repo
@@ -451,9 +456,13 @@ flutree add-repo feature-login --repo core --sync-policy never --non-interactive
 Manages persisted configuration (stored in `~/Documents/worktrees/.flutree_config.json`).
 
 ```
-flutree config get <key>
-flutree config set <key> <value>
+flutree config get <key> [--project <root>]
+flutree config set <key> <value> [--project <root>]
+flutree config unset --project <root> [<key>]
+flutree config list [--project <root>] [--json]
 ```
+
+`config get --project <root>` shows the effective value together with the layer that decided it (`project`, `global` or `default`), taking the root repository's [project config](#project-config-per-root-repository) into account. With it, `get` also reads the project-only keys `packages`, `base_branch`, `package_base`, `package_base.<selector>`, `branch_template` and `copy_root_files`. Without `--project` the output of `get` and `set` is unchanged.
 
 | Key | Description |
 |-----|-------------|
@@ -488,6 +497,48 @@ After `create` and `add-repo`, flutree prepares the Flutter SDK in the root and 
 #### Updating the local base branch
 
 When a sync fetches `origin/<base>` (`create` with sync, `add-repo --sync-policy always`, MCP `sync_with_remote`), flutree can also fast-forward the local `<base>` when that is safe: the local branch has no commits outside `origin/<base>`, and if it is checked out somewhere that checkout is clean (`git merge --ff-only` there; otherwise `git fetch origin <base>:<base>`). It never rebases, resets or forces. `sync.update_local_base` decides: `ask` (default, asks in a terminal; without one the update is skipped with a note), `always` or `never`. The outcome per repo (`updated N commits`, or `skipped` with the reason: diverged, dirty checkout, never, non-interactive) is shown in the output and in `local_base_updates` in `--json`. A failure here never fails the create.
+
+### Project config (per root repository)
+
+Per-project defaults live in **your local flutree config** (`~/Documents/worktrees/.flutree_config.json`, under `projects`), keyed by the absolute path of the root repository. Nothing is read from or written into the repository, so nothing is committed or shared; a `.flutree.yaml` in a repo is ignored. Every key is optional; without a section nothing changes.
+
+<p align="center"><img src="docs/diagrams/project-config-flow.png" alt="How flutree picks a per-project default: flag, then the project section, then global config and default" width="720" /></p>
+
+Source: [docs/diagrams/project-config-flow.html](docs/diagrams/project-config-flow.html).
+
+```bash
+flutree config set --project ~/code/my-app packages core,design_system   # comma-separated selectors
+flutree config set --project ~/code/my-app base_branch develop
+flutree config set --project ~/code/my-app package_base.core develop     # one base branch per package
+flutree config set --project ~/code/my-app package_base.design_system main
+flutree config set --project ~/code/my-app sdk.manager fvm
+flutree config set --project ~/code/my-app sync.update_local_base never
+flutree config set --project ~/code/my-app branch_template "feature/{name}"
+flutree config set --project ~/code/my-app copy_root_files .env.local,extra.txt
+
+flutree config list  --project ~/code/my-app            # what the section sets (--json for machines)
+flutree config get   base_branch --project ~/code/my-app # value and the layer that decided it
+flutree config unset --project ~/code/my-app package_base.core   # one key
+flutree config unset --project ~/code/my-app                     # the whole section
+```
+
+| Key | Meaning |
+|-----|---------|
+| `packages` | Default package selection (names, package names or paths relative to the root repo); `--package` / `--no-package` replace it |
+| `base_branch` | Base branch of the root worktree (`--base-branch` wins) |
+| `package_base.<selector>` | Base branch of one package; the selector is a folder name, package name or path (`--package-base` wins) |
+| `sdk.manager` | `auto`, `fvm`, `puro` or `none`, same values as the global key |
+| `sync.update_local_base` | `ask`, `always` or `never`, same values as the global key |
+| `branch_template` | New branch name; `{name}` is the normalized workspace name and the only placeholder (`--branch` wins) |
+| `copy_root_files` | Extra root files to copy (`--copy-root-file` replaces them) |
+
+`<root>` must be an existing directory; it is stored as an absolute, cleaned path with symlinks resolved, so the same repo is found however it is spelled. `config list` without `--project` shows every global key with its source plus the roots that have a section. `config unset` removes a key that is not set without error.
+
+**Precedence**, decided in one place: explicit CLI flags (or MCP arguments) **>** the project section **>** the global config (`flutree config`) **>** built-in defaults. `create` (CLI, wizard defaults and the MCP tools `plan_create`, `create_workspace` and `create_worktree`) uses all keys; `add-repo` uses `package_base`, `copy_root_files`, `sdk.manager` and `sync.update_local_base`. A package listed in `packages` still needs a base branch, from `package_base.<selector>`, `--package-base` or the usual `develop` default; an agent using MCP is still asked for it.
+
+**Which layer decided what.** With a section present, the dry plan prints one line (`Config decided by ...`), and the `--json` result of `create` / `add-repo` and the MCP `plan_create` result carry an additive `config_sources` object (`{"branch": "project", "base_branch": "flag", "sdk.manager": "global", ...}` with the values `flag`, `project`, `global` or `default`) plus `config_file` (the local config file). Without a section none of this appears.
+
+**Validation.** `config set` validates before saving: an invalid value is an input error (exit `2`) that names the key and leaves the file unchanged, for example `Invalid value for sdk.manager.`; `branch_template` must contain `{name}` and supports no other placeholder. A value edited into the JSON by hand is validated when it is read and fails with the same exit code.
 
 ### list
 
@@ -603,6 +654,33 @@ flutree pubget <name> [flags]
 ```bash
 flutree pubget feature-login
 flutree pubget feature-login --force
+```
+
+### verify-remote
+
+Checks that a workspace resolves, and optionally compiles, the way CI will: without the local `pubspec_overrides.yaml` files.
+
+```
+flutree verify-remote <workspace> [--analyze] [--json]
+```
+
+| Flag | Type | Default | Description |
+|------|------|---------|-------------|
+| `--analyze` | bool | `false` | Also run `flutter analyze` / `dart analyze` after `pub get` succeeds |
+
+How it works:
+
+- It copies the root worktree's source tree to a temporary directory **outside the workspace** (without `.git`, `.dart_tool`, `build` and `pubspec_overrides.yaml`; a `pubspec.lock` is the committed one), runs `pub get` there (`flutter` or `dart`, detected from the pubspec) and, with `--analyze`, the analyzer, then removes the copy. The copy is removed also when a step fails and on Ctrl-C.
+- Without `pubspec_overrides.yaml`, git, hosted and path dependencies resolve as in CI, so you see whether the code works against the git refs your `pubspec.yaml` points at.
+- **Path dependencies that point outside the repository** (for example `path: ../sibling`) resolve against the copy's location, not against your checkout, so they will usually fail to resolve. They are reported as warnings and never rewritten.
+- It **never modifies the workspace**. `git status --porcelain` and the bytes of every `pubspec_overrides.yaml` are compared before and after, and the report says so.
+- It needs the network and your git credentials for git dependencies. Git terminal prompts are disabled, so a missing credential fails instead of waiting for input. Network and credential failures are named in the failed step (`kind`: `network` or `credentials`), and URLs in the output never show credentials.
+
+Output: per step (`copy`, `pub_get`, `analyze`) the status and a bounded tail of the tool output. Exit code `0` when every step passes, `1` otherwise. With `--json` it prints the `flutree.verify_remote/v1` document: `{schema, workspace, root, tool, analyze, ok, steps[{name, status, command, exit_code, output_tail, output_truncated, message, kind}], warnings[], temp_dir, temp_dir_removed, worktree{unchanged, checked[], differences[]}}`.
+
+```bash
+flutree verify-remote feature-login
+flutree verify-remote feature-login --analyze --json
 ```
 
 ### clean

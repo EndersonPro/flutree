@@ -10,6 +10,8 @@ import (
 	"time"
 
 	mcplib "github.com/mark3labs/mcp-go/mcp"
+
+	"github.com/EndersonPro/flutree/internal/domain"
 	mcpserver "github.com/mark3labs/mcp-go/server"
 )
 
@@ -251,18 +253,22 @@ func elicitCreateInputs(ctx context.Context, svc MCPServices, req mcplib.CallToo
 	args := copyArguments(req)
 	scope := createScope(svc, req, rootRepo)
 
+	// What the root's project section already decides is not asked again.
+	project, rootPath := projectConfigFor(svc, scope, rootRepo)
 	baseBranch := strings.TrimSpace(req.GetString("base_branch", ""))
 	_, packagesGiven := args["packages"]
 	packages := req.GetStringSlice("packages", nil)
+	fileBase := project != nil && project.BaseBranch != ""
+	filePackages := project != nil && len(project.Packages) > 0
 
 	// Form 1: root base branch and package list.
 	props := map[string]any{}
 	var required []string
-	if baseBranch == "" {
+	if baseBranch == "" && !fileBase {
 		props["base_branch"] = branchSchema(svc, scope, rootRepo, "Base branch for the root worktree of '"+name+"'")
 		required = append(required, "base_branch")
 	}
-	if !packagesGiven {
+	if !packagesGiven && !filePackages {
 		if options := packageCandidates(svc, scope, rootRepo); len(options) > 0 {
 			props["packages"] = map[string]any{
 				"type":        "array",
@@ -302,8 +308,16 @@ func elicitCreateInputs(ctx context.Context, svc MCPServices, req mcplib.CallToo
 	pkgProps := map[string]any{}
 	var pkgRequired []string
 	fieldToPackage := map[string]string{}
-	for _, pkg := range packages {
-		if hasPackageBase(packageBase, pkg) {
+	needsBase := packages
+	if !packagesGiven && filePackages {
+		// Project selectors are relative to the root repository.
+		needsBase = make([]string, 0, len(project.Packages))
+		for _, sel := range project.Packages {
+			needsBase = append(needsBase, domain.ProjectSelector(rootPath, sel))
+		}
+	}
+	for _, pkg := range needsBase {
+		if hasPackageBase(svc, scope, packageBase, project, rootPath, pkg) {
 			continue
 		}
 		field := filepath.Base(filepath.Clean(pkg))
@@ -354,12 +368,12 @@ func createScope(svc MCPServices, req mcplib.CallToolRequest, rootRepo string) s
 
 func expandPath(sel string) string {
 	sel = strings.TrimSpace(sel)
-	if sel == "~" || strings.HasPrefix(sel, "~/") {
+	if sel == "~" || strings.HasPrefix(sel, "~/") || strings.HasPrefix(sel, "~"+string(filepath.Separator)) {
 		if home, err := os.UserHomeDir(); err == nil {
 			sel = filepath.Join(home, strings.TrimPrefix(sel, "~"))
 		}
 	}
-	if !(strings.HasPrefix(sel, "/") || strings.HasPrefix(sel, ".")) && !strings.ContainsRune(sel, filepath.Separator) {
+	if !(strings.HasPrefix(sel, "/") || strings.HasPrefix(sel, ".") || filepath.IsAbs(sel)) && !strings.ContainsAny(sel, "/"+string(filepath.Separator)) {
 		return "" // a bare name, not a path
 	}
 	abs, err := filepath.Abs(sel)
@@ -372,25 +386,38 @@ func expandPath(sel string) string {
 // resolveRepoPath maps a selector (path, folder name or package name) to a
 // repository path, or "" when it cannot be resolved cheaply.
 func resolveRepoPath(svc MCPServices, scope, selector string) string {
-	if p := expandPath(selector); p != "" {
-		if st, err := os.Stat(p); err == nil && st.IsDir() {
-			return p
-		}
+	repo := resolveRepo(svc, scope, selector)
+	if repo.RepoRoot == "" {
 		return ""
 	}
-	if svc.Inspect == nil || scope == "" {
+	if st, err := os.Stat(repo.RepoRoot); err != nil || !st.IsDir() {
 		return ""
+	}
+	return repo.RepoRoot
+}
+
+// resolveRepo maps a selector to the repository it names, without requiring it
+// to exist on disk for path selectors. RepoRoot is empty when a name cannot be
+// located; Name is always set.
+func resolveRepo(svc MCPServices, scope, selector string) domain.DiscoveredFlutterRepo {
+	sel := strings.TrimSpace(selector)
+	if p := expandPath(sel); p != "" {
+		return domain.DiscoveredFlutterRepo{Name: filepath.Base(p), RepoRoot: filepath.Clean(p)}
+	}
+	repo := domain.DiscoveredFlutterRepo{Name: sel}
+	if svc.Inspect == nil || scope == "" {
+		return repo
 	}
 	repos, err := svc.Inspect.DiscoverRepos(scope)
 	if err != nil {
-		return ""
+		return repo
 	}
 	for _, r := range repos {
-		if r.Name == selector || r.PackageName == selector || r.RepoRoot == selector {
-			return r.RepoRoot
+		if r.Name == sel || r.PackageName == sel || r.RepoRoot == sel {
+			return domain.DiscoveredFlutterRepo{Name: r.Name, PackageName: r.PackageName, RepoRoot: r.RepoRoot}
 		}
 	}
-	return ""
+	return repo
 }
 
 // packageCandidates lists the names of repositories near the root that could

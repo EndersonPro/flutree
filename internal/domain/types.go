@@ -258,6 +258,29 @@ type UserConfigDocument struct {
 	Cleanup *UserCleanupConfig `json:"cleanup,omitempty"`
 	// Sync is omitted from the file until a sync key is set.
 	Sync *UserSyncConfig `json:"sync,omitempty"`
+	// Projects holds the per-project sections, keyed by the canonical absolute
+	// path of the root repository. Omitted from the file until one is set.
+	Projects map[string]UserProjectConfig `json:"projects,omitempty"`
+}
+
+// UserProjectConfig is the per-project section: defaults for one root
+// repository. Every field is optional.
+type UserProjectConfig struct {
+	// Packages is the default package selection (names, package names or
+	// paths; relative paths resolve from the root repository).
+	Packages []string `json:"packages,omitempty"`
+	// BaseBranch is the base branch of the root repository.
+	BaseBranch string `json:"base_branch,omitempty"`
+	// PackageBase maps a package selector to its base branch.
+	PackageBase map[string]string `json:"package_base,omitempty"`
+	// SDKManager is the project's sdk.manager.
+	SDKManager SDKManager `json:"sdk_manager,omitempty"`
+	// UpdateLocalBase is sync.update_local_base (ask | always | never).
+	UpdateLocalBase string `json:"update_local_base,omitempty"`
+	// BranchTemplate names the new branch, for example "feature/{name}".
+	BranchTemplate string `json:"branch_template,omitempty"`
+	// CopyRootFiles are the extra root file patterns to copy.
+	CopyRootFiles []string `json:"copy_root_files,omitempty"`
 }
 
 // UserSyncConfig holds the persisted sync settings.
@@ -491,9 +514,16 @@ type CreateInput struct {
 	PackageSelectors  []string
 	PackageBaseBranch map[string]string
 	RootFiles         []string
+	// RootFilesGiven marks RootFiles as explicit even when empty: an empty list
+	// then overrides the project's copy_root_files instead of being ignored.
+	RootFilesGiven    bool
 	GenerateWorkspace bool
 	Yes               bool
 	NonInteractive    bool
+	// RequirePackageBase makes a package without a base branch (from
+	// PackageBaseBranch or the project config) an input error instead of a prompt
+	// or the default. Agents set it: they must ask the user, never guess.
+	RequirePackageBase bool
 }
 
 type PlannedWorktree struct {
@@ -534,6 +564,16 @@ type CreateDryPlan struct {
 	PackageOverrides []PackageOverridePlan
 	WorkspacePath    string
 	WorkspaceFolders []string
+	// ConfigFile is the local flutree config file whose project section took
+	// part in the plan ("" when the root repository has no project section).
+	// ConfigSources says which layer decided each value and is empty without
+	// a section.
+	ConfigFile    string
+	ConfigSources ConfigSources
+	// SDKManager and UpdateLocalBase are the settings resolved for Apply
+	// (project section over global config); empty means "read the global config".
+	SDKManager      SDKManager
+	UpdateLocalBase string
 }
 
 type CreateApplyOptions struct {
@@ -546,11 +586,18 @@ type CreateApplyOptions struct {
 }
 
 type CreateResult struct {
-	Record           RegistryRecord   `json:"record"`
-	NextStep         string           `json:"next_step"`
-	SelectedPackages []string         `json:"selected_packages"`
-	WorkspacePath    string           `json:"workspace_path"`
-	SDKSetup         []SDKSetupResult `json:"sdk_setup,omitempty"`
+	Record           RegistryRecord `json:"record"`
+	NextStep         string         `json:"next_step"`
+	SelectedPackages []string       `json:"selected_packages"`
+	WorkspacePath    string         `json:"workspace_path"`
+	// ContainerPath is the folder that holds the whole workspace: root/,
+	// packages/ and the .code-workspace file.
+	ContainerPath string `json:"container_path,omitempty"`
+	// AgentDir is the directory to open or launch a coding agent from (see
+	// AgentDirFor) and AgentDirReason says why, so the agent can tell the user.
+	AgentDir       string           `json:"agent_dir,omitempty"`
+	AgentDirReason string           `json:"agent_dir_reason,omitempty"`
+	SDKSetup       []SDKSetupResult `json:"sdk_setup,omitempty"`
 	// PackageOverrides reports the pubspec_overrides.yaml of each package worktree.
 	PackageOverrides []PackageOverrideResult `json:"package_overrides,omitempty"`
 	// PostCreateDirty lists new worktrees that are not clean after creation.
@@ -558,6 +605,21 @@ type CreateResult struct {
 	// LocalBaseUpdates reports the local base branches offered a fast-forward
 	// after a sync with origin.
 	LocalBaseUpdates []LocalBaseUpdate `json:"local_base_updates,omitempty"`
+	// ConfigSources says which layer decided each value; present only when the
+	// root repository has a project section in the local config.
+	ConfigSources ConfigSources `json:"config_sources,omitempty"`
+}
+
+// AgentDirFor returns the directory a coding agent should be opened from and
+// why. Layout: <container>/root/<repo> holds the root worktree and
+// <container>/packages/<repo> the package worktrees. With packages the agent
+// must see both, so it opens from the container; a root-only workspace has
+// nothing outside the root worktree.
+func AgentDirFor(containerPath, rootPath string, hasPackages bool) (dir, reason string) {
+	if hasPackages && containerPath != "" {
+		return containerPath, "The workspace has package worktrees next to the root worktree; open the agent from the workspace folder so it sees root/ and packages/."
+	}
+	return rootPath, "Root-only workspace: open the agent from the root worktree."
 }
 
 type AddRepoSyncPolicy string
@@ -575,6 +637,8 @@ type AddRepoInput struct {
 	PackageBranchSource map[string]string
 	PackageBaseBranch   map[string]string
 	RootFiles           []string
+	// RootFilesGiven marks RootFiles as explicit even when empty (see CreateInput).
+	RootFilesGiven      bool
 	SyncPolicy          AddRepoSyncPolicy
 	ReuseExistingBranch bool
 	NonInteractive      bool
@@ -584,10 +648,15 @@ type AddRepoInput struct {
 }
 
 type AddRepoResult struct {
-	WorkspaceName  string           `json:"workspace_name"`
-	AddedRepos     []string         `json:"added_repos"`
-	OverridePath   string           `json:"override_path"`
-	SelectedBranch string           `json:"selected_branch"`
+	WorkspaceName  string   `json:"workspace_name"`
+	AddedRepos     []string `json:"added_repos"`
+	OverridePath   string   `json:"override_path"`
+	SelectedBranch string   `json:"selected_branch"`
+	// ContainerPath, AgentDir and AgentDirReason: see CreateResult. After
+	// add-repo the workspace always has packages, so AgentDir is the container.
+	ContainerPath  string           `json:"container_path,omitempty"`
+	AgentDir       string           `json:"agent_dir,omitempty"`
+	AgentDirReason string           `json:"agent_dir_reason,omitempty"`
 	SDKSetup       []SDKSetupResult `json:"sdk_setup,omitempty"`
 	// PackageOverrides reports the pubspec_overrides.yaml of each package worktree.
 	PackageOverrides []PackageOverrideResult `json:"package_overrides,omitempty"`
@@ -596,6 +665,9 @@ type AddRepoResult struct {
 	// LocalBaseUpdates reports the local base branches offered a fast-forward
 	// after a sync with origin.
 	LocalBaseUpdates []LocalBaseUpdate `json:"local_base_updates,omitempty"`
+	// ConfigSources says which layer decided each value; present only when the
+	// root repository has a project section in the local config.
+	ConfigSources ConfigSources `json:"config_sources,omitempty"`
 }
 
 type UpdateInput struct {

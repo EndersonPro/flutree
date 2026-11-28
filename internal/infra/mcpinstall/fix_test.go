@@ -1,6 +1,7 @@
 package mcpinstall_test
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -55,7 +56,9 @@ func TestPlanAndApplyFix(t *testing.T) {
 		t.Fatalf("apply = %+v", res)
 	}
 	data, _ := os.ReadFile(p)
-	if !strings.Contains(string(data), stable) || !strings.Contains(string(data), `"other"`) {
+	// The path appears JSON-escaped in the file (backslashes on Windows).
+	escaped, _ := json.Marshal(stable)
+	if !strings.Contains(string(data), strings.Trim(string(escaped), `"`)) || !strings.Contains(string(data), `"other"`) {
 		t.Fatalf("unexpected config:\n%s", data)
 	}
 	if again, _ := inst.PlanFix(opts, stable); len(again) != 0 {

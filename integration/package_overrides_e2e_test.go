@@ -1,5 +1,7 @@
 //go:build !windows
 
+// Not built on Windows: asserts POSIX path strings in pubspec_overrides.yaml, not validated on Windows.
+
 package integration_test
 
 import (

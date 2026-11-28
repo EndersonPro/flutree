@@ -68,6 +68,10 @@ type WorktreeStatusPort interface {
 	HeadFile(path, file string) (content string, found bool, err error)
 	// RestoreFile runs `git checkout -- file` in path.
 	RestoreFile(path, file string) error
+	// HeadFilesNamed lists, relative to the worktree root and slash-separated,
+	// every file named base that is committed at HEAD, whether or not it exists
+	// in the working tree.
+	HeadFilesNamed(path, base string) ([]string, error)
 }
 
 // LocalBasePort is the optional git capability behind sync.update_local_base.

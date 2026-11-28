@@ -30,7 +30,10 @@ func newAddRepoCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "add-repo <workspace>",
 		Short: "Attach repositories to an existing worktree",
-		Long:  "Attach repositories to an existing worktree with interactive multiselect + final review when TTY is available.",
+		Long: `Attach repositories to an existing worktree with interactive multiselect + final review when TTY is available.
+
+The output shows the workspace Location and "Open your agent from" (the workspace
+folder, which now holds packages); --json adds container_path, agent_dir and agent_dir_reason.`,
 		Example: `  flutree add-repo feature-login
   flutree add-repo feature-login --repo core --sync-policy never --non-interactive`,
 		Args: requireName("Missing workspace name.", "Usage: flutree add-repo <workspace> [flags]"),
@@ -72,9 +75,12 @@ func runAddRepo(cmd *cobra.Command, workspaceName string, opts *addRepoOptions) 
 
 	repos := opts.repos
 	nonInteractive := opts.nonInteractive
+	configRepo := infraConfig.NewDefault()
+	configService := app.NewConfigService(configRepo)
 	service := app.NewAddRepoService(&infraGit.Gateway{}, registry.NewDefault(), prompt.New()).
-		WithSDK(&infraSDK.Gateway{}, app.NewConfigService(infraConfig.NewDefault()).SDKManager).
-		WithLocalBasePolicy(app.NewConfigService(infraConfig.NewDefault()).UpdateLocalBase)
+		WithSDK(&infraSDK.Gateway{}, configService.SDKManager).
+		WithLocalBasePolicy(configService.UpdateLocalBase).
+		WithProjectConfig(app.NewConfigResolver(infraConfig.NewProjectLoader(configRepo), configService))
 	// sync.update_local_base=ask can only be asked in a terminal run.
 	askable := ui.SupportsInteractiveWizard() && !nonInteractive
 	if ui.SupportsInteractiveWizard() && !nonInteractive && len(repos) == 0 {

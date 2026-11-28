@@ -56,7 +56,11 @@ toggle, on by default).
 ~ or relative to the current directory) to a Flutter repository, even outside
 --scope. Every package base branch must exist locally or on origin (default
 develop); otherwise create fails before changing anything. If create fails, the
-branches it created are deleted again; pre-existing branches are never touched.`,
+branches it created are deleted again; pre-existing branches are never touched.
+
+When it succeeds the output shows the workspace Location and "Open your agent from":
+the workspace folder when it has packages, the root worktree when it is root-only.
+--json adds container_path, agent_dir and agent_dir_reason.`,
 		Example: `  flutree create feature-login
   flutree create feature-login --scope ~/code --root-repo app --package core --non-interactive --yes`,
 		Args: requireName("Missing worktree name.", "Usage: flutree create <name> [flags]"),
@@ -95,9 +99,20 @@ func runCreate(cmd *cobra.Command, name string, opts *createOptions) error {
 		return domain.NewError(domain.CategoryInput, 2, "Non-interactive mode requires explicit root repository selection.", "Pass --root-repo with a discovered repository name or path.", nil)
 	}
 
-	branchName := opts.branch
-	if strings.TrimSpace(branchName) == "" {
-		branchName = defaultBranchForName(name)
+	// Only what the user gave explicitly goes into the input: the resolver
+	// layers the project section, the global config and the defaults underneath.
+	explicitBranch := strings.TrimSpace(opts.branch)
+	explicitBase := ""
+	if cmd.Flags().Changed("base-branch") {
+		explicitBase = strings.TrimSpace(opts.baseBranch)
+	}
+	branchName := explicitBranch
+	if branchName == "" {
+		branchName = defaultBranchForName(name) // wizard prefill only
+	}
+	wizardBase := explicitBase
+	if wizardBase == "" {
+		wizardBase = "main"
 	}
 
 	baseMap, err := parseAssignments(opts.packageBase, "package-base")
@@ -106,6 +121,8 @@ func runCreate(cmd *cobra.Command, name string, opts *createOptions) error {
 	}
 
 	configRepo := infraConfig.NewDefault()
+	configService := app.NewConfigService(configRepo)
+	resolver := app.NewConfigResolver(infraConfig.NewProjectLoader(configRepo), configService)
 	genWorkspace := opts.workspace && !opts.noWorkspace
 	// Explicit flags win; otherwise use the persisted workspace.generate.
 	if !cmd.Flags().Changed("workspace") && !cmd.Flags().Changed("no-workspace") {
@@ -122,13 +139,14 @@ func runCreate(cmd *cobra.Command, name string, opts *createOptions) error {
 	gitGateway := &infraGit.Gateway{}
 	promptAdapter := prompt.New()
 	service := app.NewCreateService(gitGateway, registry.NewDefault(), promptAdapter).
-		WithSDK(&infraSDK.Gateway{}, app.NewConfigService(configRepo).SDKManager).
-		WithLocalBasePolicy(app.NewConfigService(configRepo).UpdateLocalBase)
+		WithSDK(&infraSDK.Gateway{}, configService.SDKManager).
+		WithLocalBasePolicy(configService.UpdateLocalBase).
+		WithProjectConfig(resolver)
 
 	createInput := domain.CreateInput{
 		Name:              name,
-		Branch:            branchName,
-		BaseBranch:        opts.baseBranch,
+		Branch:            explicitBranch,
+		BaseBranch:        explicitBase,
 		ExecutionScope:    resolvedScope,
 		RootSelector:      opts.rootRepo,
 		NoPackage:         opts.noPackage,
@@ -156,7 +174,7 @@ func runCreate(cmd *cobra.Command, name string, opts *createOptions) error {
 		wizardResult, err := ui.RunCreateWizard(ui.CreateWizardInput{
 			Name:              name,
 			Branch:            branchName,
-			BaseBranch:        opts.baseBranch,
+			BaseBranch:        wizardBase,
 			GenerateWorkspace: genWorkspace,
 			RootSelector:      opts.rootRepo,
 			NoPackage:         opts.noPackage,
@@ -166,6 +184,25 @@ func runCreate(cmd *cobra.Command, name string, opts *createOptions) error {
 			Discover:          gitGateway.DiscoverFlutterRepos,
 			PersistedScope:    persistedScope,
 			ScanInitial:       true,
+			ProjectDefaults: func(root domain.DiscoveredFlutterRepo, wizardName string) ui.WizardProjectDefaults {
+				// Errors surface when the plan is built; here the wizard
+				// just keeps its own defaults.
+				settings, err := resolver.ResolveCreate(root, domain.CreateInput{
+					Name: wizardName, Branch: explicitBranch, BaseBranch: explicitBase,
+					NoPackage: opts.noPackage, PackageSelectors: opts.packages, RootFiles: opts.copyRootFiles,
+				})
+				if err != nil || settings.Project == nil {
+					return ui.WizardProjectDefaults{}
+				}
+				out := ui.WizardProjectDefaults{Packages: settings.PackageSelectors, PackageBase: settings.PackageBase}
+				if settings.Sources[domain.SettingBranch] == domain.ConfigSourceProject {
+					out.Branch = settings.Branch
+				}
+				if settings.Sources[domain.SettingBaseBranch] == domain.ConfigSourceProject {
+					out.BaseBranch = settings.BaseBranch
+				}
+				return out
+			},
 			Inspect: func(path string) (domain.DiscoveredFlutterRepo, bool) {
 				repo, ok, _ := gitGateway.InspectFlutterRepo(path)
 				return repo, ok
