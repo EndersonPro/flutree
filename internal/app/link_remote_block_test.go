@@ -199,3 +199,40 @@ func TestFindLinkedWorkspaces(t *testing.T) {
 		t.Errorf("a plain pubspec is not linked: %+v", got)
 	}
 }
+
+func TestManagedBlockTakeOverRoundTripIsByteIdentical(t *testing.T) {
+	cases := map[string]string{
+		"leading comment":     "name: app\ndependency_overrides:\n  # manual one\n  pkg_a:\n    path: ../elsewhere\n  other: ^1.0.0\n",
+		"middle entry":        "name: app\ndependency_overrides:\n  keep_me: ^1.0.0\n  pkg_a:\n    path: ../pkg_a\n  zed: ^3.0.0\n",
+		"two, not contiguous": "name: app\ndependency_overrides:\n  pkg_a: ^1.0.0 # mine\n  keep_me: ^1.0.0\n\n  # b note\n  pkg_b:\n    path: ../b\n",
+		"last, no final eol":  "name: app\ndependency_overrides:\n  keep_me: ^1.0.0\n  pkg_a:\n    path: ../pkg_a",
+		"crlf":                "name: app\r\ndependency_overrides:\r\n  # c\r\n  pkg_a: ^1.0.0\r\n  zed: ^3.0.0\r\n",
+	}
+	takeOver := map[string]bool{"pkg_a": true, "pkg_b": true}
+	for name, original := range cases {
+		t.Run(name, func(t *testing.T) {
+			linked, err := applyManagedBlock(original, "ws", "main", blockTestEntries, takeOver)
+			if err != nil {
+				t.Fatal(err)
+			}
+			layout, err := layoutOverrides(linked, splitLines(linked))
+			if err != nil {
+				t.Fatalf("linked content is not valid YAML: %v\n%s", err, linked)
+			}
+			seen := map[string]int{}
+			for _, e := range layout.entries {
+				seen[e.name]++
+			}
+			if seen["pkg_a"] != 1 || seen["pkg_b"] != 1 {
+				t.Fatalf("one managed entry per package expected, got %v:\n%s", seen, linked)
+			}
+			restored, _, err := stripManagedBlock(linked, "ws", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if restored != original {
+				t.Fatalf("take-over round trip is not byte-identical\n--- original\n%q\n--- linked\n%q\n--- restored\n%q", original, linked, restored)
+			}
+		})
+	}
+}

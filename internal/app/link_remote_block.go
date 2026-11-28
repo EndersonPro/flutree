@@ -313,7 +313,10 @@ func applyManagedBlock(content, workspace, base string, entries []blockEntry, ta
 		return "", err
 	}
 
-	var was []string
+	// A taken-over entry is wrapped in place in a block of its own that holds
+	// only "# flutree:was" lines, so unlink gives it back exactly where it was,
+	// with its comments and neighbours untouched. Last to first keeps the line
+	// numbers of earlier entries valid.
 	for i := len(layout.entries) - 1; i >= 0; i-- {
 		loc := layout.entries[i]
 		if !takeOver[loc.name] {
@@ -323,18 +326,22 @@ func applyManagedBlock(content, workspace, base string, entries []blockEntry, ta
 		for _, line := range lines[loc.first : loc.last+1] {
 			raws = append(raws, lineBody(line))
 		}
-		was = append(raws, was...)
-		lines = append(lines[:loc.first:loc.first], lines[loc.last+1:]...)
+		wrapped := blockLines(workspace, base, nil, raws, loc.keyCol, false, eol)
+		if lineEOL(lines[loc.last]) == "" {
+			wrapped[len(wrapped)-1] = strings.TrimRight(wrapped[len(wrapped)-1], "\r\n")
+		}
+		rest := append([]string{}, lines[loc.last+1:]...)
+		lines = append(append(lines[:loc.first:loc.first], wrapped...), rest...)
 	}
 
 	if layout.keyLine < 0 {
-		return appendBlock(lines, workspace, base, entries, was, eol), nil
+		return appendBlock(lines, workspace, base, entries, nil, eol), nil
 	}
 	indent := 2
 	if len(layout.entries) > 0 {
 		indent = layout.entries[0].keyCol
 	}
-	block := blockLines(workspace, base, entries, was, indent, false, eol)
+	block := blockLines(workspace, base, entries, nil, indent, false, eol)
 	at := layout.keyLine + 1
 	if lineEOL(lines[layout.keyLine]) == "" {
 		// The key is the last line and has no newline: the block supplies one.
@@ -452,9 +459,13 @@ func stripManagedBlock(content, workspace string, pin map[string]string) (string
 
 		endLine := lines[b.end]
 		next := append([]string{}, lines[:b.begin]...)
-		if len(replacement) == 0 && lineEOL(endLine) == "" && len(next) > 0 {
+		switch {
+		case len(replacement) == 0 && lineEOL(endLine) == "" && len(next) > 0:
 			// The block added the newline of the previous line: take it back.
 			next[len(next)-1] = strings.TrimRight(next[len(next)-1], "\r\n")
+		case len(replacement) > 0 && lineEOL(endLine) == "":
+			// The block was the last line, without a newline: so was what it held.
+			replacement[len(replacement)-1] = strings.TrimRight(replacement[len(replacement)-1], "\r\n")
 		}
 		next = append(next, replacement...)
 		next = append(next, lines[b.end+1:]...)
