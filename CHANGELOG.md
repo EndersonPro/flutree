@@ -2,6 +2,35 @@
 
 All notable changes to this project will be documented in this file.
 
+## [2.2.0](https://github.com/EndersonPro/flutree/compare/v2.1.0...v2.2.0) (2026-11-28)
+
+
+### Features
+
+* **cleanup:** add prune, delete merged branches on complete, show size and age ([190b8a8](https://github.com/EndersonPro/flutree/commit/190b8a8581ae221b823381ed4702262050080ed3))
+* **config:** add per-project .flutree.yaml ([3985817](https://github.com/EndersonPro/flutree/commit/3985817184fdbe9d2d404d50eb6a0d7f004c0c3e))
+* **config:** store per-project defaults in the local config instead of .flutree.yaml ([fd80df9](https://github.com/EndersonPro/flutree/commit/fd80df9594a5ae2e28b1f9440a0f27c51b0b956f))
+* **create:** leave no side effects in the repos and keep the local base current ([31521ad](https://github.com/EndersonPro/flutree/commit/31521adeefe42b4badfe1fbe0e83efae700b7cb2))
+* **mcp:** expose per-project config and report where to open the agent ([6207397](https://github.com/EndersonPro/flutree/commit/6207397b174484f723e27fed4700ce151878da26))
+* report verified worktree state, add status and doctor, type fetch errors ([c84ff52](https://github.com/EndersonPro/flutree/commit/c84ff520d0469a1d713c9c7d557a6cdb6ad51b2f))
+* **verify:** add verify-remote to check a workspace against remote refs ([bdbddcf](https://github.com/EndersonPro/flutree/commit/bdbddcf2c3bed92a1b4d86fc4b8c8c5f45aa6793))
+
+
+### Bug Fixes
+
+* **create,sdk:** keep synced bases per call and rerun the manager on dangling links ([15ba9eb](https://github.com/EndersonPro/flutree/commit/15ba9ebcbd240588041c2dd861b3f4f048b90503))
+* **doctor,complete:** scope worktree cleanup to flutree worktrees, keep packages consistent ([6bab06a](https://github.com/EndersonPro/flutree/commit/6bab06a8b1ff3862652bc9913d1e534421efdcde))
+* **doctor,status:** report failed inspections and unknown merge state instead of assuming ([b57f357](https://github.com/EndersonPro/flutree/commit/b57f35735012bc77041b9667919f8dfa908f8787))
+* **git:** redact credentials from remote URLs in fetch errors ([d6a0d3e](https://github.com/EndersonPro/flutree/commit/d6a0d3e89b6df39239c02b47243626f300af2a7e))
+* **mcp,verify:** match package bases by repository, honor empty copy_root_files, restore committed lockfiles ([b40346d](https://github.com/EndersonPro/flutree/commit/b40346d9c17f87eeae9b1bed32a334738ef82621))
+* **mcp:** write a stable binary path and repair versioned client entries ([70f1e5f](https://github.com/EndersonPro/flutree/commit/70f1e5fa0e05b50d5c84daf67bed10d424eae832))
+* **prune:** never treat a broken workspace with its folder on disk as safe ([4810068](https://github.com/EndersonPro/flutree/commit/4810068c9fc4d5bad674c78bb0f966d66d8b3be0))
+* **verify:** keep the user's ssh selection when making git non-interactive ([556bcad](https://github.com/EndersonPro/flutree/commit/556bcadad378b85ce5c1f874453e98af396208fa))
+* **verify:** never wait for git credential or ssh prompts in verify-remote ([9ddbe26](https://github.com/EndersonPro/flutree/commit/9ddbe26d5fbbdbf6e854a4f634329341fad19f02))
+* **windows:** read config and registry with FILE_SHARE_DELETE so saves can replace them ([5cfacfb](https://github.com/EndersonPro/flutree/commit/5cfacfb92588882ca881bbe65fa2009f07776607))
+* **windows:** replace config files with a POSIX-semantics rename ([66f7abf](https://github.com/EndersonPro/flutree/commit/66f7abf7c0952a5c4ddf7485d4d58bda6a048f74))
+* **windows:** retry atomic replace, accept forward-slash paths, make the suite portable ([b2316d0](https://github.com/EndersonPro/flutree/commit/b2316d0ca7d1f6e57eb6bdff148000ecf9f2575b))
+
 ## [2.1.0](https://github.com/EndersonPro/flutree/compare/v2.0.0...v2.1.0) (2026-11-27)
 
 
