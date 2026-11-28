@@ -269,11 +269,51 @@ func makeCleanWorktreeHandler(svc MCPServices) toolHandler {
 	}
 }
 
+// projectArg returns the canonical-ready project argument. present reports
+// that the caller passed `project` at all: a blank value is then an input
+// error, never a silent fall back to the global config.
+func projectArg(req mcplib.CallToolRequest) (project string, present bool, bad *mcpCallToolResult) {
+	raw, ok := req.GetArguments()["project"]
+	if !ok || raw == nil {
+		return "", false, nil
+	}
+	project = strings.TrimSpace(req.GetString("project", ""))
+	if project == "" {
+		return "", true, inputError("Invalid project.", "Pass the absolute path of the root repository as project, or omit it for the global config.")
+	}
+	return project, true, nil
+}
+
+// projectConfig returns the per-project config service, or a tool error when
+// the configured service cannot do per-project operations.
+func projectConfig(svc MCPServices) (projectConfigRunner, *mcpCallToolResult) {
+	pc, ok := svc.Config.(projectConfigRunner)
+	if !ok {
+		return nil, toToolError(domain.NewError(domain.CategoryPrecondition, 3, "Per-project config is not available in this server.", "Use the global keys without project.", nil))
+	}
+	return pc, nil
+}
+
 // makeGetConfigHandler returns the handler for the get_config tool.
 func makeGetConfigHandler(svc MCPServices) toolHandler {
 	return func(_ context.Context, req mcplib.CallToolRequest) (*mcplib.CallToolResult, error) {
 		return withPanicRecovery(func() (*mcpCallToolResult, error) {
 			key := req.GetString("key", "")
+			project, present, bad := projectArg(req)
+			if bad != nil {
+				return bad, nil
+			}
+			if present {
+				pc, unavailable := projectConfig(svc)
+				if unavailable != nil {
+					return unavailable, nil
+				}
+				value, source, err := pc.GetProject(key, project)
+				if err != nil {
+					return toToolError(err), nil
+				}
+				return marshalResult(map[string]string{"project": project, "key": key, "value": value, "source": string(source)})
+			}
 			value, err := svc.Config.Get(key)
 			if err != nil {
 				return toToolError(err), nil
@@ -289,6 +329,21 @@ func makeSetConfigHandler(svc MCPServices) toolHandler {
 		return withPanicRecovery(func() (*mcpCallToolResult, error) {
 			key := req.GetString("key", "")
 			value := req.GetString("value", "")
+			project, present, bad := projectArg(req)
+			if bad != nil {
+				return bad, nil
+			}
+			if present {
+				pc, unavailable := projectConfig(svc)
+				if unavailable != nil {
+					return unavailable, nil
+				}
+				stored, err := pc.SetProject(project, key, value)
+				if err != nil {
+					return toToolError(err), nil
+				}
+				return marshalResult(map[string]string{"project": domain.CanonicalProjectRoot(project), "key": key, "value": stored})
+			}
 			newValue, err := svc.Config.Set(key, value)
 			if err != nil {
 				return toToolError(err), nil
@@ -296,6 +351,72 @@ func makeSetConfigHandler(svc MCPServices) toolHandler {
 			return marshalResult(map[string]string{key: newValue})
 		})
 	}
+}
+
+// makeUnsetConfigHandler returns the handler for the unset_config tool.
+func makeUnsetConfigHandler(svc MCPServices) toolHandler {
+	return func(_ context.Context, req mcplib.CallToolRequest) (*mcplib.CallToolResult, error) {
+		return withPanicRecovery(func() (*mcpCallToolResult, error) {
+			project, present, bad := projectArg(req)
+			if bad != nil {
+				return bad, nil
+			}
+			if !present {
+				return inputError("unset_config needs project.", "Pass the absolute path of the root repository as project; only per-project values can be unset."), nil
+			}
+			pc, unavailable := projectConfig(svc)
+			if unavailable != nil {
+				return unavailable, nil
+			}
+			key := strings.TrimSpace(req.GetString("key", ""))
+			if err := pc.UnsetProject(project, key); err != nil {
+				return toToolError(err), nil
+			}
+			return marshalResult(map[string]string{"project": domain.CanonicalProjectRoot(project), "key": key})
+		})
+	}
+}
+
+// makeListConfigHandler returns the handler for the list_config tool.
+func makeListConfigHandler(svc MCPServices) toolHandler {
+	return func(_ context.Context, req mcplib.CallToolRequest) (*mcplib.CallToolResult, error) {
+		return withPanicRecovery(func() (*mcpCallToolResult, error) {
+			project, present, bad := projectArg(req)
+			if bad != nil {
+				return bad, nil
+			}
+			pc, unavailable := projectConfig(svc)
+			if unavailable != nil {
+				return unavailable, nil
+			}
+			if present {
+				entries, err := pc.ProjectSettings(project)
+				if err != nil {
+					return toToolError(err), nil
+				}
+				return marshalResult(map[string]any{"project": domain.CanonicalProjectRoot(project), "settings": nonNilEntries(entries)})
+			}
+			entries, err := pc.GlobalSettings()
+			if err != nil {
+				return toToolError(err), nil
+			}
+			roots, err := pc.ProjectRoots()
+			if err != nil {
+				return toToolError(err), nil
+			}
+			if roots == nil {
+				roots = []string{}
+			}
+			return marshalResult(map[string]any{"settings": nonNilEntries(entries), "projects": roots})
+		})
+	}
+}
+
+func nonNilEntries(entries []domain.ConfigEntry) []domain.ConfigEntry {
+	if entries == nil {
+		return []domain.ConfigEntry{}
+	}
+	return entries
 }
 
 // makeGetVersionHandler returns the handler for the get_version tool.

@@ -388,11 +388,15 @@ func (s *CreateService) Apply(plan domain.CreateDryPlan, options domain.CreateAp
 	// Moving a local branch is the last step, once the workspace exists: a
 	// failed create never touches it.
 	localBase := updateLocalBases(s.git, basePolicy, options.ConfirmLocalBaseUpdate, synced)
+	agentDir, agentDirReason := domain.AgentDirFor(plan.ContainerPath, plan.Root.Path, len(plan.Packages) > 0)
 	return domain.CreateResult{
 		Record:           rootRecord,
 		NextStep:         "cd " + plan.Root.Path,
 		SelectedPackages: selected,
 		WorkspacePath:    plan.WorkspacePath,
+		ContainerPath:    plan.ContainerPath,
+		AgentDir:         agentDir,
+		AgentDirReason:   agentDirReason,
 		SDKSetup:         sdkResults,
 		PackageOverrides: packageOverrideResults,
 		PostCreateDirty:  postCreateDirty(s.git, targets),

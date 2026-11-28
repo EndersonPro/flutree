@@ -180,3 +180,21 @@ func TestBuildServerRegistersInstructionsAndResources(t *testing.T) {
 	}
 	_ = s
 }
+
+func TestCreateWorkspaceResultCarriesAgentDirFromTheService(t *testing.T) {
+	fake := &fakeCreateRunner{result: domain.CreateResult{ContainerPath: "/w/x", AgentDir: "/w/x", AgentDirReason: "r", NextStep: "cd /w/x/root/app"}}
+	svc := MCPServices{Create: fake, Config: &fakeConfigRunner{}}
+	res, err := makeCreateWorkspaceHandler(svc)(context.Background(), makeRequest(map[string]any{
+		"name": "x", "root_repo": "/r/app", "base_branch": "main", "confirm": true, "scope": "/r",
+	}))
+	if err != nil || res.IsError {
+		t.Fatalf("create_workspace failed: %v %v", err, res)
+	}
+	var out struct {
+		Result map[string]any `json:"result"`
+	}
+	_ = json.Unmarshal([]byte(extractTextContent(t, res.Content)), &out)
+	if out.Result["agent_dir"] != "/w/x" || out.Result["container_path"] != "/w/x" || out.Result["agent_dir_reason"] != "r" || out.Result["next_step"] != "cd /w/x/root/app" {
+		t.Errorf("result = %v", out.Result)
+	}
+}

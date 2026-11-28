@@ -50,6 +50,18 @@ type configRunner interface {
 	Set(key, value string) (string, error)
 }
 
+// projectConfigRunner is the per-project half of the config service. It is
+// optional: the config tools accept `project` only when Config implements it
+// (the real service does), so older fakes and embedders keep working.
+type projectConfigRunner interface {
+	GetProject(key, root string) (string, domain.ConfigSource, error)
+	SetProject(root, key, value string) (string, error)
+	UnsetProject(root, key string) error
+	ProjectSettings(root string) ([]domain.ConfigEntry, error)
+	ProjectRoots() ([]string, error)
+	GlobalSettings() ([]domain.ConfigEntry, error)
+}
+
 // MCPServices holds all application-layer service interfaces that MCP tool
 // handlers invoke. All interface fields must be non-nil (except Project, which is optional); BuildServer returns
 // an error listing every nil field so callers get an explicit failure rather
@@ -140,6 +152,8 @@ func BuildServer(version string, services MCPServices) (*mcpserver.MCPServer, er
 	s.AddTool(buildCleanWorktreeTool(), makeCleanWorktreeHandler(services))
 	s.AddTool(buildGetConfigTool(), makeGetConfigHandler(services))
 	s.AddTool(buildSetConfigTool(), makeSetConfigHandler(services))
+	s.AddTool(buildUnsetConfigTool(), makeUnsetConfigHandler(services))
+	s.AddTool(buildListConfigTool(), makeListConfigHandler(services))
 	s.AddTool(buildGetVersionTool(), makeGetVersionHandler(version, services))
 
 	s.AddTool(buildDiscoverReposTool(), makeDiscoverReposHandler(services))
@@ -243,21 +257,46 @@ func buildCleanWorktreeTool() mcplib.Tool {
 	)
 }
 
+const projectKeysDescription = "packages, copy_root_files, base_branch, package_base.<selector>, sdk.manager, sync.update_local_base, branch_template"
+
+const projectArgDescription = "Absolute path of a ROOT repository (an existing folder). When given, the call reads or changes that project's section of the user's local flutree config instead of the global config. Per-project keys: " + projectKeysDescription + ". Precedence when creating: explicit tool arguments > project section > global config > defaults."
+
 // buildGetConfigTool defines the tool schema for get_config.
 func buildGetConfigTool() mcplib.Tool {
 	return mcplib.NewTool("get_config",
-		mcplib.WithDescription("Read one flutree configuration value: scope.root (default folder to discover repositories), workspace.generate (true/false), sdk.manager (auto|fvm|puro|none) cleanup.stale_days (days after which a workspace is stale, default 60) or sync.update_local_base (ask|always|never, default ask). All of them at once: flutree://config."),
+		mcplib.WithDescription("Read one flutree configuration value: scope.root (default folder to discover repositories), workspace.generate (true/false), sdk.manager (auto|fvm|puro|none) cleanup.stale_days (days after which a workspace is stale, default 60) or sync.update_local_base (ask|always|never, default ask). All of them at once: flutree://config or list_config. With project (a root repository path) it reads the effective value for that project and returns {project, key, value, source: project|global|default}; project also accepts the per-project keys "+projectKeysDescription+" (list values are comma-joined)."),
 		mcplib.WithReadOnlyHintAnnotation(true), mcplib.WithDestructiveHintAnnotation(false),
-		mcplib.WithString("key", mcplib.Required(), mcplib.Description("Config key: scope.root, workspace.generate, sdk.manager, cleanup.stale_days or sync.update_local_base.")),
+		mcplib.WithString("key", mcplib.Required(), mcplib.Description("Config key: scope.root, workspace.generate, sdk.manager, cleanup.stale_days or sync.update_local_base. With project also: "+projectKeysDescription+".")),
+		mcplib.WithString("project", mcplib.Description(projectArgDescription)),
 	)
 }
 
 // buildSetConfigTool defines the tool schema for set_config.
 func buildSetConfigTool() mcplib.Tool {
 	return mcplib.NewTool("set_config",
-		mcplib.WithDescription("Persist one flutree configuration value. Only change configuration when the user asks for it. scope.root must be an existing directory; workspace.generate takes true|false; sdk.manager takes auto|fvm|puro|none; cleanup.stale_days takes a positive whole number of days; sync.update_local_base takes ask|always|never."),
-		mcplib.WithString("key", mcplib.Required(), mcplib.Description("Config key: scope.root, workspace.generate, sdk.manager, cleanup.stale_days or sync.update_local_base.")),
+		mcplib.WithDescription("Persist one flutree configuration value. Only change configuration when the user asks for it. scope.root must be an existing directory; workspace.generate takes true|false; sdk.manager takes auto|fvm|puro|none; cleanup.stale_days takes a positive whole number of days; sync.update_local_base takes ask|always|never. With project (a root repository path) the value is saved as a per-project default in the user's local config (never inside the repository) and applies only to that root, so a later plan_create/create_workspace for it needs fewer arguments; accepted keys: "+projectKeysDescription+" with exactly the validation of `flutree config set --project`. Returns {project, key, value} with the stored (normalized) value. Remove a project value with unset_config."),
+		mcplib.WithString("key", mcplib.Required(), mcplib.Description("Config key: scope.root, workspace.generate, sdk.manager, cleanup.stale_days or sync.update_local_base. With project also: "+projectKeysDescription+" (packages and copy_root_files take a comma-separated list; branch_template needs the {name} placeholder, e.g. feature/{name}).")),
 		mcplib.WithString("value", mcplib.Required(), mcplib.Description("New value to set.")),
+		mcplib.WithString("project", mcplib.Description(projectArgDescription)),
+	)
+}
+
+// buildUnsetConfigTool defines the tool schema for unset_config.
+func buildUnsetConfigTool() mcplib.Tool {
+	return mcplib.NewTool("unset_config",
+		mcplib.WithDescription("Remove a per-project default from the user's local flutree config (`flutree config unset --project`): one key, or the whole project section when key is omitted. Only change configuration when the user asks for it. Removing something that is not set succeeds. Only per-project values can be unset (project is required). Returns {project, key}."),
+		mcplib.WithDestructiveHintAnnotation(false),
+		mcplib.WithString("project", mcplib.Required(), mcplib.Description("Absolute path of the ROOT repository whose project config to change.")),
+		mcplib.WithString("key", mcplib.Description("Per-project key to remove: "+projectKeysDescription+". Omit it to remove the whole project section.")),
+	)
+}
+
+// buildListConfigTool defines the tool schema for list_config.
+func buildListConfigTool() mcplib.Tool {
+	return mcplib.NewTool("list_config",
+		mcplib.WithDescription("List flutree configuration (`flutree config list`). Without project: {settings:[{key, value, source}], projects:[root paths that have a project section]}. With project (a root repository path): {project, settings:[{key, value, source:\"project\"}]} with the values that project section sets (empty when none). Use it to see which defaults a project already has before asking the user or calling set_config."),
+		mcplib.WithReadOnlyHintAnnotation(true), mcplib.WithDestructiveHintAnnotation(false),
+		mcplib.WithString("project", mcplib.Description("Absolute path of a ROOT repository to list the project section of. Omit it to list the global settings and the roots that have a project section.")),
 	)
 }
 

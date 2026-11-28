@@ -16,6 +16,8 @@ var expectedToolNames = []string{
 	"clean_worktree",
 	"get_config",
 	"set_config",
+	"unset_config",
+	"list_config",
 	"get_version",
 	"discover_repos",
 	"inspect_repo",

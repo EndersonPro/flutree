@@ -56,7 +56,11 @@ toggle, on by default).
 ~ or relative to the current directory) to a Flutter repository, even outside
 --scope. Every package base branch must exist locally or on origin (default
 develop); otherwise create fails before changing anything. If create fails, the
-branches it created are deleted again; pre-existing branches are never touched.`,
+branches it created are deleted again; pre-existing branches are never touched.
+
+When it succeeds the output shows the workspace Location and "Open your agent from":
+the workspace folder when it has packages, the root worktree when it is root-only.
+--json adds container_path, agent_dir and agent_dir_reason.`,
 		Example: `  flutree create feature-login
   flutree create feature-login --scope ~/code --root-repo app --package core --non-interactive --yes`,
 		Args: requireName("Missing worktree name.", "Usage: flutree create <name> [flags]"),

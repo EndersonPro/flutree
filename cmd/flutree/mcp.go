@@ -55,7 +55,7 @@ func newMCPServeCmd() *cobra.Command {
 				Complete: app.NewCompleteService(&infraGit.Gateway{}, registry.NewDefault(), prompt.New()),
 				PubGet:   app.NewPubGetService(registry.NewDefault(), &infraPub.Gateway{}),
 				Clean:    app.NewCleanService(&infraGit.Gateway{}, registry.NewDefault(), &infraPub.Gateway{}),
-				Config:   configService,
+				Config:   app.NewProjectConfigService(configService, resolver),
 				Inspect:  app.NewInspectService(&infraGit.Gateway{}, &infraSDK.Gateway{}, registry.NewDefault()),
 				Doctor:   newDoctorService(),
 				Prune:    newPruneService(),

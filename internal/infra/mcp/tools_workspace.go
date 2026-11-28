@@ -138,7 +138,7 @@ func createToolOptions() []mcplib.ToolOption {
 
 func buildPlanCreateTool() mcplib.Tool {
 	opts := append([]mcplib.ToolOption{
-		mcplib.WithDescription("Dry-run a workspace creation. Use it AFTER asking the user for the name, root repo, packages and base branches, and BEFORE create_workspace. It validates everything (selectors, that every base branch exists, that the target folder is free) and returns the exact plan without creating any directory, branch or registry entry: root and package worktree paths, branches and base branches, the full pubspec_overrides.yaml content of the root and of each package worktree that needs one (package_overrides), and the workspace file. Show the plan to the user and wait for an explicit yes. If the root repository has a project section in the user's local flutree config (set with `flutree config set --project <root> <key> <value>`: packages, base_branch, package_base.<selector>, branch_template, copy_root_files, sdk.manager, sync.update_local_base) it fills every value you did not pass; explicit arguments win, and the project section wins over the global config. Returns {name, container_path, root, packages[], override_path, override_content, package_overrides[], workspace_file, workspace_folders, copy_root_files, config_file, config_sources{setting: flag|project|global|default}} (the last two only when the root has a project section)."),
+		mcplib.WithDescription("Dry-run a workspace creation. Use it AFTER asking the user for the name, root repo, packages and base branches, and BEFORE create_workspace. It validates everything (selectors, that every base branch exists, that the target folder is free) and returns the exact plan without creating any directory, branch or registry entry: root and package worktree paths, branches and base branches, the full pubspec_overrides.yaml content of the root and of each package worktree that needs one (package_overrides), and the workspace file. Show the plan to the user and wait for an explicit yes. If the root repository has a project section in the user's local flutree config (set with `flutree config set --project <root> <key> <value>`: packages, base_branch, package_base.<selector>, branch_template, copy_root_files, sdk.manager, sync.update_local_base) it fills every value you did not pass; explicit arguments win, and the project section wins over the global config. Returns {name, container_path, agent_dir (the directory the agent should be opened from once the workspace exists), root, packages[], override_path, override_content, package_overrides[], workspace_file, workspace_folders, copy_root_files, config_file, config_sources{setting: flag|project|global|default}} (the last two only when the root has a project section)."),
 		mcplib.WithReadOnlyHintAnnotation(true), mcplib.WithDestructiveHintAnnotation(false),
 	}, createToolOptions()...)
 	return mcplib.NewTool("plan_create", opts...)
@@ -146,7 +146,7 @@ func buildPlanCreateTool() mcplib.Tool {
 
 func buildCreateWorkspaceTool() mcplib.Tool {
 	opts := append([]mcplib.ToolOption{
-		mcplib.WithDescription("Create a workspace: git worktrees for the root and every package on a new branch, the generated pubspec_overrides.yaml (git-excluded), the registry entry, the optional .code-workspace file and fvm/puro SDK setup. Takes the same arguments as plan_create plus confirm. It creates NOTHING unless confirm=true: without it the result is {created:false, status:\"confirmation_required\", plan} so you can show the plan. Set confirm=true only after the user explicitly approved that plan. Preferred over the legacy create_worktree. On success returns {created:true, status:\"created\", result:{record, selected_packages, workspace_path, sdk_setup[], next_step}, plan}; then call workspace_status and pubget. If creation fails midway flutree rolls back what it made."),
+		mcplib.WithDescription("Create a workspace: git worktrees for the root and every package on a new branch, the generated pubspec_overrides.yaml (git-excluded), the registry entry, the optional .code-workspace file and fvm/puro SDK setup. Takes the same arguments as plan_create plus confirm. It creates NOTHING unless confirm=true: without it the result is {created:false, status:\"confirmation_required\", plan} so you can show the plan. Set confirm=true only after the user explicitly approved that plan. Preferred over the legacy create_worktree. On success returns {created:true, status:\"created\", result:{record, selected_packages, workspace_path, container_path, agent_dir, agent_dir_reason, sdk_setup[], next_step}, plan}; then call workspace_status and pubget. AFTER creating, tell the user where the workspace is (container_path) and the exact directory to open the coding agent from (agent_dir: the workspace folder when it has packages, the root worktree when it is root-only); never make them guess. If creation fails midway flutree rolls back what it made."),
 		mcplib.WithDestructiveHintAnnotation(false),
 	}, createToolOptions()...)
 	opts = append(opts,
@@ -159,8 +159,10 @@ func buildCreateWorkspaceTool() mcplib.Tool {
 
 // planView is the JSON shape of a dry plan.
 type planView struct {
-	Name            string        `json:"name"`
-	ContainerPath   string        `json:"container_path"`
+	Name          string `json:"name"`
+	ContainerPath string `json:"container_path"`
+	// AgentDir is the directory to open a coding agent from once created.
+	AgentDir        string        `json:"agent_dir"`
 	Root            plannedView   `json:"root"`
 	Packages        []plannedView `json:"packages"`
 	OverridePath    string        `json:"override_path,omitempty"`
@@ -202,9 +204,11 @@ func toPlannedView(p domain.PlannedWorktree) plannedView {
 }
 
 func toPlanView(plan domain.CreateDryPlan) planView {
+	agentDir, _ := domain.AgentDirFor(plan.ContainerPath, plan.Root.Path, len(plan.Packages) > 0)
 	view := planView{
 		Name:             plan.NormalizedName,
 		ContainerPath:    plan.ContainerPath,
+		AgentDir:         agentDir,
 		Root:             toPlannedView(plan.Root),
 		Packages:         make([]plannedView, 0, len(plan.Packages)),
 		OverridePath:     plan.OverridePath,

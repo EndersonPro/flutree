@@ -48,6 +48,9 @@ go test ./...
 - If a target branch already exists, asks for explicit reuse confirmation (or requires `--reuse-existing-branch` in non-interactive mode).
 - Syncs the configured base branch before any new branch worktree creation.
 
+After `flutree create` succeeds
+- The output says where the workspace is (`Location`) and `Open your agent from`: the workspace folder when it has packages, the root worktree when it is root-only. `--json` adds `container_path`, `agent_dir` and `agent_dir_reason` (`next_step` is unchanged). `add-repo` reports the same fields.
+
 `flutree add-repo WORKSPACE [OPTIONS]`
 - Attaches additional repositories to an existing managed workspace.
 - In interactive mode, missing branch/base values can be entered per attached repo.
@@ -56,6 +59,7 @@ go test ./...
 
 Project config (per root repository, local)
 - Per-project defaults are stored in your local flutree config, never in the repository: `flutree config set --project <root> <key> <value>` with the keys `packages` (comma-separated), `base_branch`, `package_base.<selector>`, `sdk.manager`, `sync.update_local_base`, `branch_template` (`{name}` placeholder) and `copy_root_files` (comma-separated). A `.flutree.yaml` in a repo is ignored. See the README section "Project config (per root repository)".
+- The MCP tools `set_config`/`get_config` (with `project`), `unset_config` and `list_config` do the same from an agent, with the same validation.
 - `flutree config get <key> --project <root>` prints the effective value and its source; `flutree config list [--project <root>] [--json]` lists what is set; `flutree config unset --project <root> [<key>]` removes a key or the whole section.
 - Precedence: explicit CLI flags > project section > global config (`flutree config`) > built-in defaults. `create` uses every key; `add-repo` uses `package_base`, `copy_root_files`, `sdk.manager` and `sync.update_local_base`.
 - With a section present the dry plan prints which layer decided each value and `--json` adds `config_sources` and `config_file`. An invalid value exits `2` naming the key.

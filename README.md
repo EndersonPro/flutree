@@ -64,7 +64,7 @@ Install and set up flutree (https://github.com/EndersonPro/flutree) for me:
 
 ## Features
 
-- **AI-native (MCP)**: a built-in MCP server (`flutree mcp serve`) with 18 tools, resources and prompts. The agent discovers your repos, plans a workspace, asks you for the missing decisions and creates it only after you confirm.
+- **AI-native (MCP)**: a built-in MCP server (`flutree mcp serve`) with 20 tools, resources and prompts. The agent discovers your repos, plans a workspace, asks you for the missing decisions and creates it only after you confirm.
 - **Interactive create**: a wizard that works from any directory, with a folder navigator, filter-as-you-type lists and a dry plan before anything is written.
 - **Overrides and dependency graph**: a `pubspec_overrides.yaml` in the root worktree and in every package worktree that depends on other selected packages. They keep the overrides already in your `pubspec.yaml` and resolve the whole dependency graph from the selected worktrees.
 - **Multi-repo workspaces**: root and package worktrees grouped in one folder, with an optional VSCode `.code-workspace`.
@@ -278,7 +278,7 @@ Detection never makes network calls: a client counts as present when its binary 
 
 ### What the agent gets
 
-**Tools (16).** All paths in results are absolute.
+**Tools (20).** All paths in results are absolute.
 
 | Tool | Use it to |
 |------|-----------|
@@ -286,7 +286,7 @@ Detection never makes network calls: a client counts as present when its binary 
 | `inspect_repo` | Describe one repository: branches, SDK pin, path dependencies. |
 | `list_branches` | List local and `origin/*` branches of a repository, to propose base branches. |
 | `plan_create` | Dry-run a workspace: validates everything and returns the plan, changes nothing. |
-| `create_workspace` | Create the workspace after the plan; needs `confirm=true` or the user's confirmation. |
+| `create_workspace` | Create the workspace after the plan; needs `confirm=true` or the user's confirmation. The result says where it is (`container_path`) and the directory to open the agent from (`agent_dir`, with `agent_dir_reason`); the agent must tell you both. |
 | `workspace_status` | Read one workspace: validated status, branches, dirty state, ahead/behind (against `origin/<base>` when it exists), overrides. |
 | `list_worktrees` | List registered workspaces with their validated status (`show_all`, `global_scope`). |
 | `doctor` | Diagnose the state (registry vs disk, broken/prunable worktrees, missing source clones, merged branches, dirty worktrees, disk size, MCP binary). Read-only; `fix=true` applies the safe repairs after confirmation. |
@@ -297,8 +297,10 @@ Detection never makes network calls: a client counts as present when its binary 
 | `pubget` | Run `pub get` across the packages of a workspace. |
 | `verify_remote` | Check that a workspace resolves (and with `analyze=true` compiles) without its local overrides, in a temporary copy. Read-only for the workspace, but it runs network commands and needs git credentials. |
 | `clean_worktree` | Clean the managed worktree that contains the server's working directory. |
-| `get_config` | Read `scope.root`, `workspace.generate`, `sdk.manager`, `cleanup.stale_days` or `sync.update_local_base`. |
-| `set_config` | Write one of those config keys. |
+| `get_config` | Read `scope.root`, `workspace.generate`, `sdk.manager`, `cleanup.stale_days` or `sync.update_local_base`. With `project` (a root repository path) it also reads the per-project keys and returns the value with its `source`. |
+| `set_config` | Write one of those config keys; with `project` it saves a per-project default in your local config (same validation as `flutree config set --project`). Only when you ask. |
+| `unset_config` | Remove a per-project key, or the whole project section when `key` is omitted (`project` required). |
+| `list_config` | List the global settings and the roots that have a project section, or with `project` the values of that section. |
 | `get_version` | Return the flutree binary version. |
 
 **Resources.** `flutree://guide` (usage guide), `flutree://workspaces` (all workspaces), `flutree://workspace/{name}` (status of one workspace) and `flutree://config` (effective configuration).
@@ -420,6 +422,8 @@ flutree create <name> [flags]
 flutree create feature-login
 flutree create feature-login --scope ~/code --root-repo app --package core --non-interactive --yes
 ```
+
+When it succeeds, `create` prints where the workspace is (`Location`) and `Open your agent from`: the workspace folder when it has packages (so the agent sees `root/` and `packages/`), the root worktree when it is root-only. `--json` adds `container_path`, `agent_dir` and `agent_dir_reason` (`next_step` is unchanged); `add-repo` reports the same fields.
 
 If `create` fails, the branches it created are deleted again; pre-existing branches are never touched. If the scope you picked in the navigator differs from `scope.root`, the review step offers to save it as the default (`s` toggles, on by default).
 

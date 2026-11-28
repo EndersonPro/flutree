@@ -122,3 +122,10 @@ const (
 	SettingSDKManager      = "sdk.manager"
 	SettingUpdateLocalBase = "sync.update_local_base"
 )
+
+// ConfigEntry is one setting with the layer that decided it.
+type ConfigEntry struct {
+	Key    string       `json:"key"`
+	Value  string       `json:"value"`
+	Source ConfigSource `json:"source"`
+}

@@ -14,7 +14,7 @@ stdout is the JSON-RPC transport: `--json` is rejected and nothing else is writt
 | Resources | `flutree://guide`, `flutree://workspaces`, `flutree://config` and the template `flutree://workspace/{name}`. |
 | Prompts | `create_workspace_flow(name?, root_path?)`, `add_package_flow(workspace)`, `finish_workspace_flow(workspace)`. |
 | Elicitation | Asks the user directly when the client declares the `elicitation` capability; see [Asking the user](#asking-the-user). |
-| Tools | 18 tools: 9 original ones plus `discover_repos`, `inspect_repo`, `list_branches`, `plan_create`, `create_workspace`, `workspace_status`, `doctor`, `prune`, `verify_remote`. |
+| Tools | 20 tools: 9 original ones plus `discover_repos`, `inspect_repo`, `list_branches`, `plan_create`, `create_workspace`, `workspace_status`, `doctor`, `prune`, `verify_remote`, `unset_config`, `list_config`. |
 
 Tool results are JSON in a text content block. The new tools also return the same object as
 `structuredContent`. Errors are tool results with `isError: true` and a JSON body
@@ -28,7 +28,7 @@ Tool results are JSON in a text content block. The new tools also return the sam
 3. Ask the user: workspace name, root repo, packages, base branch of the root and of every package.
 4. `plan_create(...)` returns the plan and changes nothing. Show it to the user.
 5. After an explicit yes, `create_workspace(..., confirm=true)`.
-6. `workspace_status(name)` and `pubget(name)`.
+6. `workspace_status(name)` and `pubget(name)`. Then tell the user where the workspace is (`result.container_path`) and the exact directory to open the agent from (`result.agent_dir`).
 7. `add_repo` to attach more repositories; `complete_worktree` when the work is done.
 
 ## Asking the user
@@ -147,7 +147,7 @@ Without `confirm=true` nothing is created and the result is
 `{"created": false, "status": "confirmation_required", "message", "plan"}`. With it, the workspace is
 created exactly as `flutree create` does (worktrees, `pubspec_overrides.yaml`, `.git/info/exclude`,
 registry, optional `.code-workspace`, fvm/puro setup, rollback on failure) and the result is
-`{"created": true, "status": "created", "result": {record, selected_packages, workspace_path, sdk_setup[], post_create_dirty[]?, local_base_updates[]?, next_step}, "plan"}`. `sdk_setup[]` entries may carry `restored_files` and `warnings`; `post_create_dirty` is `[{repo, path, files}]` for new worktrees that are not clean besides the files flutree owns; `local_base_updates` is `[{repo, base, status: updated|up_to_date|skipped|failed, commits?, reason?}]`.
+`{"created": true, "status": "created", "result": {record, selected_packages, workspace_path, container_path, agent_dir, agent_dir_reason, sdk_setup[], post_create_dirty[]?, local_base_updates[]?, next_step}, "plan"}`. `container_path` is the workspace folder (`root/`, `packages/` and the `.code-workspace` file). `agent_dir` is where to open a coding agent: the container when the workspace has packages, the root worktree when it is root-only; `agent_dir_reason` says why. `next_step` is unchanged (`cd <root worktree>`). The agent must tell the user both paths after creating. `plan_create` already returns `agent_dir`, and `add_repo` returns `container_path`, `agent_dir` and `agent_dir_reason` too (additive fields). `sdk_setup[]` entries may carry `restored_files` and `warnings`; `post_create_dirty` is `[{repo, path, files}]` for new worktrees that are not clean besides the files flutree owns; `local_base_updates` is `[{repo, base, status: updated|up_to_date|skipped|failed, commits?, reason?}]`.
 
 ### workspace_status
 
@@ -199,5 +199,9 @@ Names and arguments are unchanged apart from the new optional `confirm` on `comp
 | `complete_worktree` | Destructive: removes the worktrees (branches stay). Refuses dirty worktrees unless `force`. Asks the user first (elicitation), or needs `confirm=true` after the agent asked. Check `workspace_status` first. Optional `delete_merged_branches=true` also deletes, after the worktrees are removed, each workspace branch merged into `origin/<base>` (`git branch -d`, never `-D`); the result adds `branches: [{repo_root, branch, status: deleted|kept, reason?, compared_to?}]`. |
 | `pubget` | `name`, `force`, `confirm` (only needed with `force=true`). |
 | `clean_worktree` | Acts on the managed worktree containing the server's working directory. |
-| `get_config` / `set_config` | Keys `scope.root`, `workspace.generate`, `sdk.manager`, `cleanup.stale_days`, `sync.update_local_base`. |
+| `get_config` / `set_config` | Keys `scope.root`, `workspace.generate`, `sdk.manager`, `cleanup.stale_days`, `sync.update_local_base`. Optional `project` (absolute path of a root repository): the call then reads/writes that project's section of the user's local config with the per-project keys `packages`, `copy_root_files` (comma-separated), `base_branch`, `package_base.<selector>`, `sdk.manager`, `sync.update_local_base`, `branch_template` and exactly the validation of `flutree config set --project` (invalid value: `input` error, nothing written). With `project`, `get_config` returns `{project, key, value, source}` (`project`, `global` or `default`) and `set_config` returns `{project, key, value}`; without it both are unchanged (`{key: value}`). Change configuration only when the user asks. |
+| `unset_config` | `project` (required), `key?`. Removes one per-project key, or the whole section when `key` is omitted; removing something not set succeeds. Returns `{project, key}`. |
+| `list_config` | `project?`. Without it: `{settings: [{key, value, source}], projects: [root paths with a section]}`; with it: `{project, settings: [{key, value, source: "project"}]}`. Read-only. |
+
+Why separate tools: `unset_config` and `list_config` mirror `config unset` and `config list`, keep `get_config`/`set_config` single-purpose (one key in, one value out) and let clients mark the read-only and mutating tools differently. Saving project defaults lets a later workspace for the same repo be one `create_workspace` call with just the name.
 | `get_version` | Binary version. |

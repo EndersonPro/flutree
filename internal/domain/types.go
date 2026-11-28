@@ -574,11 +574,18 @@ type CreateApplyOptions struct {
 }
 
 type CreateResult struct {
-	Record           RegistryRecord   `json:"record"`
-	NextStep         string           `json:"next_step"`
-	SelectedPackages []string         `json:"selected_packages"`
-	WorkspacePath    string           `json:"workspace_path"`
-	SDKSetup         []SDKSetupResult `json:"sdk_setup,omitempty"`
+	Record           RegistryRecord `json:"record"`
+	NextStep         string         `json:"next_step"`
+	SelectedPackages []string       `json:"selected_packages"`
+	WorkspacePath    string         `json:"workspace_path"`
+	// ContainerPath is the folder that holds the whole workspace: root/,
+	// packages/ and the .code-workspace file.
+	ContainerPath string `json:"container_path,omitempty"`
+	// AgentDir is the directory to open or launch a coding agent from (see
+	// AgentDirFor) and AgentDirReason says why, so the agent can tell the user.
+	AgentDir       string           `json:"agent_dir,omitempty"`
+	AgentDirReason string           `json:"agent_dir_reason,omitempty"`
+	SDKSetup       []SDKSetupResult `json:"sdk_setup,omitempty"`
 	// PackageOverrides reports the pubspec_overrides.yaml of each package worktree.
 	PackageOverrides []PackageOverrideResult `json:"package_overrides,omitempty"`
 	// PostCreateDirty lists new worktrees that are not clean after creation.
@@ -589,6 +596,18 @@ type CreateResult struct {
 	// ConfigSources says which layer decided each value; present only when the
 	// root repository has a project section in the local config.
 	ConfigSources ConfigSources `json:"config_sources,omitempty"`
+}
+
+// AgentDirFor returns the directory a coding agent should be opened from and
+// why. Layout: <container>/root/<repo> holds the root worktree and
+// <container>/packages/<repo> the package worktrees. With packages the agent
+// must see both, so it opens from the container; a root-only workspace has
+// nothing outside the root worktree.
+func AgentDirFor(containerPath, rootPath string, hasPackages bool) (dir, reason string) {
+	if hasPackages && containerPath != "" {
+		return containerPath, "The workspace has package worktrees next to the root worktree; open the agent from the workspace folder so it sees root/ and packages/."
+	}
+	return rootPath, "Root-only workspace: open the agent from the root worktree."
 }
 
 type AddRepoSyncPolicy string
@@ -615,10 +634,15 @@ type AddRepoInput struct {
 }
 
 type AddRepoResult struct {
-	WorkspaceName  string           `json:"workspace_name"`
-	AddedRepos     []string         `json:"added_repos"`
-	OverridePath   string           `json:"override_path"`
-	SelectedBranch string           `json:"selected_branch"`
+	WorkspaceName  string   `json:"workspace_name"`
+	AddedRepos     []string `json:"added_repos"`
+	OverridePath   string   `json:"override_path"`
+	SelectedBranch string   `json:"selected_branch"`
+	// ContainerPath, AgentDir and AgentDirReason: see CreateResult. After
+	// add-repo the workspace always has packages, so AgentDir is the container.
+	ContainerPath  string           `json:"container_path,omitempty"`
+	AgentDir       string           `json:"agent_dir,omitempty"`
+	AgentDirReason string           `json:"agent_dir_reason,omitempty"`
 	SDKSetup       []SDKSetupResult `json:"sdk_setup,omitempty"`
 	// PackageOverrides reports the pubspec_overrides.yaml of each package worktree.
 	PackageOverrides []PackageOverrideResult `json:"package_overrides,omitempty"`

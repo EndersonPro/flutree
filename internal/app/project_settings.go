@@ -15,10 +15,25 @@ const settingPackageBasePrefix = domain.SettingPackageBase + "."
 const projectKeysHint = "Per-project keys: packages, base_branch, package_base.<selector>, sdk.manager, sync.update_local_base, branch_template, copy_root_files."
 
 // ConfigEntry is one setting with the layer that decided it.
-type ConfigEntry struct {
-	Key    string              `json:"key"`
-	Value  string              `json:"value"`
-	Source domain.ConfigSource `json:"source"`
+type ConfigEntry = domain.ConfigEntry
+
+// ProjectConfigService is the config service plus the resolver that reads a
+// key with its deciding layer. It is what front ends that need both the
+// global and the per-project operations (the MCP server) hold.
+type ProjectConfigService struct {
+	*ConfigService
+	resolver *ConfigResolver
+}
+
+// NewProjectConfigService wraps service; resolver decides project-aware reads.
+func NewProjectConfigService(service *ConfigService, resolver *ConfigResolver) *ProjectConfigService {
+	return &ProjectConfigService{ConfigService: service, resolver: resolver}
+}
+
+// GetProject reads key for the project root with the layer that decided it,
+// exactly like `config get --project`.
+func (p *ProjectConfigService) GetProject(key, root string) (string, domain.ConfigSource, error) {
+	return p.resolver.Get(key, domain.CanonicalProjectRoot(root))
 }
 
 func unsupportedProjectKeyError(key string) error {

@@ -109,11 +109,19 @@ func RenderCreateSuccess(result domain.CreateResult) {
 		b.WriteString("\n")
 		b.WriteString(KeyValue("Workspace", result.WorkspacePath))
 	}
+	if result.ContainerPath != "" {
+		b.WriteString("\n")
+		b.WriteString(KeyValue("Location", result.ContainerPath))
+	}
 	writePackageOverrideSummary(&b, result.PackageOverrides)
 	writeSDKSummary(&b, result.SDKSetup)
 	writeLocalBaseSummary(&b, result.LocalBaseUpdates)
 	b.WriteString("\n")
 	b.WriteString(KeyValue("Next", result.NextStep))
+	if result.AgentDir != "" {
+		b.WriteString("\n")
+		b.WriteString(KeyValue("Open your agent from", result.AgentDir))
+	}
 
 	header := uiIconStyle.Render("✅") + uiSuccessHeader.Render("Worktree Created")
 	fmt.Println(header)
@@ -304,9 +312,17 @@ func RenderAddRepoSuccess(result domain.AddRepoResult) {
 	b.WriteString(KeyValue("Added repos", strings.Join(result.AddedRepos, ", ")))
 	b.WriteString("\n")
 	b.WriteString(KeyValue("Override updated", result.OverridePath))
+	if result.ContainerPath != "" {
+		b.WriteString("\n")
+		b.WriteString(KeyValue("Location", result.ContainerPath))
+	}
 	writePackageOverrideSummary(&b, result.PackageOverrides)
 	writeSDKSummary(&b, result.SDKSetup)
 	writeLocalBaseSummary(&b, result.LocalBaseUpdates)
+	if result.AgentDir != "" {
+		b.WriteString("\n")
+		b.WriteString(KeyValue("Open your agent from", result.AgentDir))
+	}
 
 	header := uiIconStyle.Render("✅") + uiSuccessHeader.Render("Repository Attached")
 	fmt.Println(header)

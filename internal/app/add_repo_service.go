@@ -364,11 +364,15 @@ func (s *AddRepoService) Run(input domain.AddRepoInput) (domain.AddRepoResult, e
 	// Moving a local branch is the last step, once the worktrees exist: a
 	// failed add-repo never touches it.
 	localBase := updateLocalBases(s.git, basePolicy, input.ConfirmLocalBaseUpdate, syncedBases)
+	agentDir, agentDirReason := domain.AgentDirFor(containerPath, rootRecord.Path, true)
 	return domain.AddRepoResult{
 		WorkspaceName:  rootRecord.Name,
 		AddedRepos:     added,
 		OverridePath:   overridePath,
 		SelectedBranch: rootRecord.Branch,
+		ContainerPath:  containerPath,
+		AgentDir:       agentDir,
+		AgentDirReason: agentDirReason,
 		SDKSetup:       sdkResults,
 
 		PackageOverrides: packageOverrideResults,
