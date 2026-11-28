@@ -26,7 +26,7 @@ func (r *Repository) Load() (domain.UserConfigDocument, error) {
 		return domain.UserConfigDocument{}, err
 	}
 
-	b, err := os.ReadFile(r.Path)
+	b, err := fsutil.ReadFile(r.Path)
 	if err != nil {
 		return domain.UserConfigDocument{}, domain.NewError(domain.CategoryPersistence, 5, "Failed to read config file.", r.Path, err)
 	}

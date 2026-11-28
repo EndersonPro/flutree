@@ -36,7 +36,7 @@ func (r *Repository) load() (domain.RegistryDocument, error) {
 	if err := r.ensureExists(); err != nil {
 		return domain.RegistryDocument{}, err
 	}
-	b, err := os.ReadFile(r.Path)
+	b, err := fsutil.ReadFile(r.Path)
 	if err != nil {
 		return domain.RegistryDocument{}, domain.NewError(domain.CategoryPersistence, 5, "Failed to read registry file.", r.Path, err)
 	}
