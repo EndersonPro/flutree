@@ -275,3 +275,37 @@ func TestDoctorFixRepairsBrokenMCPEntry(t *testing.T) {
 		t.Fatal("expected one backup")
 	}
 }
+
+func TestMCPInstallRepairReportsAnUnreadableConfig(t *testing.T) {
+	b := newBrewLayout(t)
+	file := b.cursorFile()
+	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	original := "{\n  // my servers\n  \"mcpServers\": {\"flutree\": {\"command\": \"/opt/homebrew/Cellar/flutree/2.1.0/bin/flutree\"}}\n}\n"
+	if err := os.WriteFile(file, []byte(original), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{
+		{"mcp", "install", "--repair", "--client", "cursor"},
+		{"mcp", "install", "--repair", "--client", "cursor", "--force"},
+		{"mcp", "install", "--repair", "--client", "cursor", "--dry-run"},
+	} {
+		res := b.run(t, args...)
+		res.requireCode(t, 1)
+		if strings.Contains(res.stdout, "Nothing to repair") || !strings.Contains(res.stdout+res.stderr, "cannot read") {
+			t.Fatalf("%v: an unreadable config must be reported, not skipped:\n%s\n%s", args, res.stdout, res.stderr)
+		}
+	}
+	res := b.run(t, "mcp", "install", "--repair", "--client", "cursor", "--json")
+	res.requireCode(t, 1)
+	if !strings.Contains(res.stdout, `"reason":"unreadable"`) && !strings.Contains(res.stdout, `"reason": "unreadable"`) {
+		t.Fatalf("--json must list the unreadable config:\n%s", res.stdout)
+	}
+	if got, _ := os.ReadFile(file); string(got) != original {
+		t.Fatalf("an unreadable config must never be rewritten:\n%s", got)
+	}
+	if len(backupsOf(t, file)) != 0 {
+		t.Fatal("no backup expected")
+	}
+}

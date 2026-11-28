@@ -18,6 +18,9 @@ const (
 	FixVersioned FixReason = "versioned"
 	// FixBroken: the command is not an existing executable.
 	FixBroken FixReason = "broken"
+	// FixUnreadable: the config exists but cannot be read, so it is reported
+	// and never rewritten.
+	FixUnreadable FixReason = "unreadable"
 )
 
 // FixItem is one planned (and, after ApplyFix, executed) command rewrite.
@@ -107,6 +110,27 @@ func (inst *Installer) PlanFix(opts Options, stable string) ([]FixItem, error) {
 			continue
 		}
 		items = append(items, FixItem{Client: c.Client, ConfigPath: c.ConfigPath, From: c.Command, To: stable, Reason: reason, Diff: FixDiff(c.ConfigPath, c.Command, stable)})
+	}
+	return items, nil
+}
+
+// UnreadableConfigs lists, as failed items, the detected configs that cannot
+// be read: a repair cannot tell whether they hold a stale flutree entry, so it
+// reports them instead of saying there is nothing to repair. It writes nothing.
+func (inst *Installer) UnreadableConfigs(opts Options) ([]FixItem, error) {
+	checks, err := inst.Diagnose(opts)
+	if err != nil {
+		return nil, err
+	}
+	var items []FixItem
+	for _, c := range checks {
+		if !c.Unreadable {
+			continue
+		}
+		items = append(items, FixItem{
+			Client: c.Client, ConfigPath: c.ConfigPath, Reason: FixUnreadable, Status: OutcomeError,
+			Message: "cannot read config: " + c.Message + "; fix the file by hand, flutree never rewrites it",
+		})
 	}
 	return items, nil
 }

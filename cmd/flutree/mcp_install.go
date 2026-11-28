@@ -119,6 +119,7 @@ func newMCPInstallCmd() *cobra.Command {
 			"(Homebrew Cellar/<version>, scoop apps/flutree/<version>, ...) to the stable path of the running binary. " +
 			"It shows a diff per file, copies each file it changes to <file>.flutree-bak-<timestamp> (the backup path is reported), " +
 			"keeps every other key and server untouched and refuses a config with comments unless --force. " +
+			"A config it cannot read (malformed JSON) is reported as an error and never rewritten. " +
 			"Run it after upgrading flutree if an AI client can no longer start the MCP server. --dry-run shows the diffs without writing.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -168,10 +169,15 @@ func runMCPRepair(cmd *cobra.Command, installer *mcpinstall.Installer, opts mcpi
 	if err != nil {
 		return domain.NewError(domain.CategoryUnexpected, 1, err.Error(), "", err)
 	}
+	unreadable, err := installer.UnreadableConfigs(opts)
+	if err != nil {
+		return domain.NewError(domain.CategoryUnexpected, 1, err.Error(), "", err)
+	}
 	fixes := plan
 	if !opts.DryRun && len(plan) > 0 {
 		fixes = installer.ApplyFix(opts, plan, force)
 	}
+	fixes = append(fixes, unreadable...)
 	failed := false
 	for _, f := range fixes {
 		if f.Status != "" && f.Status != mcpinstall.OutcomeConfigured {
@@ -203,6 +209,9 @@ func renderRepair(out io.Writer, cmd *cobra.Command, stable mcpinstall.StablePat
 	}
 	for _, f := range fixes {
 		switch {
+		case f.Reason == mcpinstall.FixUnreadable:
+			fmt.Fprintf(cmd.ErrOrStderr(), "[ERR]  %s: %s (%s)\n", f.Client, f.Message, f.ConfigPath)
+			continue
 		case dryRun:
 			fmt.Fprintf(out, "[DRY]  %s: would rewrite the command to %s (%s) [%s]\n", f.Client, f.To, f.ConfigPath, f.Reason)
 		case f.Status == mcpinstall.OutcomeConfigured:

@@ -501,7 +501,7 @@ AI agent integration over the Model Context Protocol. See the README section "Se
 
 - `flutree mcp serve`: start the stdio MCP server (clients launch it; do not pass `--json`).
 - `flutree mcp install [--client NAMES] [--scope user|project] [--dry-run] [--force]`: write the flutree entry into detected AI clients.
-- `flutree mcp install --repair [--dry-run] [--force] [--json]`: rewrite existing flutree entries whose command is missing or version-pinned (`Cellar/<version>`, `scoop/apps/flutree/<version>`) to the stable path; diff per file, backup `<file>.flutree-bak-<timestamp>` of each changed file. Run it after upgrading flutree. `flutree doctor --fix` applies the same repair.
+- `flutree mcp install --repair [--dry-run] [--force] [--json]`: rewrite existing flutree entries whose command is missing or version-pinned (`Cellar/<version>`, `scoop/apps/flutree/<version>`) to the stable path; diff per file, backup `<file>.flutree-bak-<timestamp>` of each changed file. A config that cannot be read (for example malformed JSON) is reported as an error (`reason: unreadable`, exit code 1) and never rewritten. Run it after upgrading flutree. `flutree doctor --fix` applies the same repair.
 - `flutree mcp uninstall [--client NAMES] [--scope user|project] [--dry-run]`: remove only the flutree entry.
 - `flutree mcp doctor [--scope user|project]`: diagnose binary, client entries and a live handshake; exits `1` on `[ERR]`.
 
