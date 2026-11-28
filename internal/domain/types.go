@@ -726,7 +726,20 @@ const (
 const (
 	DoctorFixRemoveEntry            = "remove_registry_entry"
 	DoctorFixRemoveWorktreeMetadata = "remove_worktree_metadata"
+	// DoctorFixPruneWorktrees runs `git worktree prune` in a known source
+	// repository. It is planned only when asked for (doctor --prune-worktrees).
+	DoctorFixPruneWorktrees = "prune_worktrees"
 )
+
+// DoctorOptions tunes one doctor run.
+type DoctorOptions struct {
+	// Base forces the base branch of the merged_branches check (it wins over the
+	// recorded base).
+	Base string
+	// PruneWorktrees plans a worktree prune fix for every known source
+	// repository that still lists worktrees whose folder is gone.
+	PruneWorktrees bool
+}
 
 // DoctorItem is one finding of a doctor check.
 type DoctorItem struct {
@@ -736,6 +749,12 @@ type DoctorItem struct {
 	Path    string `json:"path,omitempty"`
 	// SizeBytes is set by the disk_usage check.
 	SizeBytes *int64 `json:"size_bytes,omitempty"`
+	// Kind classifies an unregistered folder (registry_vs_disk check).
+	Kind string `json:"kind,omitempty"`
+	// BaseBranch, BaseInferred and MergeMethod describe a merged_branches item.
+	BaseBranch   string `json:"base_branch,omitempty"`
+	BaseInferred bool   `json:"base_inferred,omitempty"`
+	MergeMethod  string `json:"merge_method,omitempty"`
 }
 
 // DoctorCheck groups the findings of one check; Status is the worst of its items.

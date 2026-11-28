@@ -24,27 +24,34 @@ func newDoctorService() *app.DoctorService {
 	reg := registry.NewDefault()
 	return app.NewDoctorService(&infraGit.Gateway{}, reg).
 		WithWorktreesRoot(filepath.Dir(reg.Path)).
+		WithDefaultBase(newDefaultBaseSource(reg)).
 		WithMCPCheck(mcpDoctorItems)
 }
 
 func newDoctorCmd() *cobra.Command {
-	var fix, yes bool
+	var fix, yes, pruneWorktrees bool
+	var base string
 	cmd := &cobra.Command{
 		Use:   "doctor",
 		Short: "Diagnose the flutree state (registry, worktrees, source repos, branches, disk, MCP binary)",
 		Long: "Read-only health report: registry entries whose folder is gone and orphan worktree folders, broken worktrees, " +
 			"prunable `git worktree list --porcelain` entries per source repository, workspaces whose source clone no longer " +
-			"exists, branches already merged into origin/<base> (the local base when there is no origin ref), dirty worktrees, " +
+			"exists, branches already merged into origin/<base> (the local base when there is no origin ref; also squash or rebase merges; a record without a recorded base gets an inferred one, marked base_inferred, and --base <branch> forces it), dirty worktrees, " +
 			"disk size per workspace and the health of the MCP binary.\n\n" +
 			"Output is grouped by check with [OK]/[WARN]/[ERR]; --json prints the stable document with schema \"flutree.doctor/v1\". " +
 			"Exit code 0 when there is no [ERR], 1 otherwise.\n\n" +
 			"--fix lists the safe actions (remove registry entries whose folder is gone; remove the git metadata of those flutree worktrees in their source repositories, never touching other worktrees)" +
 			", asks for confirmation (or pass --yes when there is no terminal) and applies only those. " +
-			"It never deletes folders or branches.",
+			"--prune-worktrees (with --fix) also plans `git worktree prune` in every known source repository that still lists worktrees whose folder is gone, which drops the git metadata of non-flutree ones too. " +
+			"It never deletes folders or branches: removing folders is what `flutree prune` is for.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if pruneWorktrees && !fix {
+				return domain.NewError(domain.CategoryInput, 2, "--prune-worktrees needs --fix.", "Run: flutree doctor --fix --prune-worktrees", nil)
+			}
 			service := newDoctorService()
-			report, err := service.Diagnose()
+			opts := domain.DoctorOptions{Base: base, PruneWorktrees: pruneWorktrees}
+			report, err := service.DiagnoseWith(opts)
 			if err != nil {
 				return err
 			}
@@ -68,7 +75,7 @@ func newDoctorCmd() *cobra.Command {
 				}
 				if confirmed {
 					applied := service.ApplyFixes(report.Fixes)
-					report, err = service.Diagnose()
+					report, err = service.DiagnoseWith(opts)
 					if err != nil {
 						return err
 					}
@@ -89,6 +96,8 @@ func newDoctorCmd() *cobra.Command {
 	}
 	cmd.Flags().BoolVar(&fix, "fix", false, "Apply the safe fixes (remove registry entries whose folder is gone and their git worktree metadata) after confirmation")
 	cmd.Flags().BoolVar(&yes, "yes", false, "Confirm --fix without prompting (required when there is no terminal)")
+	cmd.Flags().BoolVar(&pruneWorktrees, "prune-worktrees", false, "With --fix, also run git worktree prune in every known source repository that lists worktrees whose folder is gone")
+	cmd.Flags().StringVar(&base, "base", "", "Force this base branch for the merged-branches check (default: the recorded base, else an inferred one)")
 	return cmd
 }
 

@@ -20,6 +20,7 @@ type DoctorService struct {
 	registry      RegistryPort
 	worktreesRoot string
 	mcpCheck      func() []domain.DoctorItem
+	defaultBase   DefaultBaseSource
 }
 
 func NewDoctorService(git GitPort, registry RegistryPort) *DoctorService {
@@ -34,6 +35,13 @@ func (s *DoctorService) WithWorktreesRoot(dir string) *DoctorService {
 	return s
 }
 
+// WithDefaultBase sets where the configured default base of a repository is read
+// from when a record has no base_branch (see baseResolver).
+func (s *DoctorService) WithDefaultBase(source DefaultBaseSource) *DoctorService {
+	s.defaultBase = source
+	return s
+}
+
 // WithMCPCheck registers the MCP binary check. It is injected because the MCP
 // installation lives outside the application layer.
 func (s *DoctorService) WithMCPCheck(check func() []domain.DoctorItem) *DoctorService {
@@ -42,6 +50,12 @@ func (s *DoctorService) WithMCPCheck(check func() []domain.DoctorItem) *DoctorSe
 }
 
 func (s *DoctorService) Diagnose() (domain.DoctorReport, error) {
+	return s.DiagnoseWith(domain.DoctorOptions{})
+}
+
+// DiagnoseWith is Diagnose with options: a forced base for the merge check and
+// the optional worktree prune fixes.
+func (s *DoctorService) DiagnoseWith(opts domain.DoctorOptions) (domain.DoctorReport, error) {
 	records, err := s.registry.ListRecords()
 	if err != nil {
 		return domain.DoctorReport{}, err
@@ -54,12 +68,13 @@ func (s *DoctorService) Diagnose() (domain.DoctorReport, error) {
 	}
 
 	var fixes []domain.DoctorFix
+	bases := baseResolver{git: s.git, forced: opts.Base, defaultBase: s.defaultBase}
 	checks := []domain.DoctorCheck{
-		s.checkRegistry(records, states, validator, &fixes),
+		s.checkRegistry(records, states, validator, bases, &fixes),
 		s.checkHealth(records, states),
-		s.checkPrunable(records, validator),
+		s.checkPrunable(records, validator, opts, &fixes),
 		s.checkSources(records, validator),
-		s.checkMerged(records, states),
+		s.checkMerged(records, states, bases),
 		s.checkDirty(records, states),
 		s.checkDisk(records),
 	}
@@ -125,7 +140,7 @@ func folderExists(path string) bool {
 // A root entry whose folder is gone is fixed together with its package entries
 // only when every package folder is gone too; otherwise nothing is removed for
 // that workspace, so no package entry is left orphaned.
-func (s *DoctorService) checkRegistry(records []domain.RegistryRecord, states map[string]worktreeState, v *worktreeValidator, fixes *[]domain.DoctorFix) domain.DoctorCheck {
+func (s *DoctorService) checkRegistry(records []domain.RegistryRecord, states map[string]worktreeState, v *worktreeValidator, bases baseResolver, fixes *[]domain.DoctorFix) domain.DoctorCheck {
 	var items []domain.DoctorItem
 	known := map[string]struct{}{}
 	byName := map[string]domain.RegistryRecord{}
@@ -190,13 +205,10 @@ func (s *DoctorService) checkRegistry(records []domain.RegistryRecord, states ma
 			addFix(m)
 		}
 	}
-	for _, dir := range s.worktreeFolders() {
-		if _, ok := known[canonicalPath(dir)]; ok {
-			continue
-		}
+	for _, e := range newUnregisteredScanner(s.git, s.worktreesRoot, records, bases).scan() {
 		items = append(items, domain.DoctorItem{
-			Status: domain.DoctorWarn, Path: dir,
-			Message: "worktree folder is not in the registry (orphan); flutree never deletes it, remove it yourself if it is leftover",
+			Status: domain.DoctorWarn, Path: e.Path, Kind: e.Kind,
+			Message: orphanMessage(e),
 		})
 	}
 	return finishCheck(domain.DoctorCheckRegistry, "Registry vs disk", items,
@@ -240,34 +252,22 @@ func (s *DoctorService) gitListsMissingWorktree(v *worktreeValidator, rec domain
 	return false
 }
 
-// worktreeFolders lists <root>/<workspace>/root/* and <root>/<workspace>/packages/*.
-func (s *DoctorService) worktreeFolders() []string {
-	if s.worktreesRoot == "" {
-		return nil
+// orphanMessage describes an unregistered folder for the doctor report.
+func orphanMessage(e domain.UnregisteredEntry) string {
+	var b strings.Builder
+	b.WriteString("worktree folder is not in the registry (orphan, " + e.Kind + ")")
+	switch {
+	case e.Kind == domain.UnregisteredForeignGit:
+		b.WriteString("; flutree never removes it")
+	case e.Symlink:
+		b.WriteString("; `flutree prune --include-unregistered` removes the link only")
+	default:
+		b.WriteString("; `flutree prune --include-unregistered` lists what removing it would lose and removes it on request; doctor --fix never deletes folders")
 	}
-	var out []string
-	workspaces, err := os.ReadDir(s.worktreesRoot)
-	if err != nil {
-		return nil
+	if e.Warning != "" && !e.Symlink {
+		b.WriteString("; " + e.Warning)
 	}
-	for _, ws := range workspaces {
-		if !ws.IsDir() || strings.HasPrefix(ws.Name(), ".") {
-			continue
-		}
-		for _, sub := range []string{"root", "packages"} {
-			entries, err := os.ReadDir(filepath.Join(s.worktreesRoot, ws.Name(), sub))
-			if err != nil {
-				continue
-			}
-			for _, e := range entries {
-				if e.IsDir() {
-					out = append(out, filepath.Join(s.worktreesRoot, ws.Name(), sub, e.Name()))
-				}
-			}
-		}
-	}
-	sort.Strings(out)
-	return out
+	return b.String()
 }
 
 // checkHealth reports worktrees whose folder exists but git no longer accepts
@@ -290,7 +290,7 @@ func (s *DoctorService) checkHealth(records []domain.RegistryRecord, states map[
 // checkPrunable lists, per source repository, the worktrees git still tracks
 // although their folder is gone (git worktree list --porcelain). Only the
 // flutree-managed ones are ever fixed; the others are reported and left alone.
-func (s *DoctorService) checkPrunable(records []domain.RegistryRecord, v *worktreeValidator) domain.DoctorCheck {
+func (s *DoctorService) checkPrunable(records []domain.RegistryRecord, v *worktreeValidator, opts domain.DoctorOptions, fixes *[]domain.DoctorFix) domain.DoctorCheck {
 	managed := map[string]struct{}{}
 	for _, rec := range records {
 		managed[canonicalLoose(rec.Path)] = struct{}{}
@@ -301,6 +301,7 @@ func (s *DoctorService) checkPrunable(records []domain.RegistryRecord, v *worktr
 		if !src.usable {
 			continue
 		}
+		prunable := 0
 		for i, e := range src.entries {
 			if i == 0 || e.IsLocked || e.IsBare {
 				continue // the first entry is the main worktree
@@ -308,6 +309,7 @@ func (s *DoctorService) checkPrunable(records []domain.RegistryRecord, v *worktr
 			if !e.Prunable && folderExists(e.Path) {
 				continue
 			}
+			prunable++
 			msg := "git still lists a worktree whose folder is gone (prunable)"
 			if _, ok := managed[canonicalLoose(e.Path)]; !ok {
 				msg += "; it is not managed by flutree, so --fix leaves it untouched"
@@ -316,8 +318,21 @@ func (s *DoctorService) checkPrunable(records []domain.RegistryRecord, v *worktr
 				Status: domain.DoctorWarn, Subject: root, Path: e.Path, Message: msg,
 			})
 		}
+		if opts.PruneWorktrees && prunable > 0 {
+			*fixes = append(*fixes, domain.DoctorFix{
+				Action: domain.DoctorFixPruneWorktrees, Subject: root,
+				Description: fmt.Sprintf("prune the git worktree metadata in %s (%d entr%s whose folder is gone)", root, prunable, pluralY(prunable)),
+			})
+		}
 	}
 	return finishCheck(domain.DoctorCheckPrunable, "Prunable worktrees", items, "no prunable worktree entries in any source repository")
+}
+
+func pluralY(n int) string {
+	if n == 1 {
+		return "y"
+	}
+	return "ies"
 }
 
 // checkSources reports workspaces whose source clone no longer exists.
@@ -339,41 +354,81 @@ func (s *DoctorService) checkSources(records []domain.RegistryRecord, v *worktre
 	return finishCheck(domain.DoctorCheckSources, "Source repositories", items, "every source repository exists")
 }
 
-// checkMerged reports branches already merged into origin/<base> (the local
-// base when there is no origin ref), via git merge-base --is-ancestor.
-func (s *DoctorService) checkMerged(records []domain.RegistryRecord, states map[string]worktreeState) domain.DoctorCheck {
+// checkMerged reports branches already merged into their base: an ancestor of
+// origin/<base> (the local base without an origin ref), a squash or rebase merge
+// whose content is already in the base, or a branch origin deleted whose pull
+// request a forge CLI reports as merged. A record without base_branch gets an
+// inferred base (marked base_inferred); a worktree whose base cannot be inferred
+// is skipped. An unknown merge state is never reported as merged.
+func (s *DoctorService) checkMerged(records []domain.RegistryRecord, states map[string]worktreeState, bases baseResolver) domain.DoctorCheck {
 	var items []domain.DoctorItem
-	checked, skipped := 0, 0
+	checked, skipped, inferredCount := 0, 0, 0
 	for _, rec := range records {
 		st := states[rec.Name]
 		if st.Status == domain.StatusCompleted || st.Status == domain.StatusMissing ||
 			(st.Status == domain.StatusBroken && st.Reason == domain.ReasonSourceRepoMissing) {
 			continue
 		}
-		if strings.TrimSpace(rec.BaseBranch) == "" || strings.TrimSpace(rec.Branch) == "" {
+		inferred := bases.resolve(rec)
+		if inferred.Base == "" || strings.TrimSpace(rec.Branch) == "" {
 			skipped++
 			continue
 		}
-		merged, comparedTo, err := s.git.BranchMergedInto(rec.RepoRoot, rec.Branch, rec.BaseBranch)
+		verdict := detectMerge(s.git, rec.RepoRoot, rec.Branch, inferred.Base)
 		checked++
+		if inferred.Inferred {
+			inferredCount++
+		}
+		item := domain.DoctorItem{
+			Status: domain.DoctorWarn, Subject: rec.Name,
+			BaseBranch: inferred.Base, BaseInferred: inferred.Inferred,
+		}
+		note := ""
+		if inferred.Inferred {
+			note = " [base '" + inferred.Base + "' inferred: " + describeBaseSource(inferred.Source) + "]"
+		}
 		switch {
-		case err != nil:
-			items = append(items, domain.DoctorItem{
-				Status: domain.DoctorWarn, Subject: rec.Name,
-				Message: "could not check whether branch '" + rec.Branch + "' is merged: " + err.Error(),
-			})
-		case merged:
-			items = append(items, domain.DoctorItem{
-				Status: domain.DoctorWarn, Subject: rec.Name,
-				Message: "branch '" + rec.Branch + "' is merged into " + comparedTo + "; the workspace can be completed",
-			})
+		case verdict.Err != nil:
+			item.Message = "could not check whether branch '" + rec.Branch + "' is merged: " + verdict.Err.Error() + note
+			items = append(items, item)
+		case verdict.Merged:
+			item.MergeMethod = verdict.Method
+			item.Message = "branch '" + rec.Branch + "' is merged into " + verdict.ComparedTo + describeMergeMethod(verdict.Method) + "; the workspace can be completed" + note
+			items = append(items, item)
 		}
 	}
 	msg := fmt.Sprintf("%d branches checked, none merged", checked)
+	if inferredCount > 0 {
+		msg += fmt.Sprintf(" (%d with an inferred base)", inferredCount)
+	}
 	if skipped > 0 {
-		msg += fmt.Sprintf(" (%d without a recorded base were skipped)", skipped)
+		msg += fmt.Sprintf(" (%d skipped: no base recorded and none could be inferred)", skipped)
 	}
 	return finishCheck(domain.DoctorCheckMerged, "Merged branches", items, msg)
+}
+
+func describeBaseSource(source string) string {
+	switch source {
+	case BaseSourceFlag:
+		return "forced with --base"
+	case BaseSourceConfig:
+		return "the configured default base"
+	case BaseSourceOriginHead:
+		return "the default branch of origin"
+	case BaseSourceClosest:
+		return "the closest of develop, main and master"
+	}
+	return source
+}
+
+func describeMergeMethod(method string) string {
+	switch method {
+	case MergeMethodSquash:
+		return " (squash or rebase merge: its content is already there)"
+	case MergeMethodForgePR:
+		return " (deleted on origin; the forge reports a merged pull request)"
+	}
+	return ""
 }
 
 // checkDirty reports valid worktrees with uncommitted changes.
@@ -496,56 +551,77 @@ func uniqueRepoRoots(records []domain.RegistryRecord) []string {
 }
 
 // ApplyFixes performs the given safe actions: removing the git metadata of
-// flutree-managed worktrees whose folder is gone, and removing registry
-// entries whose folder is gone. Each action re-checks its precondition right
-// before acting. It never deletes a folder or a branch, and it never touches
-// git metadata of worktrees that are not in the registry.
+// flutree-managed worktrees whose folder is gone, removing registry entries
+// whose folder is gone (both through the routine prune and complete share), and,
+// when planned, pruning the worktree metadata of a known source repository.
+// Each action re-checks its precondition right before acting. It never deletes
+// a folder or a branch, and it never touches git metadata of worktrees that are
+// not in the registry except through that explicit repository-wide prune.
 func (s *DoctorService) ApplyFixes(fixes []domain.DoctorFix) []domain.DoctorFixResult {
 	ordered := append([]domain.DoctorFix{}, fixes...)
-	// Metadata is resolved through the registry entry, so it goes first.
-	sort.SliceStable(ordered, func(i, j int) bool {
-		return ordered[i].Action == domain.DoctorFixRemoveWorktreeMetadata && ordered[j].Action != domain.DoctorFixRemoveWorktreeMetadata
-	})
+	// Metadata is resolved through the registry entry, so it goes first; the
+	// repository-wide prune comes before the entries are dropped.
+	rank := func(action string) int {
+		switch action {
+		case domain.DoctorFixRemoveWorktreeMetadata:
+			return 0
+		case domain.DoctorFixPruneWorktrees:
+			return 1
+		}
+		return 2
+	}
+	sort.SliceStable(ordered, func(i, j int) bool { return rank(ordered[i].Action) < rank(ordered[j].Action) })
+	remover := goneRecordRemover{git: s.git, registry: s.registry}
 	results := make([]domain.DoctorFixResult, 0, len(ordered))
 	for _, fix := range ordered {
 		res := domain.DoctorFixResult{Action: fix.Action, Subject: fix.Subject}
 		switch fix.Action {
 		case domain.DoctorFixRemoveEntry:
 			rec, err := s.registry.Get(fix.Subject)
-			switch {
-			case err != nil:
-				res.Status, res.Message = "skipped", "registry entry no longer exists"
-			case folderExists(rec.Path):
-				res.Status, res.Message = "skipped", "the folder exists again; the entry was kept"
-			default:
-				if _, err := s.registry.Remove(fix.Subject); err != nil {
-					res.Status, res.Message = "failed", err.Error()
-				} else {
-					res.Status, res.Message = "applied", "registry entry removed"
-				}
+			if err != nil {
+				res.Status, res.Message = fixSkipped, "registry entry no longer exists"
+			} else {
+				res.Status, res.Message = remover.RemoveEntry(rec)
 			}
 		case domain.DoctorFixRemoveWorktreeMetadata:
-			rec, ok := s.managedRecordAt(fix.Subject)
-			switch {
-			case !ok:
-				res.Status, res.Message = "skipped", "not a worktree managed by flutree"
-			case folderExists(rec.Path):
-				res.Status, res.Message = "skipped", "the folder exists again; its git metadata was kept"
-			case !folderExists(rec.RepoRoot):
-				res.Status, res.Message = "skipped", "source repository folder is gone"
-			default:
-				if err := s.git.RemoveWorktreeMetadata(rec.RepoRoot, rec.Path); err != nil {
-					res.Status, res.Message = "failed", err.Error()
-				} else {
-					res.Status, res.Message = "applied", "git metadata removed"
-				}
+			if rec, ok := s.managedRecordAt(fix.Subject); !ok {
+				res.Status, res.Message = fixSkipped, "not a worktree managed by flutree"
+			} else {
+				res.Status, res.Message = remover.RemoveMetadata(rec)
 			}
+		case domain.DoctorFixPruneWorktrees:
+			res.Status, res.Message = s.pruneWorktrees(fix.Subject)
 		default:
-			res.Status, res.Message = "skipped", "unknown action"
+			res.Status, res.Message = fixSkipped, "unknown action"
 		}
 		results = append(results, res)
 	}
 	return results
+}
+
+// pruneWorktrees prunes the worktree metadata of repoRoot when it is one of the
+// source repositories of the registry.
+func (s *DoctorService) pruneWorktrees(repoRoot string) (string, string) {
+	known := false
+	records, err := s.registry.ListRecords()
+	if err == nil {
+		for _, rec := range records {
+			known = known || filepath.Clean(rec.RepoRoot) == filepath.Clean(repoRoot)
+		}
+	}
+	port, ok := s.git.(WorktreePrunePort)
+	switch {
+	case !known:
+		return fixSkipped, "not a source repository of the registry"
+	case !folderExists(repoRoot):
+		return fixSkipped, "source repository folder is gone"
+	case !ok:
+		return fixSkipped, "this git adapter cannot prune worktrees"
+	}
+	if err := port.PruneWorktrees(repoRoot); err != nil {
+		return fixFailed, err.Error()
+	}
+	return fixApplied, "worktree metadata pruned"
 }
 
 // managedRecordAt finds the registry record whose worktree is at path.
