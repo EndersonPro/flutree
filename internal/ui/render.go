@@ -416,6 +416,10 @@ func RenderWorkspaceStatus(status domain.WorkspaceStatus) {
 		b.WriteString("\n")
 		b.WriteString(KeyValue("Workspace file", status.WorkspaceFile))
 	}
+	if status.Linked {
+		b.WriteString("\n")
+		b.WriteString(KeyValue("Linked", fmt.Sprintf("yes: %d pubspec.yaml file(s) hold a flutree managed block; run 'flutree unlink-remote %s' before merging", len(status.LinkedFiles), status.Name)))
+	}
 
 	worktrees := append([]domain.WorktreeStatus{status.Root}, status.Packages...)
 	rows := make([][]string, 0, len(worktrees))

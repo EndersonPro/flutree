@@ -95,6 +95,27 @@ old behavior may notice.
 - **Who is affected:** anyone whose git dependencies need an interactive passphrase or host-key confirmation.
 - **What to do:** load the key in an ssh agent (or use a credential helper) before running `verify-remote`, so it can authenticate without prompting.
 
+### `pubspec.yaml` can now be edited, only by the opt-in `link-remote`
+
+- **What changed:** until now flutree never edited a `pubspec.yaml` ("`pubspec.yaml` is never edited"
+  appeared in the docs and the MCP instructions). The new `flutree link-remote <workspace>` (MCP
+  `link_remote`) writes temporary git overrides, pointing at the ticket branches of the sibling
+  repositories, into `dependency_overrides` of every repository of the workspace so CI can resolve
+  them. Everything it writes sits between `# flutree:managed-begin <workspace>` and
+  `# flutree:managed-end`; `flutree unlink-remote` (MCP `unlink_remote`) removes it and restores
+  the file byte for byte. `create`, `add-repo` and every other command still never touch
+  `pubspec.yaml`, and nothing changes unless you run `link-remote`. `status --json` gains
+  `linked` and `linked_files`; `doctor` adds a `linked_overrides` check only when a workspace is
+  linked. New commands `unlink-remote` and `check-unlinked` and the MCP tools `link_remote`,
+  `unlink_remote` and `check_unlinked` (23 tools in total).
+- **Who is affected:** anyone who relies on flutree leaving `pubspec.yaml` untouched (for example a
+  hook that fails on a modified `pubspec.yaml`), and MCP clients that allow-list tools by name.
+  Nothing existing was removed or renamed.
+- **What to do:** nothing, unless you adopt `link-remote`. If you do, guard the merge with
+  `flutree check-unlinked` in CI or a global git hook (snippets in `docs/usage.md`); flutree never
+  installs hooks or files in your repositories. Clients that pin a list of allowed tools need
+  `link_remote`, `unlink_remote` and `check_unlinked` added.
+
 ## 2.0.0
 
 2.0.0 moved the command layer to spf13/cobra and tightened the MCP safety

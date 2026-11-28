@@ -226,6 +226,10 @@ type WorkspaceStatus struct {
 	Root          WorktreeStatus   `json:"root"`
 	Packages      []WorktreeStatus `json:"packages"`
 	Overrides     OverridesInfo    `json:"pubspec_overrides"`
+	// Linked is true when a pubspec.yaml of the workspace holds a flutree
+	// managed block (link-remote); LinkedFiles lists those files.
+	Linked      bool     `json:"linked"`
+	LinkedFiles []string `json:"linked_files"`
 }
 
 type RegistryRecord struct {
@@ -712,8 +716,10 @@ const (
 	DoctorCheckSources  = "source_repos"
 	DoctorCheckMerged   = "merged_branches"
 	DoctorCheckDirty    = "dirty_worktrees"
-	DoctorCheckDisk     = "disk_usage"
-	DoctorCheckMCP      = "mcp_binary"
+	// DoctorCheckLinked appears only when a workspace holds a link-remote block.
+	DoctorCheckLinked = "linked_overrides"
+	DoctorCheckDisk   = "disk_usage"
+	DoctorCheckMCP    = "mcp_binary"
 )
 
 // Doctor fix actions.

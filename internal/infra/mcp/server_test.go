@@ -28,6 +28,9 @@ var expectedToolNames = []string{
 	"doctor",
 	"prune",
 	"verify_remote",
+	"link_remote",
+	"unlink_remote",
+	"check_unlinked",
 }
 
 func fullServices() MCPServices {
@@ -44,6 +47,7 @@ func fullServices() MCPServices {
 		Prune:    &fakePruneRunner{},
 
 		VerifyRemote: &fakeVerifyRemoteRunner{},
+		LinkRemote:   &fakeLinkRemoteRunner{},
 	}
 }
 

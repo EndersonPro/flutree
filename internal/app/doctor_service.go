@@ -63,6 +63,11 @@ func (s *DoctorService) Diagnose() (domain.DoctorReport, error) {
 		s.checkDirty(records, states),
 		s.checkDisk(records),
 	}
+	// Only reported when something is linked, so an unlinked state keeps the
+	// exact report it always had.
+	if linked := s.checkLinked(records); len(linked.Items) > 0 {
+		checks = append(checks, linked)
+	}
 	if s.mcpCheck != nil {
 		checks = append(checks, finishCheck(domain.DoctorCheckMCP, "MCP binary", s.mcpCheck(), "MCP binary check produced no result"))
 	}
@@ -397,6 +402,32 @@ func (s *DoctorService) checkDirty(records []domain.RegistryRecord, states map[s
 		}
 	}
 	return finishCheck(domain.DoctorCheckDirty, "Dirty worktrees", items, fmt.Sprintf("%d worktrees checked, all clean", checked))
+}
+
+// checkLinked warns about workspaces whose pubspec.yaml files hold a flutree
+// managed block (link-remote): those edits are temporary and must not be merged.
+func (s *DoctorService) checkLinked(records []domain.RegistryRecord) domain.DoctorCheck {
+	byWorkspace := map[string][]string{}
+	var names []string
+	for _, rec := range records {
+		root, _ := splitPackageRecordName(rec.Name)
+		for _, file := range linkedPubspecs("", rec.Path) {
+			if _, seen := byWorkspace[root]; !seen {
+				names = append(names, root)
+			}
+			byWorkspace[root] = append(byWorkspace[root], file)
+		}
+	}
+	sort.Strings(names)
+	var items []domain.DoctorItem
+	for _, name := range names {
+		files := byWorkspace[name]
+		items = append(items, domain.DoctorItem{
+			Status: domain.DoctorWarn, Subject: name, Path: files[0],
+			Message: fmt.Sprintf("linked to remote refs: %d pubspec.yaml file(s) hold a flutree managed block; run 'flutree unlink-remote %s' before merging", len(files), name),
+		})
+	}
+	return domain.DoctorCheck{ID: domain.DoctorCheckLinked, Title: "Linked workspaces (link-remote)", Status: domain.DoctorWarn, Items: items}
 }
 
 // checkDisk reports the disk size of each workspace (root plus packages).

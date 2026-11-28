@@ -113,6 +113,7 @@ func finishWorkspaceFlowPrompt(_ context.Context, req mcplib.GetPromptRequest) (
 
 1. Inspect. Call workspace_status(name=%[1]q). List for the user every worktree path and branch, and flag each one with dirty=true (uncommitted changes).
 2. Dirty worktrees. If any is dirty, tell the user exactly what is at risk and ask whether to commit or stash first. Never use force=true unless the user explicitly says to discard those changes.
+2b. Remote link. If workspace_status shows linked=true, the pubspec.yaml files in linked_files hold temporary link_remote overrides (committed or not): tell the user they must be removed before merging and offer unlink_remote(name=%[1]q) (it asks the user; pin={package: tag} keeps a merged, tagged package pinned).
 3. Branches. Remind the user that the branches (%[2]s by default) stay in the original repositories; unpushed work lives there.
 4. Ask for explicit approval to remove the workspace. The client may ask the user directly when you call complete_worktree; that answer counts as the approval and you must not ask twice.
 5. Complete. Call complete_worktree(name=%[1]q, confirm=true) after the user approved (add force=true only if they accepted losing uncommitted changes). If the result has needs_user_input=true or says the user declined or cancelled, nothing was removed: stop and ask what the user wants.
