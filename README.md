@@ -90,6 +90,8 @@ brew update
 brew upgrade flutree
 # or via the flutree helper command
 flutree update
+# if an AI agent can no longer start the MCP server after the upgrade
+flutree mcp install --repair
 ```
 
 ### Windows (Scoop)
@@ -165,9 +167,12 @@ flutree mcp install                      # auto-detect installed clients
 flutree mcp install --client claude-code # one or more clients: --client cursor,codex
 flutree mcp install --scope project      # write the repo-shared config of the current directory
 flutree mcp install --dry-run            # preview target file and entry, write nothing
+flutree mcp install --repair             # fix entries that point to a deleted or version-pinned binary
 ```
 
-The installer is non-destructive: existing keys and other servers are preserved, and an existing flutree entry is kept unless you pass `--force`.
+The installer is non-destructive: existing keys and other servers are preserved, and an existing flutree entry is kept unless you pass `--force`. It always writes the stable path of the binary (the one on `PATH`, the Homebrew `bin` or Scoop shim), never a `Cellar/<version>` path.
+
+After `brew upgrade flutree` (or any upgrade that moves the binary), run `flutree mcp install --repair` if an agent stops starting the MCP server: it rewrites only the `command` of every flutree entry that is missing or version-pinned, shows a diff per file, and copies each file it changes to `<file>.flutree-bak-<timestamp>`. `--dry-run` shows the diffs without writing, `--json` prints `{dry_run, binary, warning?, fixes: [{client, config_path, from, to, reason, diff, status?, backup?}]}`. `flutree doctor --fix` and `flutree mcp doctor --fix` apply the same repair.
 
 ### Step 3: check the installation
 
@@ -350,7 +355,7 @@ Replace `/path/to/flutree` with the output of `which flutree`. The server speaks
 
 - **The agent does not list flutree:** run `flutree mcp doctor`; if the client shows `[-] ... no flutree entry`, run `flutree mcp install --client <name>`, then restart the agent.
 - **`[WARN] binary: ... temporary directory`:** reinstall flutree at a stable path and run `flutree mcp install --force`.
-- **`[ERR]` on a command path:** the binary moved or was removed; fix the path with `flutree mcp install --force`.
+- **`[ERR]` on a command path (for example a deleted `Cellar/<version>` binary after an upgrade):** run `flutree mcp install --repair` (or `flutree doctor --fix`, which reports these entries as `[ERR]` under `mcp_binary` and repairs them), then restart the agent.
 - **`[ERR] handshake`:** run `flutree mcp serve` by hand; it should wait silently on stdin. Check that the entry does not pass `--json`.
 - **Install refuses to touch a config with comments:** pass `--force` (comments are stripped).
 - **`unsupported_scope`:** that client has no project config; use the default user scope.
@@ -878,9 +883,9 @@ Checks, each printed as a group with `[OK]`, `[WARN]` or `[ERR]` items:
 | `linked_overrides` | Only when a workspace is linked: `[WARN]` per workspace whose `pubspec.yaml` files hold a [`link-remote`](#link-remote) block, with the `unlink-remote` command. Absent otherwise. |
 | `mcp_binary` | The flutree binary path, a live `mcp serve` handshake and the flutree entry of each detected MCP client. |
 
-The exit code is `0` when there is no `[ERR]` and `1` otherwise. `--json` prints one stable document with `"schema": "flutree.doctor/v1"`: `{schema, ok, summary: {ok, warn, err}, checks: [{id, title, status, items: [{status, subject?, message, path?, size_bytes?, kind?, base_branch?, base_inferred?, merge_method?}]}], fixes: [{action, subject, description}], applied?}`.
+The exit code is `0` when there is no `[ERR]` and `1` otherwise. `--json` prints one stable document with `"schema": "flutree.doctor/v1"`: `{schema, ok, summary: {ok, warn, err}, checks: [{id, title, status, items: [{status, subject?, message, path?, size_bytes?, kind?, base_branch?, base_inferred?, merge_method?}]}], fixes: [{action, subject, description, diff?}], applied?: [{action, subject, status, message?, backup?}]}`.
 
-`--fix` lists the safe actions, asks for confirmation (or needs `--yes` when stdin or stdout is not a terminal; otherwise it exits `2` without changing anything) and applies only those: removing registry entries whose folder is gone, and removing the git metadata of exactly those flutree worktrees (`remove git metadata of <path> in <repo>`); worktrees you added yourself are never touched. A workspace whose root folder is gone but whose package folders still exist is left alone and the report suggests `flutree complete <ws> --force`. With `--prune-worktrees` it also plans one `prune_worktrees` action per known source repository (`git worktree prune`), which removes the git metadata of every worktree whose folder is gone, flutree-managed or not. It never deletes folders or branches. After the fixes it checks again; `applied` lists what was done.
+`--fix` also plans one `repair_mcp_entry` action per flutree entry in an AI client config whose command is missing or version-pinned (the `[ERR]` items of `mcp_binary`): it shows the diff, copies the file to `<file>.flutree-bak-<timestamp>` (`applied[].backup`) and rewrites only that command to the stable path, like `flutree mcp install --repair`. `--fix` lists the safe actions, asks for confirmation (or needs `--yes` when stdin or stdout is not a terminal; otherwise it exits `2` without changing anything) and applies only those: removing registry entries whose folder is gone, and removing the git metadata of exactly those flutree worktrees (`remove git metadata of <path> in <repo>`); worktrees you added yourself are never touched. A workspace whose root folder is gone but whose package folders still exist is left alone and the report suggests `flutree complete <ws> --force`. With `--prune-worktrees` it also plans one `prune_worktrees` action per known source repository (`git worktree prune`), which removes the git metadata of every worktree whose folder is gone, flutree-managed or not. It never deletes folders or branches. After the fixes it checks again; `applied` lists what was done.
 
 ```bash
 flutree doctor
@@ -927,8 +932,10 @@ flutree mcp install [flags]
 | `--scope` | string | `user` | `user` or `project` (the current directory). Clients without a project config report `unsupported_scope` |
 | `--dry-run` | bool | `false` | Show the target file and entry per client without writing (works with `--json`) |
 | `--force` | bool | `false` | Overwrite existing entries; also strips comments from JSONC/TOML configs |
+| `--repair` | bool | `false` | Only rewrite existing flutree entries whose command is missing or version-pinned (`Cellar/<version>`, `scoop/apps/flutree/<version>`) to the stable path. Shows a diff per file and backs each changed file up to `<file>.flutree-bak-<timestamp>`; with `--dry-run` it only shows the diffs; with `--force` it also rewrites configs that contain comments |
 
 ```bash
+flutree mcp install --repair --dry-run
 flutree mcp install --dry-run
 flutree mcp install --client claude-code,cursor --scope project
 ```

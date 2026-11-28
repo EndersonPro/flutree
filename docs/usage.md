@@ -418,7 +418,7 @@ After `create` or `add-repo`, a `[warning]` about files:
 - `post_create_dirty` (`[{repo, path, files}]`) lists what `git status --porcelain` shows in a new worktree besides the files flutree owns. Typical cause: an SDK manager or tool wrote an untracked file; add it to `.gitignore`. `sdk_setup[].warnings` lists tracked files the SDK manager changed to another version (left untouched); `sdk_setup[].restored_files` lists the ones flutree put back with `git checkout`.
 
 Worktree shows `broken` or `missing`:
-- Run `flutree status <workspace>` to see which worktree and why, and `flutree doctor` for the whole picture. `flutree doctor --fix` removes registry entries whose folder is gone and prunes stale git worktree entries; it never deletes folders or branches.
+- Run `flutree status <workspace>` to see which worktree and why, and `flutree doctor` for the whole picture. `flutree doctor --fix` removes registry entries whose folder is gone and prunes stale git worktree entries; it never deletes folders or branches. It also repairs flutree MCP entries of AI clients that point to a missing or version-pinned binary (backup of each file, same as `flutree mcp install --repair`).
 
 Registry/persistence issues:
 - Error category: `persistence`
@@ -486,6 +486,7 @@ AI agent integration over the Model Context Protocol. See the README section "Se
 
 - `flutree mcp serve`: start the stdio MCP server (clients launch it; do not pass `--json`).
 - `flutree mcp install [--client NAMES] [--scope user|project] [--dry-run] [--force]`: write the flutree entry into detected AI clients.
+- `flutree mcp install --repair [--dry-run] [--force] [--json]`: rewrite existing flutree entries whose command is missing or version-pinned (`Cellar/<version>`, `scoop/apps/flutree/<version>`) to the stable path; diff per file, backup `<file>.flutree-bak-<timestamp>` of each changed file. Run it after upgrading flutree. `flutree doctor --fix` applies the same repair.
 - `flutree mcp uninstall [--client NAMES] [--scope user|project] [--dry-run]`: remove only the flutree entry.
 - `flutree mcp doctor [--scope user|project]`: diagnose binary, client entries and a live handshake; exits `1` on `[ERR]`.
 
