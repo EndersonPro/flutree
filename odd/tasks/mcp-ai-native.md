@@ -22,7 +22,7 @@ Branch: `feat/mcp-ai-native` (stacked on `feat/create-scope-navigator`) · Deliv
 | T3 | S4, S6 | delegated writer after T1 (same files as T1) | done | b7ea3c8 |
 | T4 | S7 a–d | delegated writer A (parallel; owns internal/infra/mcpinstall, cmd/flutree/mcp_*.go) | done | 65e0484 |
 | T5 | S7 e | delegated writer B (parallel; owns registry/app/mcp tools) | done | 93c0e78 |
-| T6 | S8 | parent (git, push, release) | in progress | PR #56 |
+| T6 | S8 | parent (git, push, release) | done | PR #56 (merged) |
 | T7 | S8 (Codex review fixes) | delegated writer | done | 21a1324 |
 
 ## Log
@@ -39,3 +39,4 @@ Branch: `feat/mcp-ai-native` (stacked on `feat/create-scope-navigator`) · Deliv
 - L10 T4/T5 done; parent seam check: `go test ./...` 11 ok, `GOOS=windows go build` ok, e2e gate ok, `check_version_contract.sh` ok. OpenCode evidence (parent, scratch HOME): `opencode debug config` on v2.3.2 loads a legacy `mcp.probe` entry as `mcp.servers.probe`, so the V2 default for new files matches current OpenCode. Still unverified: Windsurf path (docs redirect to Devin), VS Code per-OS user mcp.json directory. Registry change is additive (base_branch omitempty, version 1 unchanged).
 - L11 PR https://github.com/EndersonPro/flutree/pull/56 opened (main is protected: required check `tests`, strict, enforce_admins, conversation resolution). CI `tests` failed: TestE2ECleanOutsideGitRepositoryFails pinned the raw git error seen with a Spanish git locale; CI git is English and flutree maps it to "[precondition] Current directory is not inside a Git repository." Fixed by forcing LC_ALL=C in the test; full suite green under both locales. Codex review: 4 P2 findings — (1) complete_worktree/pubget schemas lack `confirm`; (2) path-selector keys in --package-base not normalized; (3) interactive wizard ignores --root-repo/--package paths outside scope; (4) add-repo keeps stale generated graph overrides over refreshed ones.
 - L12 T7 (21a1324): all 4 Codex findings reproduced (RED on a scratch copy) and fixed with e2e tests in integration/codex_findings_e2e_test.go; finding 4 uses `dropStaleGenerated` (only entries pointing into the source checkout of a now-selected repo are refreshed; known limit: a user override deliberately pointing there is refreshed too). Parent: suite green under default and C locale, Windows build ok.
+- (2026-11-28) T6 closed: PR #56 merged and released in 2.1.0.
