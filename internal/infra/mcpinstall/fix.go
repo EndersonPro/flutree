@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/tidwall/jsonc"
 )
@@ -26,9 +27,60 @@ type FixItem struct {
 	From       string    `json:"from"`
 	To         string    `json:"to"`
 	Reason     FixReason `json:"reason"`
-	// Status and Message are set by ApplyFix.
+	// Diff is the change to the config file, set by PlanFix.
+	Diff string `json:"diff,omitempty"`
+	// Status, Message and Backup are set by ApplyFix. Backup is the copy of
+	// the original file taken before it was rewritten.
 	Status  Outcome `json:"status,omitempty"`
 	Message string  `json:"message,omitempty"`
+	Backup  string  `json:"backup,omitempty"`
+}
+
+// BackupInfix separates a config file name from the timestamp of its backup
+// (<file>.flutree-bak-<timestamp>).
+const BackupInfix = ".flutree-bak-"
+
+// FixDiff renders the change a fix makes to its config file: only the command
+// of the flutree entry changes, everything else in the file stays as it is.
+func FixDiff(configPath, from, to string) string {
+	return fmt.Sprintf("--- %s\n+++ %s\n@@ flutree entry @@\n-  command: %s\n+  command: %s", configPath, configPath, from, to)
+}
+
+// backupConfig copies path to <path>.flutree-bak-<timestamp> (never replacing
+// an existing backup) and returns the backup path.
+func backupConfig(path string, now time.Time) (string, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	mode := os.FileMode(0o600)
+	if info, err := os.Stat(path); err == nil {
+		mode = info.Mode().Perm()
+	}
+	base := path + BackupInfix + now.Format("20060102T150405")
+	for n := 0; ; n++ {
+		dst := base
+		if n > 0 {
+			dst = fmt.Sprintf("%s-%d", base, n)
+		}
+		f, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
+		if os.IsExist(err) {
+			continue
+		}
+		if err != nil {
+			return "", err
+		}
+		if _, err := f.Write(data); err != nil {
+			f.Close()
+			os.Remove(dst)
+			return "", err
+		}
+		if err := f.Close(); err != nil {
+			os.Remove(dst)
+			return "", err
+		}
+		return dst, nil
+	}
 }
 
 // PlanFix lists the flutree entries whose command is versioned or broken and
@@ -54,7 +106,7 @@ func (inst *Installer) PlanFix(opts Options, stable string) ([]FixItem, error) {
 		default:
 			continue
 		}
-		items = append(items, FixItem{Client: c.Client, ConfigPath: c.ConfigPath, From: c.Command, To: stable, Reason: reason})
+		items = append(items, FixItem{Client: c.Client, ConfigPath: c.ConfigPath, From: c.Command, To: stable, Reason: reason, Diff: FixDiff(c.ConfigPath, c.Command, stable)})
 	}
 	return items, nil
 }
@@ -62,9 +114,12 @@ func (inst *Installer) PlanFix(opts Options, stable string) ([]FixItem, error) {
 // ApplyFix rewrites only the command of each planned entry (SetCommand),
 // preserving args, every other field of the entry and every other server. A config with
 // comments (JSONC or TOML) is refused unless force is set, the same policy as
-// install.
+// install. Each file is copied to <file>.flutree-bak-<timestamp> before its
+// first rewrite and the backup path is reported in the item.
 func (inst *Installer) ApplyFix(opts Options, items []FixItem, force bool) []FixItem {
 	out := make([]FixItem, len(items))
+	backups := map[string]string{}
+	now := time.Now()
 	for i, it := range items {
 		out[i] = it
 		m := inst.merger(it.Client)
@@ -90,10 +145,28 @@ func (inst *Installer) ApplyFix(opts Options, items []FixItem, force bool) []Fix
 			out[i].Status, out[i].Message = OutcomeError, "client cannot update only the command"
 			continue
 		}
+		path := c.ConfigPath()
+		backup, done := backups[path]
+		if !done {
+			b, err := backupConfig(path, now)
+			if err != nil {
+				out[i].Status, out[i].Message = OutcomeError, fmt.Sprintf("%s: could not back up %s: %v; nothing was changed", it.Client, path, err)
+				continue
+			}
+			backup = b
+			backups[path] = b
+		}
 		outcome, err := c.SetCommand(it.To)
 		out[i].Status = outcome
+		out[i].Backup = backup
 		if err != nil {
 			out[i].Message = err.Error()
+		}
+		if outcome != OutcomeConfigured && !done {
+			// Nothing was rewritten: do not leave a useless backup behind.
+			os.Remove(backup)
+			delete(backups, path)
+			out[i].Backup = ""
 		}
 	}
 	return out

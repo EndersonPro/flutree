@@ -25,7 +25,8 @@ func newDoctorService() *app.DoctorService {
 	return app.NewDoctorService(&infraGit.Gateway{}, reg).
 		WithWorktreesRoot(filepath.Dir(reg.Path)).
 		WithDefaultBase(newDefaultBaseSource(reg)).
-		WithMCPCheck(mcpDoctorItems)
+		WithMCPCheck(mcpDoctorItems).
+		WithMCPRepair(mcpRepairer{})
 }
 
 func newDoctorCmd() *cobra.Command {
@@ -42,6 +43,7 @@ func newDoctorCmd() *cobra.Command {
 			"Exit code 0 when there is no [ERR], 1 otherwise.\n\n" +
 			"--fix lists the safe actions (remove registry entries whose folder is gone; remove the git metadata of those flutree worktrees in their source repositories, never touching other worktrees)" +
 			", asks for confirmation (or pass --yes when there is no terminal) and applies only those. " +
+			"Entries of the flutree MCP server in AI client configs that point to a missing or version-pinned binary (for example a deleted Homebrew Cellar path) are repaired too: the plan shows the diff per file, each file is backed up to <file>.flutree-bak-<timestamp> first, and only the command of the flutree entry is rewritten to the stable path (same as `flutree mcp install --repair`). " +
 			"--prune-worktrees (with --fix) also plans `git worktree prune` in every known source repository that still lists worktrees whose folder is gone, which drops the git metadata of non-flutree ones too. " +
 			"It never deletes folders or branches: removing folders is what `flutree prune` is for.",
 		Args: cobra.NoArgs,
@@ -67,6 +69,7 @@ func newDoctorCmd() *cobra.Command {
 				fmt.Fprintln(planOut, "Safe fixes:")
 				for _, f := range report.Fixes {
 					fmt.Fprintf(planOut, "  - %s\n", f.Description)
+					printIndented(planOut, f.Diff, "      ")
 				}
 				nonInteractive := asJSON || !ui.SupportsInteractiveWizard()
 				confirmed, err := prompt.New().Confirm("Apply these fixes?", nonInteractive, yes)
@@ -123,6 +126,9 @@ func renderDoctorReport(w io.Writer, report domain.DoctorReport, fixRequested bo
 		fmt.Fprintln(w, "Applied fixes:")
 		for _, r := range report.Applied {
 			fmt.Fprintf(w, "  - %s %s: %s (%s)\n", r.Action, r.Subject, r.Status, r.Message)
+			if r.Backup != "" {
+				fmt.Fprintf(w, "      backup: %s\n", r.Backup)
+			}
 		}
 	case len(report.Fixes) > 0 && !fixRequested:
 		fmt.Fprintf(w, "%d safe fix(es) available; run `flutree doctor --fix` to apply them.\n", len(report.Fixes))

@@ -729,6 +729,10 @@ const (
 	// DoctorFixPruneWorktrees runs `git worktree prune` in a known source
 	// repository. It is planned only when asked for (doctor --prune-worktrees).
 	DoctorFixPruneWorktrees = "prune_worktrees"
+	// DoctorFixRepairMCP rewrites the command of a flutree MCP client entry that
+	// is broken or version-pinned to the stable binary path. Subject is the
+	// client name; the file is backed up first.
+	DoctorFixRepairMCP = "repair_mcp_entry"
 )
 
 // DoctorOptions tunes one doctor run.
@@ -771,6 +775,8 @@ type DoctorFix struct {
 	Action      string `json:"action"`
 	Subject     string `json:"subject"`
 	Description string `json:"description"`
+	// Diff is the change a repair_mcp_entry fix makes to the client config.
+	Diff string `json:"diff,omitempty"`
 }
 
 // DoctorFixResult reports what happened to one fix: applied, skipped or failed.
@@ -779,6 +785,8 @@ type DoctorFixResult struct {
 	Subject string `json:"subject"`
 	Status  string `json:"status"`
 	Message string `json:"message,omitempty"`
+	// Backup is the copy of the config file taken before a repair_mcp_entry fix.
+	Backup string `json:"backup,omitempty"`
 }
 
 // DoctorReport is the versioned document printed by `flutree doctor --json`

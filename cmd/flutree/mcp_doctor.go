@@ -2,6 +2,9 @@ package main
 
 import (
 	"fmt"
+	"io"
+	"os"
+	"strings"
 	"time"
 
 	"github.com/EndersonPro/flutree/internal/domain"
@@ -130,6 +133,66 @@ func newMCPDoctorCmd() *cobra.Command {
 	return cmd
 }
 
+// mcpRepairer is the doctor's repair_mcp_entry fix: it plans and applies the
+// same rewrite as `flutree mcp install --repair` and `mcp doctor --fix`.
+type mcpRepairer struct{}
+
+func (mcpRepairer) options() (*mcpinstall.Installer, mcpinstall.Options, string, bool) {
+	stable, err := mcpinstall.ResolveStablePath()
+	if err != nil || stable.Path == "" {
+		return nil, mcpinstall.Options{}, "", false
+	}
+	cwd, _ := os.Getwd()
+	return mcpinstall.DefaultInstaller(), mcpinstall.Options{Scope: mcpinstall.ScopeUser, Cwd: cwd}, stable.Path, true
+}
+
+func (r mcpRepairer) Plan() []domain.DoctorFix {
+	installer, opts, stable, ok := r.options()
+	if !ok {
+		return nil
+	}
+	plan, err := installer.PlanFix(opts, stable)
+	if err != nil {
+		return nil
+	}
+	fixes := make([]domain.DoctorFix, 0, len(plan))
+	for _, it := range plan {
+		fixes = append(fixes, domain.DoctorFix{
+			Action:      domain.DoctorFixRepairMCP,
+			Subject:     it.Client,
+			Description: fmt.Sprintf("repair the flutree MCP entry of %s (%s): command %s -> %s (the file is backed up first)", it.Client, it.ConfigPath, it.From, it.To),
+			Diff:        it.Diff,
+		})
+	}
+	return fixes
+}
+
+func (r mcpRepairer) Apply(fix domain.DoctorFix) (string, string, string) {
+	installer, opts, stable, ok := r.options()
+	if !ok {
+		return "skipped", "could not resolve the flutree binary", ""
+	}
+	opts.Clients = []string{fix.Subject}
+	// Re-plan right before acting: the entry may have been fixed meanwhile.
+	plan, err := installer.PlanFix(opts, stable)
+	if err != nil || len(plan) == 0 {
+		return "skipped", "the entry no longer needs repair", ""
+	}
+	res := installer.ApplyFix(opts, plan, false)[0]
+	if res.Status != mcpinstall.OutcomeConfigured {
+		return "failed", res.Message, ""
+	}
+	return "applied", "command rewritten to " + res.To, res.Backup
+}
+
+func printIndented(out io.Writer, text, indent string) {
+	for _, line := range strings.Split(text, "\n") {
+		if line != "" {
+			fmt.Fprintf(out, "%s%s\n", indent, line)
+		}
+	}
+}
+
 type fixOptions struct{ yes, nonInteractive, force bool }
 
 // runMCPFix plans the rewrites, shows them, asks for confirmation and applies
@@ -148,7 +211,9 @@ func runMCPFix(cmd *cobra.Command, installer *mcpinstall.Installer, opts mcpinst
 		fmt.Fprintf(out, "Planned changes (only the command of each flutree entry is rewritten):\n")
 		for _, it := range plan {
 			fmt.Fprintf(out, "  %s (%s): %s -> %s [%s]\n", it.Client, it.ConfigPath, it.From, it.To, it.Reason)
+			printIndented(out, it.Diff, "      ")
 		}
+		fmt.Fprintf(out, "Each file is copied to <file>%s<timestamp> before it is rewritten.\n", mcpinstall.BackupInfix)
 	}
 	// A prompt on stdout would corrupt --json output.
 	ok, err := prompt.New().Confirm("Apply these changes?", fo.nonInteractive || asJSON, fo.yes)
@@ -162,7 +227,7 @@ func runMCPFix(cmd *cobra.Command, installer *mcpinstall.Installer, opts mcpinst
 	if !asJSON {
 		for _, r := range results {
 			if r.Status == mcpinstall.OutcomeConfigured {
-				fmt.Fprintf(out, "[OK]   %s: command rewritten to %s\n", r.Client, r.To)
+				fmt.Fprintf(out, "[OK]   %s: command rewritten to %s (backup: %s)\n", r.Client, r.To, r.Backup)
 			} else {
 				fmt.Fprintf(out, "[ERR]  %s: %s\n", r.Client, r.Message)
 			}

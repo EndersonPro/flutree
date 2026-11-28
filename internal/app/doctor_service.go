@@ -20,6 +20,7 @@ type DoctorService struct {
 	registry      RegistryPort
 	worktreesRoot string
 	mcpCheck      func() []domain.DoctorItem
+	mcpRepair     MCPRepairer
 	defaultBase   DefaultBaseSource
 }
 
@@ -46,6 +47,23 @@ func (s *DoctorService) WithDefaultBase(source DefaultBaseSource) *DoctorService
 // installation lives outside the application layer.
 func (s *DoctorService) WithMCPCheck(check func() []domain.DoctorItem) *DoctorService {
 	s.mcpCheck = check
+	return s
+}
+
+// MCPRepairer plans and applies the repair of MCP client entries that point to
+// a broken or version-pinned flutree path. It is injected because the MCP
+// installation lives outside the application layer.
+type MCPRepairer interface {
+	// Plan lists the repair_mcp_entry fixes; it writes nothing.
+	Plan() []domain.DoctorFix
+	// Apply performs one planned fix and returns its status (applied, skipped,
+	// failed), a message and the backup path of the rewritten file.
+	Apply(fix domain.DoctorFix) (status, message, backup string)
+}
+
+// WithMCPRepair registers the MCP entry repair, offered as a doctor fix.
+func (s *DoctorService) WithMCPRepair(r MCPRepairer) *DoctorService {
+	s.mcpRepair = r
 	return s
 }
 
@@ -82,6 +100,9 @@ func (s *DoctorService) DiagnoseWith(opts domain.DoctorOptions) (domain.DoctorRe
 	// exact report it always had.
 	if linked := s.checkLinked(records); len(linked.Items) > 0 {
 		checks = append(checks, linked)
+	}
+	if s.mcpRepair != nil {
+		fixes = append(fixes, s.mcpRepair.Plan()...)
 	}
 	if s.mcpCheck != nil {
 		checks = append(checks, finishCheck(domain.DoctorCheckMCP, "MCP binary", s.mcpCheck(), "MCP binary check produced no result"))
@@ -567,6 +588,8 @@ func (s *DoctorService) ApplyFixes(fixes []domain.DoctorFix) []domain.DoctorFixR
 			return 0
 		case domain.DoctorFixPruneWorktrees:
 			return 1
+		case domain.DoctorFixRepairMCP:
+			return 3
 		}
 		return 2
 	}
@@ -591,6 +614,12 @@ func (s *DoctorService) ApplyFixes(fixes []domain.DoctorFix) []domain.DoctorFixR
 			}
 		case domain.DoctorFixPruneWorktrees:
 			res.Status, res.Message = s.pruneWorktrees(fix.Subject)
+		case domain.DoctorFixRepairMCP:
+			if s.mcpRepair == nil {
+				res.Status, res.Message = fixSkipped, "MCP repair is not available"
+			} else {
+				res.Status, res.Message, res.Backup = s.mcpRepair.Apply(fix)
+			}
 		default:
 			res.Status, res.Message = fixSkipped, "unknown action"
 		}
