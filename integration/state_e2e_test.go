@@ -457,8 +457,13 @@ func TestStateRegressionHealthyListOutputKeepsItsFieldsAndValues(t *testing.T) {
 	if _, has := row["reason"]; has {
 		t.Errorf("a healthy row has no reason: %v", row)
 	}
-	if len(row) != len(want) {
-		t.Errorf("list --json row has unexpected fields: %v", row)
+	// Every previous field keeps its value (checked above); the only new
+	// fields are the additive size/age ones from the cleanup flow.
+	additive := map[string]bool{"size_bytes": true, "age_days": true, "stale": true}
+	for key := range row {
+		if _, ok := want[key]; !ok && !additive[key] {
+			t.Errorf("list --json row has an unexpected field %q: %v", key, row)
+		}
 	}
 	human := runE2E(t, t.TempDir(), testEnv(ws.home), "list", "--global")
 	human.requireCode(t, 0)

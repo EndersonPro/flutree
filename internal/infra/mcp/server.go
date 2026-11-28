@@ -68,6 +68,7 @@ type MCPServices struct {
 	Config   configRunner
 	Inspect  inspectRunner
 	Doctor   doctorRunner
+	Prune    pruneRunner
 }
 
 // BuildServer constructs and returns a fully registered MCP server, or an
@@ -102,6 +103,9 @@ func BuildServer(version string, services MCPServices) (*mcpserver.MCPServer, er
 	if services.Doctor == nil {
 		nilFields = append(nilFields, "Doctor")
 	}
+	if services.Prune == nil {
+		nilFields = append(nilFields, "Prune")
+	}
 	if len(nilFields) > 0 {
 		return nil, fmt.Errorf("BuildServer: nil service fields: %v", nilFields)
 	}
@@ -130,6 +134,7 @@ func BuildServer(version string, services MCPServices) (*mcpserver.MCPServer, er
 	s.AddTool(buildCreateWorkspaceTool(), makeCreateWorkspaceHandler(services))
 	s.AddTool(buildWorkspaceStatusTool(), makeWorkspaceStatusHandler(services))
 	s.AddTool(buildDoctorTool(), makeDoctorHandler(services))
+	s.AddTool(buildPruneTool(), makePruneHandler(services))
 
 	registerResources(s, services)
 	registerPrompts(s)
@@ -167,7 +172,7 @@ func buildCreateWorktreeTool() mcplib.Tool {
 		mcplib.WithString("scope", mcplib.Required(), mcplib.Description("Execution scope path.")),
 		mcplib.WithString("branch", mcplib.Description("Branch name to create.")),
 		mcplib.WithString("base_branch", mcplib.Required(), mcplib.Description("Git branch to base the new worktree on (e.g. 'main', 'develop'). Required — if the user has not specified one, ask them instead of guessing.")),
-		mcplib.WithBoolean("sync_with_remote", mcplib.Description("Fetch the base branch from origin and branch from origin/<base_branch> instead of the local ref. Recommended to get the latest changes before creating.")),
+		mcplib.WithBoolean("sync_with_remote", mcplib.Description("Fetch the base branch from origin and branch from origin/<base_branch> instead of the local ref. Recommended to get the latest changes before creating. After a successful fetch the local base branch may also be fast-forwarded when safe, per sync.update_local_base (ask|always|never, default ask); see local_base_updates in the result.")),
 		mcplib.WithBoolean("no_package", mcplib.Description("Skip package discovery.")),
 		mcplib.WithArray("packages", mcplib.Description("Package selectors.")),
 		mcplib.WithObject("package_base_branches", mcplib.Description("Per-package base branch overrides.")),
@@ -187,7 +192,7 @@ func buildAddRepoTool() mcplib.Tool {
 		mcplib.WithString("scope", mcplib.Description("Execution scope path.")),
 		mcplib.WithObject("package_branch_source", mcplib.Description("Per-package branch source overrides.")),
 		mcplib.WithObject("package_base", mcplib.Description("Per-package base branch overrides.")),
-		mcplib.WithString("sync_policy", mcplib.Description("Sync policy: auto|always|never (default auto).")),
+		mcplib.WithString("sync_policy", mcplib.Description("Sync policy: auto|always|never (default auto). When it syncs, the local base branch may also be fast-forwarded when safe, per sync.update_local_base; see local_base_updates in the result.")),
 		mcplib.WithBoolean("reuse_existing_branch", mcplib.Description("Reuse existing branches.")),
 		mcplib.WithArray("copy_root_files", mcplib.Description("Root files to copy.")),
 	)
@@ -196,9 +201,10 @@ func buildAddRepoTool() mcplib.Tool {
 // buildCompleteWorktreeTool defines the tool schema for complete_worktree.
 func buildCompleteWorktreeTool() mcplib.Tool {
 	return mcplib.NewTool("complete_worktree",
-		mcplib.WithDescription("DESTRUCTIVE, needs the user's approval: finish a workspace by removing its root and package worktrees from disk and marking it completed in the registry. Local branches are kept. Use it only when the user says the work is done. It refuses worktrees with uncommitted changes unless force=true: call workspace_status first, show the user what is dirty and ask before forcing."),
+		mcplib.WithDescription("DESTRUCTIVE, needs the user's approval: finish a workspace by removing its root and package worktrees from disk and marking it completed in the registry. Local branches are kept unless delete_merged_branches=true. Use it only when the user says the work is done. It refuses worktrees with uncommitted changes unless force=true: call workspace_status first, show the user what is dirty and ask before forcing. With delete_merged_branches=true, once the worktrees are gone each workspace branch merged into origin/<base> is deleted with git branch -d (never -D); the result lists every branch as deleted or kept with the reason in branches[]."),
 		mcplib.WithString("name", mcplib.Required(), mcplib.Description("Workspace name, as shown by list_worktrees.")),
 		mcplib.WithBoolean("force", mcplib.Description("Force removal even if the worktree is dirty.")),
+		mcplib.WithBoolean("delete_merged_branches", mcplib.Description("After removing the worktrees, delete each workspace branch that is merged into origin/<base> (git branch -d, never -D). Unmerged branches are kept and reported.")),
 		mcplib.WithBoolean("confirm", mcplib.Description("Set true only after the user explicitly approved this removal. Required when the client cannot ask the user itself; a client that can ask still asks.")),
 	)
 }
@@ -224,17 +230,17 @@ func buildCleanWorktreeTool() mcplib.Tool {
 // buildGetConfigTool defines the tool schema for get_config.
 func buildGetConfigTool() mcplib.Tool {
 	return mcplib.NewTool("get_config",
-		mcplib.WithDescription("Read one flutree configuration value: scope.root (default folder to discover repositories), workspace.generate (true/false) or sdk.manager (auto|fvm|puro|none). All three at once: flutree://config."),
+		mcplib.WithDescription("Read one flutree configuration value: scope.root (default folder to discover repositories), workspace.generate (true/false), sdk.manager (auto|fvm|puro|none) cleanup.stale_days (days after which a workspace is stale, default 60) or sync.update_local_base (ask|always|never, default ask). All of them at once: flutree://config."),
 		mcplib.WithReadOnlyHintAnnotation(true), mcplib.WithDestructiveHintAnnotation(false),
-		mcplib.WithString("key", mcplib.Required(), mcplib.Description("Config key: scope.root, workspace.generate or sdk.manager.")),
+		mcplib.WithString("key", mcplib.Required(), mcplib.Description("Config key: scope.root, workspace.generate, sdk.manager, cleanup.stale_days or sync.update_local_base.")),
 	)
 }
 
 // buildSetConfigTool defines the tool schema for set_config.
 func buildSetConfigTool() mcplib.Tool {
 	return mcplib.NewTool("set_config",
-		mcplib.WithDescription("Persist one flutree configuration value. Only change configuration when the user asks for it. scope.root must be an existing directory; workspace.generate takes true|false; sdk.manager takes auto|fvm|puro|none."),
-		mcplib.WithString("key", mcplib.Required(), mcplib.Description("Config key: scope.root, workspace.generate or sdk.manager.")),
+		mcplib.WithDescription("Persist one flutree configuration value. Only change configuration when the user asks for it. scope.root must be an existing directory; workspace.generate takes true|false; sdk.manager takes auto|fvm|puro|none; cleanup.stale_days takes a positive whole number of days; sync.update_local_base takes ask|always|never."),
+		mcplib.WithString("key", mcplib.Required(), mcplib.Description("Config key: scope.root, workspace.generate, sdk.manager, cleanup.stale_days or sync.update_local_base.")),
 		mcplib.WithString("value", mcplib.Required(), mcplib.Description("New value to set.")),
 	)
 }

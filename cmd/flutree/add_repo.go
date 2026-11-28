@@ -73,7 +73,10 @@ func runAddRepo(cmd *cobra.Command, workspaceName string, opts *addRepoOptions) 
 	repos := opts.repos
 	nonInteractive := opts.nonInteractive
 	service := app.NewAddRepoService(&infraGit.Gateway{}, registry.NewDefault(), prompt.New()).
-		WithSDK(&infraSDK.Gateway{}, app.NewConfigService(infraConfig.NewDefault()).SDKManager)
+		WithSDK(&infraSDK.Gateway{}, app.NewConfigService(infraConfig.NewDefault()).SDKManager).
+		WithLocalBasePolicy(app.NewConfigService(infraConfig.NewDefault()).UpdateLocalBase)
+	// sync.update_local_base=ask can only be asked in a terminal run.
+	askable := ui.SupportsInteractiveWizard() && !nonInteractive
 	if ui.SupportsInteractiveWizard() && !nonInteractive && len(repos) == 0 {
 		selectionContext, err := service.BuildSelectionContext(app.AddRepoSelectionContextInput{
 			WorkspaceName:  workspaceName,
@@ -107,7 +110,7 @@ func runAddRepo(cmd *cobra.Command, workspaceName string, opts *addRepoOptions) 
 		nonInteractive = true
 	}
 
-	result, err := service.Run(domain.AddRepoInput{
+	input := domain.AddRepoInput{
 		WorkspaceName:       workspaceName,
 		ExecutionScope:      resolvedScope,
 		RepoSelectors:       repos,
@@ -117,7 +120,14 @@ func runAddRepo(cmd *cobra.Command, workspaceName string, opts *addRepoOptions) 
 		SyncPolicy:          parsedSyncPolicy,
 		ReuseExistingBranch: opts.reuseExistingBranch,
 		NonInteractive:      nonInteractive,
-	})
+	}
+	if askable {
+		promptAdapter := prompt.New()
+		input.ConfirmLocalBaseUpdate = func(message string) (bool, error) {
+			return promptAdapter.Confirm(message, false, false)
+		}
+	}
+	result, err := service.Run(input)
 	if err != nil {
 		return err
 	}

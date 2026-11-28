@@ -64,7 +64,7 @@ Install and set up flutree (https://github.com/EndersonPro/flutree) for me:
 
 ## Features
 
-- **AI-native (MCP)**: a built-in MCP server (`flutree mcp serve`) with 16 tools, resources and prompts. The agent discovers your repos, plans a workspace, asks you for the missing decisions and creates it only after you confirm.
+- **AI-native (MCP)**: a built-in MCP server (`flutree mcp serve`) with 17 tools, resources and prompts. The agent discovers your repos, plans a workspace, asks you for the missing decisions and creates it only after you confirm.
 - **Interactive create**: a wizard that works from any directory, with a folder navigator, filter-as-you-type lists and a dry plan before anything is written.
 - **Overrides and dependency graph**: a `pubspec_overrides.yaml` in the root worktree and in every package worktree that depends on other selected packages. They keep the overrides already in your `pubspec.yaml` and resolve the whole dependency graph from the selected worktrees.
 - **Multi-repo workspaces**: root and package worktrees grouped in one folder, with an optional VSCode `.code-workspace`.
@@ -292,10 +292,11 @@ Detection never makes network calls: a client counts as present when its binary 
 | `doctor` | Diagnose the state (registry vs disk, broken/prunable worktrees, missing source clones, merged branches, dirty worktrees, disk size, MCP binary). Read-only; `fix=true` applies the safe repairs after confirmation. |
 | `create_worktree` | Legacy one-shot create with no confirmation step; prefer `plan_create` + `create_workspace`. |
 | `add_repo` | Attach more repositories to an existing workspace. |
-| `complete_worktree` | Remove a workspace's worktrees (branches stay). Always asks the user first. |
+| `complete_worktree` | Remove a workspace's worktrees (branches stay unless `delete_merged_branches=true`, which deletes the merged ones with `git branch -d`). Always asks the user first. |
+| `prune` | Report the workspaces that are merged, broken, missing or stale, with size, age and what removal would lose. Read-only; `apply=true` removes the safe ones (plus any named in `select`) after confirmation. Branches are never deleted. |
 | `pubget` | Run `pub get` across the packages of a workspace. |
 | `clean_worktree` | Clean the managed worktree that contains the server's working directory. |
-| `get_config` | Read `scope.root`, `workspace.generate` or `sdk.manager`. |
+| `get_config` | Read `scope.root`, `workspace.generate`, `sdk.manager`, `cleanup.stale_days` or `sync.update_local_base`. |
 | `set_config` | Write one of those config keys. |
 | `get_version` | Return the flutree binary version. |
 
@@ -303,7 +304,7 @@ Detection never makes network calls: a client counts as present when its binary 
 
 **Prompts.** `create_workspace_flow`, `add_package_flow` and `finish_workspace_flow` walk the agent through the recommended steps.
 
-**Asking the user and confirmation.** The agent never decides base branches, packages or destructive actions for you. When the client supports MCP elicitation, flutree asks you directly with a form (missing base branch, packages, a yes/no before `create_workspace`, and always before `complete_worktree`; `pubget` only with `force=true`). If you decline or cancel, nothing is executed and the agent must not retry on its own.
+**Asking the user and confirmation.** The agent never decides base branches, packages or destructive actions for you. When the client supports MCP elicitation, flutree asks you directly with a form (missing base branch, packages, a yes/no before `create_workspace`, and always before `complete_worktree` and `prune` with `apply=true`; `pubget` only with `force=true`). If you decline or cancel, nothing is executed and the agent must not retry on its own.
 
 **Fallback without elicitation.** Nothing is executed. The tool returns `needs_user_input: true` (for example `status: "confirmation_required"`) with a `questions` list; the agent asks you in the chat and calls the tool again with your answers or `confirm=true`.
 
@@ -459,11 +460,15 @@ flutree config set <key> <value>
 | `scope.root` | Default discovery root for `create` and `add-repo` when `--scope` is omitted. Must be an existing directory |
 | `workspace.generate` | `true` or `false` (default `true`): whether `create` writes a VSCode `.code-workspace` when neither `--workspace` nor `--no-workspace` is passed |
 | `sdk.manager` | `auto`, `fvm`, `puro` or `none` (default `auto`): Flutter SDK manager run in every new worktree |
+| `cleanup.stale_days` | Positive whole number (default `60`): age in days after which `list` flags a workspace as stale and `prune` offers it |
+| `sync.update_local_base` | `ask` (default), `always` or `never`: after a sync with origin, fast-forward the local base branch when safe (see [Updating the local base branch](#updating-the-local-base-branch)) |
 
 ```bash
 flutree config set scope.root ~/code
 flutree config get scope.root
 flutree config set sdk.manager fvm
+flutree config set cleanup.stale_days 30
+flutree config set sync.update_local_base always
 ```
 
 #### SDK setup
@@ -474,6 +479,15 @@ After `create` and `add-repo`, flutree prepares the Flutter SDK in the root and 
 - **puro**: reads `.puro.json` (`"env"`), from the source repository too since puro gitignores it, then runs `puro use <env>`.
 - `auto` (default) uses fvm when the repo pins an fvm version, otherwise puro. `fvm` or `puro` force one manager; `none` disables the step.
 - Repos without a pin are skipped. If the manager fails, the worktree is kept, a `[warning]` is printed on stderr and `sdk_setup` in `--json` output reports `failed` with the reason.
+
+#### After create: what stays clean
+
+- **SDK files.** A worktree that already pins the version and has the manager's local link (`.fvm/flutter_sdk` for fvm, `.dart_tool/flutter_sdk` for puro) skips the manager: `skipped: already pinned`. Otherwise, after the manager runs, any tracked file it rewrote (`.fvmrc`, `.vscode/settings.json`, `.fvm/fvm_config.json`, ...) is put back with `git checkout -- <file>` when only its formatting changed or it carries the same version (`restored_files` in `sdk_setup`). A real version change is kept and reported in `warnings` and as a `[warning]` on stderr. Untracked files the manager creates are never removed.
+- **Post-create check.** `create` and `add-repo` run `git status --porcelain` in every new worktree. Anything besides the files flutree owns (`pubspec_overrides.yaml`, copied root files) is a `[warning]` on stderr and `post_create_dirty` (`[{repo, path, files}]`) in `--json` output. It is only reported, never cleaned.
+
+#### Updating the local base branch
+
+When a sync fetches `origin/<base>` (`create` with sync, `add-repo --sync-policy always`, MCP `sync_with_remote`), flutree can also fast-forward the local `<base>` when that is safe: the local branch has no commits outside `origin/<base>`, and if it is checked out somewhere that checkout is clean (`git merge --ff-only` there; otherwise `git fetch origin <base>:<base>`). It never rebases, resets or forces. `sync.update_local_base` decides: `ask` (default, asks in a terminal; without one the update is skipped with a note), `always` or `never`. The outcome per repo (`updated N commits`, or `skipped` with the reason: diverged, dirty checkout, never, non-interactive) is shown in the output and in `local_base_updates` in `--json`. A failure here never fails the create.
 
 ### list
 
@@ -498,6 +512,8 @@ flutree list [flags]
 | `--all` | bool | `false` | Include unmanaged Git worktrees |
 | `--global` | bool | `false` | List across all registered repositories, from any directory |
 
+`list` also shows each workspace's size on disk and its age, and flags the stale ones. Size is every regular file in the root and package worktrees (build outputs and SDK caches included; symlinks are skipped, never followed). Age counts from the `created_at` of the registry entry, or from the modification time of the workspace folder when the entry has none. A workspace older than `cleanup.stale_days` (default 60) is stale. `--json` adds `size_bytes`, `age_days` and `stale` to every managed row; unmanaged rows (`--all`) have no size or age.
+
 ```bash
 flutree list
 flutree list --global --all
@@ -520,7 +536,7 @@ flutree status feature-login --json
 
 ### complete
 
-Removes a workspace's worktrees and cleans its registry entry. Local branches are kept. If a recorded path is already missing, it cleans the stale entry and still succeeds.
+Removes a workspace's worktrees and cleans its registry entry. Local branches are kept unless you pass `--delete-merged-branches`. If a recorded path is already missing, it cleans the stale entry and still succeeds.
 
 ```
 flutree complete <name> [flags]
@@ -531,10 +547,45 @@ flutree complete <name> [flags]
 | `--yes` | bool | `false` | Skip interactive confirmation |
 | `--force` | bool | `false` | Force worktree removal (also allows dirty worktrees) |
 | `--non-interactive` | bool | `false` | Disable prompts; requires `--yes` |
+| `--delete-merged-branches` | bool | `false` | After the worktrees are removed, delete each workspace branch merged into `origin/<base>` |
+
+With `--delete-merged-branches`, once the worktrees are gone each repository's workspace branch is deleted with `git branch -d` (never `-D`) only when it is merged into `origin/<base>` (the local base when there is no origin ref). Every branch is reported as `deleted`, or `kept` with the reason: not merged, no recorded base, checked out in another worktree, or git refused. `--json` adds a `branches` array (`{repo_root, branch, status, reason?, compared_to?}`); without the flag the output is unchanged.
 
 ```bash
 flutree complete feature-login
 flutree complete feature-login --non-interactive --yes --force
+flutree complete feature-login --yes --delete-merged-branches
+```
+
+### prune
+
+Finds the workspaces that can be cleaned up and removes them on request.
+
+```
+flutree prune [--dry-run] [--yes] [--select <workspace>...] [--stale-days N] [--json]
+```
+
+| Flag | Type | Default | Description |
+|------|------|---------|-------------|
+| `--dry-run` | bool | `false` | Only report; never remove anything |
+| `--yes` | bool | `false` | Remove the safe candidates without prompting |
+| `--select` | string, repeatable | none | Workspace to remove even when it is dirty or unmerged |
+| `--stale-days` | int | `cleanup.stale_days` (60) | Age in days after which a workspace is stale |
+
+A workspace is a candidate when its branch is merged into `origin/<base>` in every repository (the local base when there is no origin ref), when it is broken or missing (for example its source clone was deleted), or when it is older than the stale threshold. For each candidate the report shows size, age, dirty state, merge state and the reasons.
+
+- Without `--yes` and without a terminal, `prune` is a dry run: it prints the report and exits `0`. In a terminal it offers a numbered selection and asks for confirmation.
+- `--yes` removes only the **safe** candidates: missing ones, and those with no uncommitted changes and nothing unmerged. A **broken** workspace whose folder still exists cannot be checked by git, so it is reported as unverified and needs `--select <workspace>`.
+- A dirty or unmerged workspace is never removed unless named with `--select`. The report always lists what that would lose: uncommitted files and unmerged commits (worktrees whose base cannot be compared are flagged as unverified, never treated as safe).
+- Healthy worktrees go through the same flow as `flutree complete`. Broken worktrees, which `git worktree remove` cannot handle, have their folder and registry entry deleted, only inside `~/Documents/worktrees`, only for registry-managed paths and without following symlinks.
+- Branches are never deleted; use `flutree complete --delete-merged-branches` for that.
+- `--json` prints one document with `"schema": "flutree.prune/v1"`: `{schema, dry_run, stale_days, candidates: [{name, branch, path, status, reason?, size_bytes, age_days, stale, dirty, merged, reasons, safe, selected, would_lose?, worktrees}], summary: {candidates, safe, total_size_bytes}, removed: [{name, status, message}]}`. The exit code is `1` when a removal failed.
+
+```bash
+flutree prune
+flutree prune --yes
+flutree prune --select wip-feature --yes
+flutree prune --stale-days 30 --json
 ```
 
 ### pubget
@@ -776,7 +827,7 @@ With `--json`, commands print machine-readable results on stdout and errors as a
 {"error": {"category": "input", "code": 2, "message": "...", "hint": "..."}}
 ```
 
-`code` equals the process exit code. Create and add-repo results include `sdk_setup` entries.
+`code` equals the process exit code. Create and add-repo results include `sdk_setup` entries (with `restored_files` and `warnings` when a tracked file was touched), `post_create_dirty` when a new worktree is not clean and `local_base_updates` when a sync ran.
 
 A remote that cannot be reached while syncing (network, authentication, unknown host, a path that is not a repository) is a `git` error (exit code 1, message ending in "fetch failed.") that names the repository and the remote and carries git's own output as the hint. It is never confused with "the branch does not exist on origin", which is a normal answer. A repository with no `origin` remote at all keeps its previous behavior (the sync fails with the base-sync git error).
 

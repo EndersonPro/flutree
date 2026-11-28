@@ -39,7 +39,7 @@ func makeListWorktreesHandler(svc MCPServices) toolHandler {
 
 // makeCreateWorktreeHandler returns the handler for the create_worktree tool.
 func makeCreateWorktreeHandler(svc MCPServices) toolHandler {
-	return func(_ context.Context, req mcplib.CallToolRequest) (*mcplib.CallToolResult, error) {
+	return func(ctx context.Context, req mcplib.CallToolRequest) (*mcplib.CallToolResult, error) {
 		return withPanicRecovery(func() (*mcpCallToolResult, error) {
 			name := req.GetString("name", "")
 			rootRepo := req.GetString("root_repo", "")
@@ -99,6 +99,8 @@ func makeCreateWorktreeHandler(svc MCPServices) toolHandler {
 				NonInteractive:      true,
 				ReuseExistingBranch: reuseExistingBranch,
 				SyncWithRemote:      req.GetBool("sync_with_remote", false),
+
+				ConfirmLocalBaseUpdate: localBaseConfirmer(ctx),
 			}
 			result, err := svc.Create.Apply(plan, opts)
 			if err != nil {
@@ -111,7 +113,7 @@ func makeCreateWorktreeHandler(svc MCPServices) toolHandler {
 
 // makeAddRepoHandler returns the handler for the add_repo tool.
 func makeAddRepoHandler(svc MCPServices) toolHandler {
-	return func(_ context.Context, req mcplib.CallToolRequest) (*mcplib.CallToolResult, error) {
+	return func(ctx context.Context, req mcplib.CallToolRequest) (*mcplib.CallToolResult, error) {
 		return withPanicRecovery(func() (*mcpCallToolResult, error) {
 			input := domain.AddRepoInput{
 				WorkspaceName:       req.GetString("workspace_name", ""),
@@ -123,6 +125,8 @@ func makeAddRepoHandler(svc MCPServices) toolHandler {
 				ReuseExistingBranch: req.GetBool("reuse_existing_branch", false),
 				RootFiles:           req.GetStringSlice("copy_root_files", nil),
 				NonInteractive:      true,
+
+				ConfirmLocalBaseUpdate: localBaseConfirmer(ctx),
 			}
 			result, err := svc.AddRepo.Run(input)
 			if err != nil {
@@ -135,12 +139,12 @@ func makeAddRepoHandler(svc MCPServices) toolHandler {
 
 // describeCompletion renders what complete_worktree will delete and keep, for
 // the confirmation question. status may be nil when it could not be read.
-func describeCompletion(name string, force bool, status *domain.WorkspaceStatus) string {
+func describeCompletion(name string, force, deleteMerged bool, status *domain.WorkspaceStatus) string {
 	var b strings.Builder
 	b.WriteString("Complete workspace '" + name + "'? This DELETES its worktree folders from disk")
 	if status == nil {
 		b.WriteString(" (root and every package worktree) and marks it completed in the registry.\n")
-		b.WriteString("The local branches are kept.")
+		b.WriteString("The local branches are kept" + branchesNote(deleteMerged) + ".")
 	} else {
 		b.WriteString(" and marks it completed in the registry:\n")
 		branches := []string{}
@@ -160,12 +164,19 @@ func describeCompletion(name string, force bool, status *domain.WorkspaceStatus)
 				branches = append(branches, wt.Branch)
 			}
 		}
-		b.WriteString("The local branches are kept: " + strings.Join(branches, ", ") + ".")
+		b.WriteString("The local branches are kept" + branchesNote(deleteMerged) + ": " + strings.Join(branches, ", ") + ".")
 	}
 	if force {
 		b.WriteString("\nforce=true: worktrees with uncommitted changes are removed too and those changes are lost.")
 	}
 	return b.String()
+}
+
+func branchesNote(deleteMerged bool) string {
+	if deleteMerged {
+		return " except the ones merged into origin/<base>, which are deleted with git branch -d"
+	}
+	return ""
 }
 
 // makeCompleteWorktreeHandler returns the handler for the complete_worktree tool.
@@ -187,7 +198,7 @@ func makeCompleteWorktreeHandler(svc MCPServices) toolHandler {
 				status = &st
 			}
 			if res, ok := requiresConfirmation(ctx, req, confirmSpec{
-				Message: describeCompletion(name, force, status),
+				Message: describeCompletion(name, force, req.GetBool("delete_merged_branches", false), status),
 				Always:  true,
 				Pending: map[string]any{"completed": false, "status": "confirmation_required"},
 				Instruction: "Nothing was removed. complete_worktree deletes the worktree folders. Ask the user whether to remove workspace '" + name +
@@ -201,6 +212,8 @@ func makeCompleteWorktreeHandler(svc MCPServices) toolHandler {
 				Force:          force,
 				NonInteractive: true,
 				Yes:            true,
+
+				DeleteMergedBranches: req.GetBool("delete_merged_branches", false),
 			}
 			result, err := svc.Complete.Run(input)
 			if err != nil {

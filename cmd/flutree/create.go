@@ -122,7 +122,8 @@ func runCreate(cmd *cobra.Command, name string, opts *createOptions) error {
 	gitGateway := &infraGit.Gateway{}
 	promptAdapter := prompt.New()
 	service := app.NewCreateService(gitGateway, registry.NewDefault(), promptAdapter).
-		WithSDK(&infraSDK.Gateway{}, app.NewConfigService(configRepo).SDKManager)
+		WithSDK(&infraSDK.Gateway{}, app.NewConfigService(configRepo).SDKManager).
+		WithLocalBasePolicy(app.NewConfigService(configRepo).UpdateLocalBase)
 
 	createInput := domain.CreateInput{
 		Name:              name,
@@ -240,11 +241,18 @@ func runCreate(cmd *cobra.Command, name string, opts *createOptions) error {
 		syncWithRemote = confirmSync
 	}
 
-	result, err := service.Apply(plan, domain.CreateApplyOptions{
+	applyOptions := domain.CreateApplyOptions{
 		NonInteractive:      createInput.NonInteractive,
 		ReuseExistingBranch: opts.reuseExistingBranch,
 		SyncWithRemote:      syncWithRemote,
-	})
+	}
+	// sync.update_local_base=ask can only be asked in a terminal run.
+	if !opts.nonInteractive && ui.SupportsInteractiveWizard() {
+		applyOptions.ConfirmLocalBaseUpdate = func(message string) (bool, error) {
+			return promptAdapter.Confirm(message, false, false)
+		}
+	}
+	result, err := service.Apply(plan, applyOptions)
 	if err != nil {
 		return err
 	}

@@ -61,6 +61,7 @@ func newRootCmd(state *cliState) *cobra.Command {
 		newStatusCmd(),
 		newDoctorCmd(),
 		newCompleteCmd(),
+		newPruneCmd(),
 		newPubGetCmd(),
 		newCleanCmd(),
 		newUpdateCmd(),

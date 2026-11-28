@@ -20,11 +20,19 @@ Supported keys:
   workspace.generate   Whether create writes a VSCode .code-workspace when neither
                        --workspace nor --no-workspace is passed (true|false, default true)
   sdk.manager          Flutter SDK manager run in every new worktree: auto|fvm|puro|none
-                       (default auto: fvm when the repo pins a version, else puro)`,
+                       (default auto: fvm when the repo pins a version, else puro)
+  cleanup.stale_days   Age in days after which a workspace is stale, for list and prune
+                       (positive whole number, default 60)
+  sync.update_local_base
+                       After a sync with origin (create with sync, add-repo --sync-policy,
+                       MCP sync_with_remote), fast-forward the local base branch when that is
+                       safe: ask|always|never (default ask; never rebases, resets or forces)`,
 		Example: `  flutree config set scope.root <path>
   flutree config get scope.root
   flutree config set workspace.generate false
-  flutree config set sdk.manager fvm`,
+  flutree config set sdk.manager fvm
+  flutree config set cleanup.stale_days 30
+  flutree config set sync.update_local_base always`,
 		Args: noUnknownSubcommand,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return cmd.Help()

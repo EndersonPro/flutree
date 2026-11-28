@@ -48,15 +48,16 @@ func newMCPServeCmd() *cobra.Command {
 			configRepo := infraConfig.NewDefault()
 			configService := app.NewConfigService(configRepo)
 			services := infraMCP.MCPServices{
-				List:     app.NewListService(&infraGit.Gateway{}, registry.NewDefault()),
-				Create:   app.NewCreateService(&infraGit.Gateway{}, registry.NewDefault(), prompt.New()).WithSDK(&infraSDK.Gateway{}, configService.SDKManager),
-				AddRepo:  app.NewAddRepoService(&infraGit.Gateway{}, registry.NewDefault(), prompt.New()).WithSDK(&infraSDK.Gateway{}, configService.SDKManager),
+				List:     app.NewListService(&infraGit.Gateway{}, registry.NewDefault()).WithStaleDays(configService.StaleDays),
+				Create:   app.NewCreateService(&infraGit.Gateway{}, registry.NewDefault(), prompt.New()).WithSDK(&infraSDK.Gateway{}, configService.SDKManager).WithLocalBasePolicy(configService.UpdateLocalBase),
+				AddRepo:  app.NewAddRepoService(&infraGit.Gateway{}, registry.NewDefault(), prompt.New()).WithSDK(&infraSDK.Gateway{}, configService.SDKManager).WithLocalBasePolicy(configService.UpdateLocalBase),
 				Complete: app.NewCompleteService(&infraGit.Gateway{}, registry.NewDefault(), prompt.New()),
 				PubGet:   app.NewPubGetService(registry.NewDefault(), &infraPub.Gateway{}),
 				Clean:    app.NewCleanService(&infraGit.Gateway{}, registry.NewDefault(), &infraPub.Gateway{}),
 				Config:   configService,
 				Inspect:  app.NewInspectService(&infraGit.Gateway{}, &infraSDK.Gateway{}, registry.NewDefault()),
 				Doctor:   newDoctorService(),
+				Prune:    newPruneService(),
 			}
 			srv, err := infraMCP.BuildServer(displayVersion(), services)
 			if err != nil {

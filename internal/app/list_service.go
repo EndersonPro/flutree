@@ -4,17 +4,27 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/EndersonPro/flutree/internal/domain"
 )
 
 type ListService struct {
-	git      GitPort
-	registry RegistryPort
+	git       GitPort
+	registry  RegistryPort
+	staleDays func() (int, error)
+	now       func() time.Time
 }
 
 func NewListService(git GitPort, registry RegistryPort) *ListService {
 	return &ListService{git: git, registry: registry}
+}
+
+// WithStaleDays sets where the stale threshold (cleanup.stale_days) is read
+// from; without it the default of 60 days applies.
+func (s *ListService) WithStaleDays(source func() (int, error)) *ListService {
+	s.staleDays = source
+	return s
 }
 
 func (s *ListService) Run(input domain.ListInput) ([]domain.ListRow, error) {
@@ -70,12 +80,20 @@ func (s *ListService) Run(input domain.ListInput) ([]domain.ListRow, error) {
 		}
 	}
 
+	now := time.Now()
+	if s.now != nil {
+		now = s.now()
+	}
+	staleDays := resolveStaleDays(s.staleDays)
+
 	rows := make([]domain.ListRow, 0, len(records))
+	var rowRecords []domain.RegistryRecord
 	for _, rec := range records {
 		if _, isPackage := splitPackageRecordName(rec.Name); isPackage {
 			continue
 		}
 		state := workspaceState(validator, rec, packagesByRoot[rec.Name])
+		rowRecords = append(rowRecords, rec)
 		rows = append(rows, domain.ListRow{
 			Name:         rec.Name,
 			Branch:       rec.Branch,
@@ -86,6 +104,19 @@ func (s *ListService) Run(input domain.ListInput) ([]domain.ListRow, error) {
 			PackageCount: packageCountByRoot[rec.Name],
 		})
 	}
+
+	// Size and age of each workspace; the walks run in parallel.
+	parallelEach(len(rows), func(i int) {
+		rec := rowRecords[i]
+		if rows[i].Status == domain.StatusCompleted {
+			return
+		}
+		size := workspaceSize(append([]domain.RegistryRecord{rec}, packagesByRoot[rec.Name]...))
+		age := workspaceAgeDays(rec, now)
+		rows[i].SizeBytes = &size
+		rows[i].AgeDays = &age
+		rows[i].Stale = age > staleDays
+	})
 
 	if input.ShowAll {
 		for root := range scopedRepos {

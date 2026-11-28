@@ -13,9 +13,10 @@ const (
 	scopeRootKey         = "scope.root"
 	workspaceGenerateKey = "workspace.generate"
 	sdkManagerKey        = "sdk.manager"
+	staleDaysKey         = "cleanup.stale_days"
 )
 
-const supportedKeysHint = "Supported keys: scope.root, workspace.generate, sdk.manager."
+const supportedKeysHint = "Supported keys: scope.root, workspace.generate, sdk.manager, cleanup.stale_days, sync.update_local_base."
 
 type ConfigService struct {
 	config ConfigPort
@@ -64,6 +65,46 @@ func (s *ConfigService) Set(key, value string) (string, error) {
 			return "", err
 		}
 		return string(manager), nil
+	case staleDaysKey:
+		days, err := parseStaleDays(value)
+		if err != nil {
+			return "", err
+		}
+		doc, err := s.config.Load()
+		if err != nil {
+			return "", err
+		}
+		if doc.Version == 0 {
+			doc.Version = 1
+		}
+		if doc.Cleanup == nil {
+			doc.Cleanup = &domain.UserCleanupConfig{}
+		}
+		doc.Cleanup.StaleDays = days
+		if err := s.config.Save(doc); err != nil {
+			return "", err
+		}
+		return strconv.Itoa(days), nil
+	case updateLocalBaseKey:
+		policy, err := parseLocalBasePolicy(value)
+		if err != nil {
+			return "", err
+		}
+		doc, err := s.config.Load()
+		if err != nil {
+			return "", err
+		}
+		if doc.Version == 0 {
+			doc.Version = 1
+		}
+		if doc.Sync == nil {
+			doc.Sync = &domain.UserSyncConfig{}
+		}
+		doc.Sync.UpdateLocalBase = policy
+		if err := s.config.Save(doc); err != nil {
+			return "", err
+		}
+		return policy, nil
 	default:
 		return "", unsupportedKeyError(key)
 	}
@@ -86,9 +127,60 @@ func (s *ConfigService) Get(key string) (string, error) {
 			return "", err
 		}
 		return string(manager), nil
+	case staleDaysKey:
+		days, err := s.StaleDays()
+		if err != nil {
+			return "", err
+		}
+		return strconv.Itoa(days), nil
+	case updateLocalBaseKey:
+		return s.UpdateLocalBase()
 	default:
 		return "", unsupportedKeyError(key)
 	}
+}
+
+// UpdateLocalBase returns sync.update_local_base: whether a sync with origin
+// also fast-forwards the local base branch (ask | always | never, default ask).
+func (s *ConfigService) UpdateLocalBase() (string, error) {
+	doc, err := s.config.Load()
+	if err != nil {
+		return "", err
+	}
+	if doc.Sync == nil || doc.Sync.UpdateLocalBase == "" {
+		return domain.LocalBasePolicyAsk, nil
+	}
+	return doc.Sync.UpdateLocalBase, nil
+}
+
+func parseLocalBasePolicy(value string) (string, error) {
+	switch v := strings.ToLower(strings.TrimSpace(value)); v {
+	case domain.LocalBasePolicyAsk, domain.LocalBasePolicyAll, domain.LocalBasePolicyNone:
+		return v, nil
+	default:
+		return "", domain.NewError(domain.CategoryInput, 2, "Invalid value for sync.update_local_base.", "Use ask, always or never.", nil)
+	}
+}
+
+// StaleDays returns the age, in days, after which a workspace is stale
+// (cleanup.stale_days, default 60).
+func (s *ConfigService) StaleDays() (int, error) {
+	doc, err := s.config.Load()
+	if err != nil {
+		return 0, err
+	}
+	if doc.Cleanup == nil || doc.Cleanup.StaleDays <= 0 {
+		return domain.DefaultStaleDays, nil
+	}
+	return doc.Cleanup.StaleDays, nil
+}
+
+func parseStaleDays(value string) (int, error) {
+	days, err := strconv.Atoi(strings.TrimSpace(value))
+	if err != nil || days < 1 {
+		return 0, domain.NewError(domain.CategoryInput, 2, "Invalid value for cleanup.stale_days.", "Use a positive whole number of days (default 60).", err)
+	}
+	return days, nil
 }
 
 // SDKManager returns the preferred SDK manager for new worktrees (default auto).

@@ -24,6 +24,7 @@ var expectedToolNames = []string{
 	"create_workspace",
 	"workspace_status",
 	"doctor",
+	"prune",
 }
 
 func fullServices() MCPServices {
@@ -37,6 +38,7 @@ func fullServices() MCPServices {
 		Config:   &fakeConfigRunner{},
 		Inspect:  &fakeInspectRunner{},
 		Doctor:   &fakeDoctorRunner{},
+		Prune:    &fakePruneRunner{},
 	}
 }
 

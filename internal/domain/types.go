@@ -254,7 +254,27 @@ type UserConfigDocument struct {
 	Scope     UserScopeConfig     `json:"scope"`
 	Workspace UserWorkspaceConfig `json:"workspace"`
 	SDK       UserSDKConfig       `json:"sdk"`
+	// Cleanup is omitted from the file until a cleanup key is set.
+	Cleanup *UserCleanupConfig `json:"cleanup,omitempty"`
+	// Sync is omitted from the file until a sync key is set.
+	Sync *UserSyncConfig `json:"sync,omitempty"`
 }
+
+// UserSyncConfig holds the persisted sync settings.
+type UserSyncConfig struct {
+	// UpdateLocalBase is ask | always | never; empty means "not configured" (ask).
+	UpdateLocalBase string `json:"update_local_base,omitempty"`
+}
+
+// UserCleanupConfig holds the persisted cleanup settings.
+type UserCleanupConfig struct {
+	// StaleDays is the age, in days, after which a workspace is stale.
+	// Zero means "not configured" (DefaultStaleDays).
+	StaleDays int `json:"stale_days,omitempty"`
+}
+
+// DefaultStaleDays is the cleanup.stale_days default.
+const DefaultStaleDays = 60
 
 // UserSDKConfig holds the preferred Flutter SDK manager. Empty means auto.
 type UserSDKConfig struct {
@@ -283,8 +303,65 @@ type SDKSetupResult struct {
 	Path    string `json:"path"`
 	Manager string `json:"manager"`
 	Version string `json:"version"`
-	Status  string `json:"status"` // configured | failed
+	Status  string `json:"status"` // configured | skipped | failed
 	Message string `json:"message,omitempty"`
+	// RestoredFiles lists the tracked files the manager rewrote that flutree
+	// put back with `git checkout` because only their formatting changed or
+	// they carry the same version.
+	RestoredFiles []string `json:"restored_files,omitempty"`
+	// Warnings lists tracked files the manager changed for real (another
+	// version) and that were therefore left untouched.
+	Warnings []string `json:"warnings,omitempty"`
+}
+
+// PostCreateDirty lists what `git status --porcelain` reports in a new
+// worktree besides the files flutree owns.
+type PostCreateDirty struct {
+	Repo  string   `json:"repo"`
+	Path  string   `json:"path"`
+	Files []string `json:"files"`
+}
+
+// Outcomes of updating a local base branch (LocalBaseUpdate.Status).
+const (
+	LocalBaseUpdated    = "updated"
+	LocalBaseUpToDate   = "up_to_date"
+	LocalBaseSkipped    = "skipped"
+	LocalBaseFailed     = "failed"
+	LocalBasePolicyAsk  = "ask"
+	LocalBasePolicyAll  = "always"
+	LocalBasePolicyNone = "never"
+)
+
+// LocalBaseUpdate reports what happened to the local <base> branch of one
+// repository after its origin/<base> was fetched.
+type LocalBaseUpdate struct {
+	Repo    string `json:"repo"`
+	Base    string `json:"base"`
+	Status  string `json:"status"` // updated | up_to_date | skipped | failed
+	Commits int    `json:"commits,omitempty"`
+	Reason  string `json:"reason,omitempty"`
+}
+
+// LocalBaseState is what the git adapter knows about a local base branch
+// relative to origin/<base>.
+type LocalBaseState struct {
+	// LocalExists is false when there is no local <base> branch.
+	LocalExists bool
+	// RemoteExists is false when refs/remotes/origin/<base> is missing.
+	RemoteExists bool
+	// Ahead counts commits of the local base that origin/<base> lacks.
+	Ahead int
+	// Behind counts commits of origin/<base> that the local base lacks.
+	Behind int
+	// CheckedOutAt is the worktree that has the local base checked out ("" when none).
+	CheckedOutAt string
+}
+
+// StatusEntry is one line of `git status --porcelain`.
+type StatusEntry struct {
+	Code string // two-letter XY status
+	Path string
 }
 
 // UserWorkspaceConfig holds persisted defaults for the generated VSCode
@@ -315,6 +392,12 @@ type ListRow struct {
 	// not_registered_in_source); it is omitted otherwise.
 	Reason       string `json:"reason,omitempty"`
 	PackageCount int    `json:"package_count"`
+	// SizeBytes is the disk size of the workspace (root plus packages) and
+	// AgeDays its age; both are omitted for unmanaged worktrees. Stale is true
+	// when AgeDays exceeds cleanup.stale_days.
+	SizeBytes *int64 `json:"size_bytes,omitempty"`
+	AgeDays   *int   `json:"age_days,omitempty"`
+	Stale     bool   `json:"stale"`
 }
 
 type ListInput struct {
@@ -327,6 +410,26 @@ type CompleteInput struct {
 	Yes            bool
 	Force          bool
 	NonInteractive bool
+	// DeleteMergedBranches also deletes, once the worktrees are removed, each
+	// workspace branch that is merged into origin/<base> (git branch -d).
+	DeleteMergedBranches bool
+}
+
+// Branch outcomes reported by complete --delete-merged-branches.
+const (
+	BranchDeleted = "deleted"
+	BranchKept    = "kept"
+)
+
+// BranchOutcome reports what happened to one workspace branch after complete.
+type BranchOutcome struct {
+	RepoRoot string `json:"repo_root"`
+	Branch   string `json:"branch"`
+	Status   string `json:"status"` // deleted | kept
+	// Reason says why a branch was kept; ComparedTo names the ref a merged
+	// branch was checked against.
+	Reason     string `json:"reason,omitempty"`
+	ComparedTo string `json:"compared_to,omitempty"`
 }
 
 type CompleteResult struct {
@@ -334,6 +437,8 @@ type CompleteResult struct {
 	RemovedBranch bool           `json:"removed_branch"`
 	NextStep      string         `json:"next_step"`
 	StaleCleaned  bool           `json:"stale_cleaned"`
+	// Branches is present only with DeleteMergedBranches.
+	Branches []BranchOutcome `json:"branches,omitempty"`
 }
 
 type PubTool string
@@ -435,6 +540,9 @@ type CreateApplyOptions struct {
 	NonInteractive      bool
 	ReuseExistingBranch bool
 	SyncWithRemote      bool
+	// ConfirmLocalBaseUpdate answers the sync.update_local_base=ask question.
+	// Nil means there is nobody to ask: the update is skipped.
+	ConfirmLocalBaseUpdate func(message string) (bool, error) `json:"-"`
 }
 
 type CreateResult struct {
@@ -445,6 +553,11 @@ type CreateResult struct {
 	SDKSetup         []SDKSetupResult `json:"sdk_setup,omitempty"`
 	// PackageOverrides reports the pubspec_overrides.yaml of each package worktree.
 	PackageOverrides []PackageOverrideResult `json:"package_overrides,omitempty"`
+	// PostCreateDirty lists new worktrees that are not clean after creation.
+	PostCreateDirty []PostCreateDirty `json:"post_create_dirty,omitempty"`
+	// LocalBaseUpdates reports the local base branches offered a fast-forward
+	// after a sync with origin.
+	LocalBaseUpdates []LocalBaseUpdate `json:"local_base_updates,omitempty"`
 }
 
 type AddRepoSyncPolicy string
@@ -465,6 +578,9 @@ type AddRepoInput struct {
 	SyncPolicy          AddRepoSyncPolicy
 	ReuseExistingBranch bool
 	NonInteractive      bool
+	// ConfirmLocalBaseUpdate answers the sync.update_local_base=ask question.
+	// Nil means there is nobody to ask: the update is skipped.
+	ConfirmLocalBaseUpdate func(message string) (bool, error) `json:"-"`
 }
 
 type AddRepoResult struct {
@@ -475,6 +591,11 @@ type AddRepoResult struct {
 	SDKSetup       []SDKSetupResult `json:"sdk_setup,omitempty"`
 	// PackageOverrides reports the pubspec_overrides.yaml of each package worktree.
 	PackageOverrides []PackageOverrideResult `json:"package_overrides,omitempty"`
+	// PostCreateDirty lists new worktrees that are not clean after creation.
+	PostCreateDirty []PostCreateDirty `json:"post_create_dirty,omitempty"`
+	// LocalBaseUpdates reports the local base branches offered a fast-forward
+	// after a sync with origin.
+	LocalBaseUpdates []LocalBaseUpdate `json:"local_base_updates,omitempty"`
 }
 
 type UpdateInput struct {

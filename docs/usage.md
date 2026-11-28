@@ -73,6 +73,7 @@ go test ./...
 - `--all` also includes unmanaged Git worktrees discovered from `git worktree list --porcelain` for discovered managed repos.
 
 `flutree complete NAME [OPTIONS]`
+- `--delete-merged-branches` deletes, after the worktrees are removed, each workspace branch merged into `origin/<base>` (`git branch -d`, never `-D`) and reports the ones kept and why.
 - Remove-only MVP completion flow.
 - Removes the worktree and keeps the local branch.
 - If a tracked worktree path is already missing, it cleans the stale registry entry and reports success.
@@ -182,6 +183,7 @@ Output fields:
 - `Name`: managed name, or `-` for unmanaged rows.
 - `Branch`: tracked branch for managed, detected branch for unmanaged.
 - `Path`: filesystem path.
+- `Size` and `Age`: disk size of the workspace (every regular file, symlinks skipped) and days since creation (`created_at`, else the folder's modification time); older than `cleanup.stale_days` shows `(stale)`. `--json` adds `size_bytes`, `age_days` and `stale`.
 - `Status`: `active`, `missing`, `broken`, `unmanaged`, or `completed`. A `broken` row shows its reason (`source_repo_missing`, `gitdir_missing` or `not_registered_in_source`; `reason` in `--json`).
 
 Status validation, for every worktree of the workspace: the folder exists; `git -C <path> rev-parse --git-dir` succeeds; the source repository (`repo_root`) exists and is a git repository; the path appears in `git -C <repo_root> worktree list --porcelain`. The workspace status is the worst of its worktrees: `broken`, then `missing`, then `active`. One `git worktree list` runs per source repository.
@@ -205,6 +207,15 @@ Notes:
 - `--json` prints `{schema: "flutree.doctor/v1", ok, summary: {ok, warn, err}, checks: [{id, title, status, items[]}], fixes[], applied?}`.
 - `--fix` lists the safe actions (remove registry entries whose folder is gone, together with the git metadata of exactly those flutree worktrees, never worktrees you added yourself; a workspace whose root folder is gone while package folders still exist is skipped and the report suggests `flutree complete <ws> --force`), asks for confirmation and applies only those. Without a terminal it needs `--yes` and otherwise exits `2` without changing anything. It never deletes folders or branches.
 
+## prune
+
+`flutree prune [--dry-run] [--yes] [--select WORKSPACE]... [--stale-days N] [--json]` lists the workspaces that are merged into `origin/<base>` (or the local base without an origin ref), broken, missing or older than `cleanup.stale_days` (default 60), with size, age, dirty state and merge state.
+
+- Without `--yes` and without a terminal it is a dry run and exits `0`; in a terminal it offers a numbered selection.
+- `--yes` removes only the safe candidates (merged and clean, or missing). A broken workspace whose folder still exists cannot be checked by git, so it may hold the only copy of uncommitted work: it is reported as unverified and needs `--select <workspace>`. Dirty or unmerged workspaces need `--select <workspace>`, and the report lists the uncommitted files and unmerged commits that would be lost.
+- Healthy worktrees are removed like `flutree complete`; broken ones (source clone gone) have their folder and registry entry deleted, only inside `~/Documents/worktrees` and without following symlinks. Branches are always kept.
+- `--json` prints `{schema: "flutree.prune/v1", dry_run, stale_days, candidates[], summary, removed[]}`.
+
 ## complete
 
 Options:
@@ -216,6 +227,7 @@ Examples:
 
 ```bash
 flutree complete auth-fix --yes
+flutree complete auth-fix --yes --delete-merged-branches
 flutree complete auth-fix --non-interactive --yes
 ```
 
@@ -265,6 +277,9 @@ Sync failed while creating or attaching (`create` with sync, `add-repo --sync-po
 - A branch that is absent on a reachable origin is not an error: the worktree is created from the base. A repository with no `origin` remote keeps its previous behavior (the base-sync `git` error).
 - Fix: check the network and credentials, or run without remote sync.
 
+After `create` or `add-repo`, a `[warning]` about files:
+- `post_create_dirty` (`[{repo, path, files}]`) lists what `git status --porcelain` shows in a new worktree besides the files flutree owns. Typical cause: an SDK manager or tool wrote an untracked file; add it to `.gitignore`. `sdk_setup[].warnings` lists tracked files the SDK manager changed to another version (left untouched); `sdk_setup[].restored_files` lists the ones flutree put back with `git checkout`.
+
 Worktree shows `broken` or `missing`:
 - Run `flutree status <workspace>` to see which worktree and why, and `flutree doctor` for the whole picture. `flutree doctor --fix` removes registry entries whose folder is gone and prunes stale git worktree entries; it never deletes folders or branches.
 
@@ -279,7 +294,7 @@ Options:
 - `--repo TEXT`: repository selector to attach (repeatable): a name, package name, or a path to a Flutter repository, even outside `--scope`. When omitted in interactive TTY mode, `add-repo` opens the multiselect wizard.
 - `--package-branch-source TEXT`: per-repository target branch override in `<selector>=<branch>` format (repeatable).
 - `--package-base TEXT`: per-repository base branch override in `<selector>=<branch>` format (repeatable).
-- `--sync-policy TEXT`: sync behavior before creation: `auto` (interactive confirm, non-interactive false), `always`, `never`.
+- `--sync-policy TEXT`: sync behavior before creation: `auto` (interactive confirm, non-interactive false), `always`, `never`. When it syncs, `sync.update_local_base` decides whether the local base branch is fast-forwarded too.
 - `--reuse-existing-branch`: allow non-interactive branch reuse when target branch already exists.
 - `--copy-root-file TEXT`: extra root-level file/pattern copied into each attached worktree (repeatable).
 - `--non-interactive`: disable interactive wizard/prompts and enforce deterministic execution.
@@ -303,6 +318,8 @@ Supported keys:
 - `scope.root`: default discovery root for `create` and `add-repo`.
 - `workspace.generate`: `true`/`false` (default `true`); whether `create` writes the VSCode `.code-workspace` when neither `--workspace` nor `--no-workspace` is passed.
 - `sdk.manager`: `auto`/`fvm`/`puro`/`none` (default `auto`); Flutter SDK manager run in every new worktree.
+- `cleanup.stale_days`: positive whole number (default `60`); age after which `list` flags a workspace as stale and `prune` offers it.
+- `sync.update_local_base`: `ask` (default) / `always` / `never`; after a sync with origin (`create` with sync, `add-repo --sync-policy always`, MCP `sync_with_remote`), fast-forward the local base branch when it is safe: no local commits outside `origin/<base>` and a clean checkout if it is checked out (`git merge --ff-only` there, else `git fetch origin <base>:<base>`). Never rebases, resets or forces. `ask` prompts in a terminal and is skipped (with a note) without one. The outcome is shown per repo and in `local_base_updates` (`--json`); a failure never fails the create.
 
 Examples:
 
@@ -311,6 +328,7 @@ flutree config set scope.root ~/code
 flutree config get scope.root
 flutree config set workspace.generate false
 flutree config set sdk.manager fvm
+flutree config set sync.update_local_base always
 ```
 
 Persistence file:

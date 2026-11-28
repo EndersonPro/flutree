@@ -115,7 +115,12 @@ func truncatePathFirst(headers []string, rows [][]string, targetWidth int) [][]s
 	}
 
 	excess := totalWidth - targetWidth
-	pathIdx := 3 // Path is the 4th column
+	pathIdx := 3 // Path is the 4th column of the wizard tables
+	for i, h := range headers {
+		if h == "Path" {
+			pathIdx = i
+		}
+	}
 
 	newRows := make([][]string, len(rows))
 	for i, row := range rows {

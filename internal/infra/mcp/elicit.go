@@ -448,3 +448,32 @@ func branchSchema(svc MCPServices, scope, selector, title string) map[string]any
 	}
 	return field
 }
+
+// localBaseConfirmer answers sync.update_local_base=ask through elicitation:
+// the user is asked whether to fast-forward a local base branch. It returns nil
+// when the client cannot elicit, so the update is skipped with a note instead
+// of moving a branch nobody agreed to. Declining or not answering skips it.
+func localBaseConfirmer(ctx context.Context) func(string) (bool, error) {
+	if !clientElicits(ctx) {
+		return nil
+	}
+	return func(message string) (bool, error) {
+		ans := askUser(ctx, message, map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"confirm": map[string]any{
+					"type":        "boolean",
+					"title":       "Update local branch",
+					"description": "Yes to fast-forward the local branch, no to leave it as it is.",
+					"default":     false,
+				},
+			},
+			"required": []string{"confirm"},
+		})
+		if ans.outcome != askAccepted {
+			return false, nil
+		}
+		b, _ := ans.content["confirm"].(bool)
+		return b, nil
+	}
+}
