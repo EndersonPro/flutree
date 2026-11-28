@@ -47,7 +47,7 @@ func newMCPServeCmd() *cobra.Command {
 			}
 			configRepo := infraConfig.NewDefault()
 			configService := app.NewConfigService(configRepo)
-			resolver := app.NewConfigResolver(infraConfig.NewProjectLoader(configRepo), configService)
+			resolver := app.NewConfigResolver(newProjectLoader(configRepo), configService)
 			services := infraMCP.MCPServices{
 				List:     app.NewListService(&infraGit.Gateway{}, registry.NewDefault()).WithStaleDays(configService.StaleDays),
 				Create:   app.NewCreateService(&infraGit.Gateway{}, registry.NewDefault(), prompt.New()).WithSDK(&infraSDK.Gateway{}, configService.SDKManager).WithLocalBasePolicy(configService.UpdateLocalBase).WithProjectConfig(resolver),
@@ -62,7 +62,8 @@ func newMCPServeCmd() *cobra.Command {
 
 				VerifyRemote: app.NewVerifyRemoteService(registry.NewDefault(), &infraPub.Gateway{}, &infraGit.Gateway{}),
 				LinkRemote:   newLinkRemoteService(),
-				Project:      infraConfig.NewProjectLoader(configRepo),
+				Project:      newProjectLoader(configRepo),
+				Profile:      newProfileService(configRepo),
 			}
 			srv, err := infraMCP.BuildServer(displayVersion(), services)
 			if err != nil {

@@ -179,6 +179,9 @@ type planView struct {
 	// has a project section in the local config; the sources say which layer decided each value.
 	ConfigFile    string               `json:"config_file,omitempty"`
 	ConfigSources domain.ConfigSources `json:"config_sources,omitempty"`
+	// Profile names the team profile applied to the plan (omitted without one).
+	// Tell the user which profile decided the values marked profile:<name>.
+	Profile string `json:"profile,omitempty"`
 }
 
 type plannedView struct {
@@ -219,6 +222,7 @@ func toPlanView(plan domain.CreateDryPlan) planView {
 		CopyRootFiles:    plan.RootFiles,
 		ConfigFile:       plan.ConfigFile,
 		ConfigSources:    plan.ConfigSources,
+		Profile:          plan.Profile,
 	}
 	for _, pkg := range plan.Packages {
 		view.Packages = append(view.Packages, toPlannedView(pkg))
@@ -252,7 +256,7 @@ func buildCreateInput(svc MCPServices, req mcplib.CallToolRequest) (domain.Creat
 	project, rootPath := projectConfigFor(svc, scope, rootRepo)
 
 	baseBranch := strings.TrimSpace(req.GetString("base_branch", ""))
-	if baseBranch == "" && (project == nil || project.BaseBranch == "") {
+	if baseBranch == "" && projectBase(project) == "" {
 		return domain.CreateInput{}, missingArg("base_branch", "Ask the user which branch the root worktree starts from; list_branches lists candidates.")
 	}
 
@@ -289,7 +293,7 @@ func buildCreateInput(svc MCPServices, req mcplib.CallToolRequest) (domain.Creat
 		RootSelector:   rootRepo,
 		// Omitted packages fall back to the project file; an empty list is an
 		// explicit root-only workspace.
-		NoPackage:         len(packages) == 0 && (packagesGiven || project == nil || len(project.Packages) == 0),
+		NoPackage:         len(packages) == 0 && (packagesGiven || len(projectPackages(project)) == 0),
 		PackageSelectors:  packages,
 		PackageBaseBranch: packageBase,
 		RootFiles:         req.GetStringSlice("copy_root_files", nil),
@@ -335,7 +339,11 @@ func hasPackageBase(svc MCPServices, scope string, explicit map[string]string, p
 		return true
 	}
 	if project != nil {
-		_, ok := domain.LookupPackageBase(project.ResolvedPackageBase(rootPath), repo)
+		if _, ok := domain.LookupPackageBase(project.ResolvedPackageBase(rootPath), repo); ok {
+			return true
+		}
+		// The matching team profile ranks below the user's own section.
+		_, ok := domain.LookupPackageBase(project.ResolvedProfilePackageBase(rootPath), repo)
 		return ok
 	}
 	return false

@@ -70,7 +70,7 @@ func createWorkspaceFlowPrompt(_ context.Context, req mcplib.GetPromptRequest) (
 
 	text := fmt.Sprintf(`You are creating a new flutree workspace: one root worktree plus zero or more package worktrees on a shared feature branch. Follow these steps in order and never guess a decision that belongs to the user.
 %s
-1. Understand. Read the resource flutree://guide if you have not yet. Call list_worktrees(global_scope=true) to see which workspaces exist, so the name is free. Call get_config(key="scope.root") for the default folder to search for repositories.
+1. Understand. Read the resource flutree://guide if you have not yet. Call list_worktrees(global_scope=true) to see which workspaces exist, so the name is free. Call get_config(key="scope.root") for the default folder to search for repositories. Call list_profiles: a team profile whose match is the root repository's origin supplies defaults (packages, base branches, branch template, ...) that plan_create applies and reports as profile; tell the user which one applies and do not ask again for what it decides.
 2. Discover. Call discover_repos(scope=<scope.root or the folder the user names>) to list the Flutter repositories. Call inspect_repo(path=<repo_root>) on the root candidate: its path_dependencies show which other repositories the root needs as packages.
 3. Ask the user. One question at a time, offering real choices:
    - the workspace name (if not decided);

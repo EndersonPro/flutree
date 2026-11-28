@@ -90,6 +90,9 @@ type MCPServices struct {
 	// provides. Optional:
 	// without it every input is required as before.
 	Project projectConfigReader
+	// Profile serves the team profile tools. Optional: without it they answer
+	// with a precondition error.
+	Profile profileRunner
 }
 
 // projectConfigReader reads a root repository's project section (nil when absent).
@@ -173,6 +176,14 @@ func BuildServer(version string, services MCPServices) (*mcpserver.MCPServer, er
 	s.AddTool(buildLinkRemoteTool(), makeLinkRemoteHandler(services))
 	s.AddTool(buildUnlinkRemoteTool(), makeUnlinkRemoteHandler(services))
 	s.AddTool(buildCheckUnlinkedTool(), makeCheckUnlinkedHandler(services))
+
+	s.AddTool(buildListProfilesTool(), makeListProfilesHandler(services))
+	s.AddTool(buildGetProfileTool(), makeGetProfileHandler(services))
+	s.AddTool(buildImportProfileTool(), makeImportProfileHandler(services))
+	s.AddTool(buildExportProfileTool(), makeExportProfileHandler(services))
+	s.AddTool(buildSyncProfileTool(), makeSyncProfileHandler(services))
+	s.AddTool(buildRemoveProfileTool(), makeRemoveProfileHandler(services))
+	s.AddTool(buildShowConfigTool(), makeShowConfigHandler(services))
 
 	registerResources(s, services)
 	registerPrompts(s)

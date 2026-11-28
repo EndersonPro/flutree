@@ -31,6 +31,13 @@ var expectedToolNames = []string{
 	"link_remote",
 	"unlink_remote",
 	"check_unlinked",
+	"list_profiles",
+	"get_profile",
+	"import_profile",
+	"export_profile",
+	"sync_profile",
+	"remove_profile",
+	"show_config",
 }
 
 func fullServices() MCPServices {

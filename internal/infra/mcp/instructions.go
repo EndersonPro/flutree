@@ -18,7 +18,7 @@ MODEL
 - After create_workspace, create_worktree and add_repo, flutree checks git status in every new worktree. Anything besides the files flutree owns is reported in post_create_dirty ([{repo, path, files}]); tell the user.
 - With sync_with_remote=true (or add_repo sync_policy=always) flutree may also fast-forward the local base branch to origin/<base> when that is safe (no local commits outside origin, a checked-out copy must be clean; never rebase, reset or force). Config key sync.update_local_base = ask (default: the user is asked through elicitation, otherwise the update is skipped), always or never. The outcome is in local_base_updates ([{repo, base, status: updated|up_to_date|skipped|failed, commits, reason}]).
 - A registry (~/Documents/worktrees/.worktrees_registry.json) tracks every workspace; list_worktrees and flutree://workspaces read it.
-- Config keys: scope.root (default folder to discover repositories), workspace.generate (true/false), sdk.manager, cleanup.stale_days, sync.update_local_base. Read them with get_config or flutree://config.
+- Config keys: scope.root (default folder to discover repositories), workspace.generate (true/false), sdk.manager, cleanup.stale_days, sync.update_local_base, profile.source (file path or https URL for sync_profile). Read them with get_config or flutree://config; show_config(project?) shows every effective value with the layer that decided it.
 
 RECOMMENDED FLOW
 1. Understand: read flutree://guide if you need details; call list_worktrees to see existing workspaces and get_config for scope.root.
@@ -43,11 +43,16 @@ REMOTE LINK (opt-in, the only edit of pubspec.yaml)
 - check_unlinked(path?) is read-only: ok=false lists the linked files ([{file, workspace, line}]); it is the same check as the CLI 'flutree check-unlinked' that CI and git hooks run. flutree never installs hooks or files in the user's repositories; the snippets are in docs/usage.md.
 
 PROJECT CONFIG (local, per root repository)
-- The user may store project defaults for a root repository in their local flutree config (flutree config set --project <root> <key> <value>; nothing is read from the repository): packages, base_branch, package_base.<selector>, branch_template (for example feature/{name}), copy_root_files, sdk.manager and sync.update_local_base. Precedence: explicit tool arguments > project section > global config (get_config) > built-in defaults. plan_create fills what you omit from it, does not ask the user again for what it decides, and reports config_sources ({setting: flag|project|global|default}) plus config_file (the local config file holding the section).
+- The user may store project defaults for a root repository in their local flutree config (flutree config set --project <root> <key> <value>; nothing is read from the repository): packages, base_branch, package_base.<selector>, branch_template (for example feature/{name}), copy_root_files, sdk.manager and sync.update_local_base. Precedence: explicit tool arguments > project section > matching team profile (see TEAM PROFILES) > global config (get_config) > built-in defaults. plan_create fills what you omit from it, does not ask the user again for what it decides, and reports config_sources ({setting: flag|project|profile:<name>|global|default}) plus config_file (the local config file holding the section) and profile (the team profile applied, when one matched).
 - You can manage those defaults over MCP, but only when the user asks for it: set_config/get_config accept project=<root repo path> with the per-project keys (get_config returns value and source), unset_config(project, key?) removes one key or the whole section, list_config(project?) lists a project section or, without project, the global settings plus the roots that have a section. Saving the user's answers once (packages, base_branch, package_base.<selector>, branch_template) makes every later workspace for that repo a single create_workspace call with just the name. Offer it after the user answered the same questions twice; never save silently.
 
+TEAM PROFILES (shared defaults, never a file in the product repositories)
+- A team profile holds the defaults a team agrees on for ONE root repository: default packages, base branch per repository (base_branch, package_base.<selector>), hub package name, branch_template, sdk.manager, sync.update_local_base, copy_root_files, link_remote defaults (via_hub, on_unpushed, on_conflict) and cleanup.stale_days. It lives in the user's local flutree config and is matched to a root repository by its normalized origin URL (credentials, scheme and .git are ignored; fallback: the root package name). plan_create, create_workspace, create_worktree, add_repo and link_remote apply the matching profile automatically and report it as profile; tell the user which profile was applied and which values it decided (config_sources entries profile:<name>). It sits BELOW the user's own project section and ABOVE the global config; explicit arguments always win. flutree never adds, requires or reads a file committed in a repository: a .flutree.yaml or profile file inside a repo is ignored.
+- list_profiles and get_profile(name) read them; show_config(project) shows every effective value with its source. Sharing: export_profile(name, out?) renders the standalone file (schema flutree.profile/v1) for the team to keep wherever it shares things (wiki, gist, tooling repo, never a product repo); import_profile(source) reads a file path or an https URL, validates it (unknown keys and wrong types are input errors), returns the diff and changes nothing until the user says yes (call again with confirm=true); sync_profile refreshes from FLUTREE_PROFILE_SOURCE or the profile.source config key with the same diff and confirmation; remove_profile(name) removes one after the user confirms. Never fetch or import on your own: ask the user for the source. Only https URLs are accepted; a failed fetch is a typed error (message 'Failed to fetch the profile') and leaves the local profile unchanged. Nothing from a profile file is ever executed.
+- link_remote uses the profile's hub, via_hub, on_unpushed and on_conflict for what you do not pass (profile and profile_defaults in the result); a decision the profile supplies is not asked again. prune applies the profile's cleanup.stale_days per workspace unless stale_days is passed (candidates[].stale_profile).
+
 ASKING THE USER
-- If the client supports elicitation, plan_create and create_workspace ask the user directly for a missing base_branch, the packages (when you omit the argument) and each package's base branch, and create_workspace, link_remote, unlink_remote, complete_worktree and force=true on pubget ask a yes/no question before acting. A decline or cancel comes back as a normal result with status declined_by_user or cancelled_by_user and user_declined=true: nothing was executed, so do not retry on your own.
+- If the client supports elicitation, plan_create and create_workspace ask the user directly for a missing base_branch, the packages (when you omit the argument) and each package's base branch, and create_workspace, link_remote, unlink_remote, import_profile, sync_profile, remove_profile, export_profile with out, complete_worktree and force=true on pubget ask a yes/no question before acting. A decline or cancel comes back as a normal result with status declined_by_user or cancelled_by_user and user_declined=true: nothing was executed, so do not retry on your own.
 - If the client cannot elicit, the same tools return a normal result with needs_user_input=true, a questions list (field, prompt, type, options) and an instruction, and execute nothing. Ask the user those questions and call the tool again with the answers or confirm=true.
 - complete_worktree always asks the user when the client can elicit, even with confirm=true. Without elicitation it needs confirm=true after you asked the user.
 - Prompts: create_workspace_flow(name?, root_path?), add_package_flow(workspace) and finish_workspace_flow(workspace) give you the full step-by-step conversation for the three main flows.
@@ -188,12 +193,38 @@ the graph has several candidates.
 
 The user may store project defaults for a root repository in their local flutree config (` + "`flutree config set --project <root> <key> <value>`" + `; nothing is read from the repository): ` + "`packages`" + `, ` + "`base_branch`" + `,
 ` + "`package_base.<selector>`" + `, ` + "`branch_template`" + ` (for example ` + "`feature/{name}`" + `), ` + "`copy_root_files`" + `, ` + "`sdk.manager`" + `
-and ` + "`sync.update_local_base`" + `. Precedence: explicit arguments > project section > global config
-(the table below) > built-in defaults. ` + "`plan_create`" + ` and ` + "`create_workspace`" + ` fill what you omit
+and ` + "`sync.update_local_base`" + `. Precedence: explicit arguments > project section > matching team profile
+(see "Team profiles") > global config (the table below) > built-in defaults. ` + "`plan_create`" + ` and ` + "`create_workspace`" + ` fill what you omit
 from it and report ` + "`config_file`" + ` and ` + "`config_sources`" + ` (` + "`flag`" + `, ` + "`project`" + `, ` + "`global`" + ` or
 ` + "`default`" + ` per setting). ` + "`verify_remote`" + ` checks a workspace against its remote refs.
 
 Over MCP, and only when the user asks: ` + "`set_config`" + ` / ` + "`get_config`" + ` take ` + "`project`" + ` (the root repository path) for these keys (` + "`get_config`" + ` returns ` + "`value`" + ` and ` + "`source`" + `), ` + "`unset_config`" + ` removes a key or the whole section and ` + "`list_config`" + ` lists them. Without ` + "`project`" + ` they act on the global config as before.
+
+## Team profiles (shared defaults, no files in the product repositories)
+
+A **team profile** holds the defaults a team agrees on for one root repository: ` + "`packages`" + `,
+` + "`base_branch`" + `, ` + "`package_base.<selector>`" + `, ` + "`hub`" + ` (the hub package name for link_remote), ` + "`branch_template`" + `,
+` + "`sdk.manager`" + `, ` + "`sync.update_local_base`" + `, ` + "`copy_root_files`" + `, ` + "`link_remote`" + ` defaults (` + "`via_hub`" + `,
+` + "`on_unpushed`" + `, ` + "`on_conflict`" + `) and ` + "`cleanup.stale_days`" + `. It lives in the user's local flutree config
+and is matched to a root repository by its normalized origin URL (credentials, scheme and ` + "`.git`" + `
+ignored; fallback: the root package name). ` + "`plan_create`" + `, ` + "`create_workspace`" + `, ` + "`add_repo`" + ` and ` + "`link_remote`" + `
+apply the matching one automatically and report ` + "`profile`" + `; tell the user which one was applied.
+Precedence: explicit arguments > the user's own project section > matching profile > global config >
+defaults; ` + "`config_sources`" + ` and ` + "`show_config`" + ` name the layer of each value (` + "`flag`" + `, ` + "`project`" + `,
+` + "`profile:<name>`" + `, ` + "`global`" + `, ` + "`default`" + `). flutree never adds, requires or reads a file committed in a
+repository (a ` + "`.flutree.yaml`" + ` in a repo is ignored).
+
+- ` + "`list_profiles`" + `, ` + "`get_profile {name}`" + `, ` + "`show_config {project?}`" + ` are read-only.
+- ` + "`export_profile {name, out?}`" + ` renders the standalone file (` + "`schema: flutree.profile/v1`" + `); the team keeps it in
+  a wiki, gist or tooling repo, never in a product repository.
+- ` + "`import_profile {source}`" + ` (a file path or an https URL) validates the file (unknown keys and wrong types
+  are input errors), returns ` + "`status: confirmation_required`" + ` with ` + "`change.diff`" + ` and writes nothing. Show the
+  diff and, after an explicit yes, call again with ` + "`confirm: true`" + ` (` + "`dry_run: true`" + ` only returns the diff).
+  ` + "`sync_profile`" + ` does the same for ` + "`FLUTREE_PROFILE_SOURCE`" + ` or the ` + "`profile.source`" + ` config key.
+  ` + "`remove_profile {name}`" + ` removes one after the user confirms.
+- Never fetch or import on your own: ask the user for the source. Only https URLs are accepted (never http),
+  redirects to non-https are refused, the download is limited to 1 MiB, and a failed fetch is a typed error
+  (` + "`Failed to fetch the profile`" + `) that leaves the local profile unchanged. Nothing from the file is executed.
 
 ## Where the workspace is
 
@@ -207,6 +238,7 @@ The result of ` + "`create_workspace`" + ` (and ` + "`add_repo`" + `) has ` + "`
 | ` + "`workspace.generate`" + ` | Write the ` + "`.code-workspace`" + ` file (default ` + "`true`" + `). |
 | ` + "`sdk.manager`" + ` | ` + "`auto`" + ` (default), ` + "`fvm`" + `, ` + "`puro`" + `, ` + "`none`" + `. |
 | ` + "`sync.update_local_base`" + ` | After a sync with origin, fast-forward the local base branch when safe: ` + "`ask`" + ` (default), ` + "`always`" + `, ` + "`never`" + `. |
+| ` + "`profile.source`" + ` | File path or https URL that ` + "`sync_profile`" + ` refreshes the team profile from (the ` + "`FLUTREE_PROFILE_SOURCE`" + ` variable wins). Empty = unset. |
 
 ## Recommended flow
 
