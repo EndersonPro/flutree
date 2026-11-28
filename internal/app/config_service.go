@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/EndersonPro/flutree/internal/domain"
+	infraProfile "github.com/EndersonPro/flutree/internal/infra/profile"
 )
 
 const (
@@ -16,7 +17,7 @@ const (
 	staleDaysKey         = "cleanup.stale_days"
 )
 
-const supportedKeysHint = "Supported keys: scope.root, workspace.generate, sdk.manager, cleanup.stale_days, sync.update_local_base."
+const supportedKeysHint = "Supported keys: scope.root, workspace.generate, sdk.manager, cleanup.stale_days, sync.update_local_base, profile.source."
 
 type ConfigService struct {
 	config ConfigPort
@@ -105,6 +106,25 @@ func (s *ConfigService) Set(key, value string) (string, error) {
 			return "", err
 		}
 		return policy, nil
+	case profileSourceKey:
+		if err := infraProfile.ValidateSource(value); err != nil {
+			return "", err
+		}
+		doc, err := s.config.Load()
+		if err != nil {
+			return "", err
+		}
+		if doc.Version == 0 {
+			doc.Version = 1
+		}
+		if doc.ProfileSettings == nil {
+			doc.ProfileSettings = &domain.UserProfileConfig{}
+		}
+		doc.ProfileSettings.Source = strings.TrimSpace(value)
+		if err := s.config.Save(doc); err != nil {
+			return "", err
+		}
+		return doc.ProfileSettings.Source, nil
 	default:
 		return "", unsupportedKeyError(key)
 	}
@@ -135,6 +155,15 @@ func (s *ConfigService) Get(key string) (string, error) {
 		return strconv.Itoa(days), nil
 	case updateLocalBaseKey:
 		return s.UpdateLocalBase()
+	case profileSourceKey:
+		doc, err := s.config.Load()
+		if err != nil {
+			return "", err
+		}
+		if doc.ProfileSettings == nil {
+			return "", nil
+		}
+		return strings.TrimSpace(doc.ProfileSettings.Source), nil
 	default:
 		return "", unsupportedKeyError(key)
 	}
@@ -163,6 +192,8 @@ func (s *ConfigService) GetWithSource(key string) (string, domain.ConfigSource, 
 		set = doc.Cleanup != nil && doc.Cleanup.StaleDays > 0
 	case updateLocalBaseKey:
 		set = doc.Sync != nil && doc.Sync.UpdateLocalBase != ""
+	case profileSourceKey:
+		set = doc.ProfileSettings != nil && strings.TrimSpace(doc.ProfileSettings.Source) != ""
 	}
 	if set {
 		return value, domain.ConfigSourceGlobal, nil

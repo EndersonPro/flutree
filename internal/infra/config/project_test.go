@@ -100,3 +100,44 @@ func TestDocumentWithoutProjectsIsWrittenUnchanged(t *testing.T) {
 		t.Fatalf("projects must be omitted when unset:\n%s", b)
 	}
 }
+
+type stubMatcher struct {
+	profile *domain.AppliedProfile
+	err     error
+}
+
+func (s stubMatcher) MatchProfile(string) (*domain.AppliedProfile, error) { return s.profile, s.err }
+
+func TestProjectLoaderAttachesTheMatchingProfileBelowTheUserSection(t *testing.T) {
+	root := t.TempDir()
+	repo := &Repository{Path: filepath.Join(t.TempDir(), ".flutree_config.json")}
+	_ = repo.Save(domain.UserConfigDocument{Version: 1, Projects: map[string]domain.UserProjectConfig{
+		domain.CanonicalProjectRoot(root): {BaseBranch: "release"},
+	}})
+	applied := &domain.AppliedProfile{Name: "acme", Profile: domain.Profile{BaseBranch: "develop", BranchTemplate: "team/{name}"}}
+
+	cfg, err := NewProjectLoader(repo).WithProfiles(stubMatcher{profile: applied}).LoadProjectConfig(root)
+	if err != nil || cfg == nil || cfg.Profile == nil {
+		t.Fatalf("got %v, %v", cfg, err)
+	}
+	if v, src := cfg.EffBaseBranch(); v != "release" || src != domain.ConfigSourceProject {
+		t.Errorf("the user section wins: %q (%s)", v, src)
+	}
+	if v, src := cfg.EffBranchTemplate(); v != "team/{name}" || src != "profile:acme" {
+		t.Errorf("the profile fills the rest: %q (%s)", v, src)
+	}
+}
+
+func TestProjectLoaderWithOnlyAProfileStillReturnsAConfig(t *testing.T) {
+	repo := &Repository{Path: filepath.Join(t.TempDir(), ".flutree_config.json")}
+	applied := &domain.AppliedProfile{Name: "acme", Profile: domain.Profile{BaseBranch: "develop"}}
+	cfg, err := NewProjectLoader(repo).WithProfiles(stubMatcher{profile: applied}).LoadProjectConfig(t.TempDir())
+	if err != nil || cfg == nil || cfg.Path != repo.Path || cfg.ProfileName() != "acme" {
+		t.Fatalf("got %+v, %v", cfg, err)
+	}
+	// No profile and no section: still nil, nil (the previous behavior).
+	cfg, err = NewProjectLoader(repo).WithProfiles(stubMatcher{}).LoadProjectConfig(t.TempDir())
+	if err != nil || cfg != nil {
+		t.Fatalf("got %v, %v; want nil, nil", cfg, err)
+	}
+}

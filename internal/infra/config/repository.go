@@ -93,3 +93,6 @@ func (r *Repository) ensureExists() error {
 	}
 	return r.Save(domain.UserConfigDocument{Version: supportedVersion})
 }
+
+// ConfigPath returns the config file this repository reads and writes.
+func (r *Repository) ConfigPath() string { return r.Path }

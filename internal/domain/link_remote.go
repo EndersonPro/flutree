@@ -45,6 +45,9 @@ type LinkRemoteInput struct {
 	Hub    string
 	// DryRun computes and reports everything without writing a file.
 	DryRun bool
+	// ViaHubSet marks ViaHub as given by the caller (a flag or an MCP argument),
+	// even when false, so the matching profile's via_hub default does not apply.
+	ViaHubSet bool
 	// NonInteractive forbids prompts: an undecided choice becomes an error.
 	NonInteractive bool
 }
@@ -132,6 +135,13 @@ type LinkRemoteResult struct {
 	// Overrides lists the pubspec_overrides.yaml files regenerated.
 	Overrides []string `json:"overrides"`
 	Warnings  []string `json:"warnings,omitempty"`
+	// Profile names the team profile whose link_remote defaults and hub were
+	// applied ("" and omitted without one).
+	Profile string `json:"profile,omitempty"`
+	// ProfileDefaults lists the options the profile supplied because the caller
+	// gave none: any of via_hub, hub, on_conflict and on_unpushed (value as
+	// text). A client uses it to know which decisions are already made.
+	ProfileDefaults map[string]string `json:"profile_defaults,omitempty"`
 }
 
 // UnlinkRemoteInput selects the workspace to unlink. Pin maps a package name

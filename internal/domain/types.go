@@ -265,6 +265,17 @@ type UserConfigDocument struct {
 	// Projects holds the per-project sections, keyed by the canonical absolute
 	// path of the root repository. Omitted from the file until one is set.
 	Projects map[string]UserProjectConfig `json:"projects,omitempty"`
+	// Profiles holds the named team profiles (see Profile). Omitted from the
+	// file until one is imported.
+	Profiles map[string]Profile `json:"profiles,omitempty"`
+	// ProfileSettings holds the profile.source key. Omitted until it is set.
+	ProfileSettings *UserProfileConfig `json:"profile,omitempty"`
+}
+
+// UserProfileConfig is the profile section of the user config: where
+// `flutree profile sync` reads the team profile from (a file or an https URL).
+type UserProfileConfig struct {
+	Source string `json:"source,omitempty"`
 }
 
 // UserProjectConfig is the per-project section: defaults for one root
@@ -574,6 +585,8 @@ type CreateDryPlan struct {
 	// a section.
 	ConfigFile    string
 	ConfigSources ConfigSources
+	// Profile is the name of the team profile applied to the plan ("" without one).
+	Profile string
 	// SDKManager and UpdateLocalBase are the settings resolved for Apply
 	// (project section over global config); empty means "read the global config".
 	SDKManager      SDKManager
@@ -610,8 +623,10 @@ type CreateResult struct {
 	// after a sync with origin.
 	LocalBaseUpdates []LocalBaseUpdate `json:"local_base_updates,omitempty"`
 	// ConfigSources says which layer decided each value; present only when the
-	// root repository has a project section in the local config.
+	// root repository has a project section or a matching profile.
 	ConfigSources ConfigSources `json:"config_sources,omitempty"`
+	// Profile names the team profile applied ("" and omitted without one).
+	Profile string `json:"profile,omitempty"`
 }
 
 // AgentDirFor returns the directory a coding agent should be opened from and
@@ -670,8 +685,10 @@ type AddRepoResult struct {
 	// after a sync with origin.
 	LocalBaseUpdates []LocalBaseUpdate `json:"local_base_updates,omitempty"`
 	// ConfigSources says which layer decided each value; present only when the
-	// root repository has a project section in the local config.
+	// root repository has a project section or a matching profile.
 	ConfigSources ConfigSources `json:"config_sources,omitempty"`
+	// Profile names the team profile applied ("" and omitted without one).
+	Profile string `json:"profile,omitempty"`
 }
 
 type UpdateInput struct {

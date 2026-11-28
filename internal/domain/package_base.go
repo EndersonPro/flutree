@@ -36,6 +36,19 @@ func (p *ProjectConfig) ResolvedPackageBase(rootRepoRoot string) map[string]stri
 	return out
 }
 
+// ResolvedProfilePackageBase is ResolvedPackageBase for the matching profile.
+func (p *ProjectConfig) ResolvedProfilePackageBase(rootRepoRoot string) map[string]string {
+	bases := p.ProfilePackageBase()
+	if len(bases) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(bases))
+	for key, branch := range bases {
+		out[ProjectSelector(rootRepoRoot, key)] = branch
+	}
+	return out
+}
+
 // LookupPackageBase finds repo's base branch in a selector-keyed map: by folder
 // name, package name or repository root, with path keys compared cleaned.
 func LookupPackageBase(bases map[string]string, repo DiscoveredFlutterRepo) (string, bool) {

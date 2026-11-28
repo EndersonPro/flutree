@@ -95,7 +95,11 @@ type PruneCandidate struct {
 	SizeBytes     int64  `json:"size_bytes"`
 	AgeDays       int    `json:"age_days"`
 	Stale         bool   `json:"stale"`
-	Dirty         bool   `json:"dirty"`
+	// StaleProfile names the team profile whose cleanup.stale_days decided
+	// Stale for this workspace (omitted when the flag, the global config or the
+	// default decided it).
+	StaleProfile string `json:"stale_profile,omitempty"`
+	Dirty        bool   `json:"dirty"`
 	// Merged is true when every checked worktree has nothing unmerged and at
 	// least one of them carries merged work of its own.
 	Merged  bool     `json:"merged"`
