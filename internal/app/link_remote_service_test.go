@@ -133,3 +133,40 @@ func TestCheckUnlinkedSkipsGeneratedFoldersAndSymlinks(t *testing.T) {
 		t.Errorf("a missing path is an input error: %v", err)
 	}
 }
+
+// app -> mono/packages/inner -> mono/packages/leaf, both edges git: the leaf is
+// declared only inside a nested package and must still join the graph.
+func TestLinkGraphDiscoversDependenciesOfNestedPackages(t *testing.T) {
+	dir := t.TempDir()
+	write := func(rel, body string) {
+		p := filepath.Join(dir, rel)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	monoURL := "https://example.com/team/mono.git"
+	write("app/pubspec.yaml", "name: app\ndependencies:\n  inner:\n    git:\n      url: "+monoURL+"\n      path: packages/inner\n")
+	write("mono/pubspec.yaml", "name: mono\n")
+	write("mono/packages/inner/pubspec.yaml", "name: inner\ndependencies:\n  leaf:\n    git:\n      url: "+monoURL+"\n      path: packages/leaf\n  sibling:\n    path: ../sibling\n")
+	write("mono/packages/leaf/pubspec.yaml", "name: leaf\n")
+	write("mono/packages/sibling/pubspec.yaml", "name: sibling\n")
+	members := []linkMember{
+		{role: "root", repoName: "app", pkgName: "app", path: filepath.Join(dir, "app"), pubspec: filepath.Join(dir, "app", "pubspec.yaml")},
+		{role: "package", repoName: "mono", pkgName: "mono", path: filepath.Join(dir, "mono"), pubspec: filepath.Join(dir, "mono", "pubspec.yaml"), url: monoURL},
+	}
+	g, err := buildLinkGraph(members)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, n := range g.closure(0, -1) {
+		got = append(got, n.name+"@"+n.sub)
+	}
+	want := "inner@packages/inner leaf@packages/leaf sibling@packages/sibling"
+	if strings.Join(got, " ") != want {
+		t.Fatalf("closure = %v, want %s", got, want)
+	}
+}

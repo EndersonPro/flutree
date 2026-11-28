@@ -44,7 +44,8 @@ type linkGraph struct {
 // A package is known when it is the pubspec at a repository root, when another
 // pubspec reaches it with a git dependency whose URL is that repository's origin
 // (the git `path:` is its folder) or when a path dependency lands inside the
-// repository's worktree.
+// repository's worktree. Nested packages found that way are read too, so their
+// own workspace dependencies join the graph.
 func buildLinkGraph(members []linkMember) (*linkGraph, error) {
 	g := &linkGraph{members: members, nodes: map[string]pkgNode{}}
 	for i, m := range members {
@@ -56,18 +57,42 @@ func buildLinkGraph(members []linkMember) (*linkGraph, error) {
 			byRemote[normalizeRemote(m.url)] = i
 		}
 	}
+	// Discover from every repository root, then from each nested package the
+	// discovery reaches, until nothing new appears: a nested package can
+	// declare workspace packages of its own (app -> mono/inner -> mono/leaf).
+	type source struct {
+		pubspec  string
+		sections []string
+		nested   bool
+	}
+	queue := []source{}
 	for _, m := range members {
-		for _, section := range []string{"dependencies", "dev_dependencies", "dependency_overrides"} {
-			deps, err := readPubspecSection(m.pubspec, section)
+		queue = append(queue, source{m.pubspec, []string{"dependencies", "dev_dependencies", "dependency_overrides"}, false})
+	}
+	for len(queue) > 0 {
+		src := queue[0]
+		queue = queue[1:]
+		for _, section := range src.sections {
+			deps, err := readPubspecSection(src.pubspec, section)
 			if err != nil {
+				if src.nested {
+					// Like nodeDeps: an unreadable nested pubspec adds nothing.
+					break
+				}
 				return nil, err
 			}
 			for _, name := range sortedNames(deps) {
 				if _, known := g.nodes[name]; known {
 					continue
 				}
-				if node, ok := g.resolveDependency(name, deps[name], m, byRemote); ok {
-					g.nodes[name] = node
+				node, ok := g.resolveDependency(name, deps[name], src.pubspec, byRemote)
+				if !ok {
+					continue
+				}
+				g.nodes[name] = node
+				if node.sub != "" {
+					nested := filepath.Join(members[node.member].path, filepath.FromSlash(node.sub), "pubspec.yaml")
+					queue = append(queue, source{nested, []string{"dependencies"}, true})
 				}
 			}
 		}
@@ -75,7 +100,7 @@ func buildLinkGraph(members []linkMember) (*linkGraph, error) {
 	return g, nil
 }
 
-func (g *linkGraph) resolveDependency(name string, spec *yaml.Node, declaring linkMember, byRemote map[string]int) (pkgNode, bool) {
+func (g *linkGraph) resolveDependency(name string, spec *yaml.Node, declaringPubspec string, byRemote map[string]int) (pkgNode, bool) {
 	if url, sub, ok := gitSpec(spec); ok {
 		if idx, found := byRemote[normalizeRemote(url)]; found {
 			return pkgNode{name: name, member: idx, sub: sub}, true
@@ -85,7 +110,7 @@ func (g *linkGraph) resolveDependency(name string, spec *yaml.Node, declaring li
 	if rel, ok := pathSpec(spec); ok {
 		target := rel
 		if !filepath.IsAbs(rel) {
-			target = filepath.Join(filepath.Dir(declaring.pubspec), filepath.FromSlash(rel))
+			target = filepath.Join(filepath.Dir(declaringPubspec), filepath.FromSlash(rel))
 		}
 		best, bestRel := -1, ""
 		for i, m := range g.members {
