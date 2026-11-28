@@ -37,20 +37,31 @@ type overrideSet map[string]*yaml.Node
 //
 // Plain path dependencies are carried as well (see deriveGraphOverrides) at the
 // lowest precedence, so the whole graph resolves from the worktrees.
-func writeOverrideFile(overridePath, worktreePath, sourceRepoRoot string, packages []domain.PlannedWorktree) error {
+//
+// extra, when given, holds overrides that win over everything else: link-remote
+// uses it to point git overrides of packages that live in a subfolder of a
+// workspace repository (which have no entry of their own) at that subfolder of
+// the worktree.
+func writeOverrideFile(overridePath, worktreePath, sourceRepoRoot string, packages []domain.PlannedWorktree, extra ...overrideSet) error {
 	content, _, err := renderOverrides(overrideTarget{
 		worktree:     worktreePath,
 		source:       sourceRepoRootOr(sourceRepoRoot, worktreePath),
 		overridePath: overridePath,
 		packages:     packages,
+		extra:        mergeOverrides(extra...),
 	})
 	if err != nil {
 		return err
 	}
-	if current, err := os.ReadFile(overridePath); err == nil && string(current) == content {
+	return writeIfChanged(overridePath, content)
+}
+
+// writeIfChanged writes content unless the file already holds exactly it.
+func writeIfChanged(path, content string) error {
+	if current, err := os.ReadFile(path); err == nil && string(current) == content {
 		return nil
 	}
-	return os.WriteFile(overridePath, []byte(content), 0o644)
+	return os.WriteFile(path, []byte(content), 0o644)
 }
 
 // overrideTarget describes one pubspec_overrides.yaml to compute: the root's or
@@ -68,6 +79,8 @@ type overrideTarget struct {
 	// fromSource reads the pubspecs from the source checkouts, for the dry plan
 	// before any worktree exists. It also tolerates unreadable pubspecs.
 	fromSource bool
+	// extra overrides win over every other source (see writeOverrideFile).
+	extra overrideSet
 }
 
 // renderOverrides computes the content of a pubspec_overrides.yaml and the
@@ -102,7 +115,7 @@ func renderOverrides(t overrideTarget) (string, int, error) {
 		derived = overrideSet{}
 	}
 	dropStaleGenerated(existing, derived, t.worktree, t.packages)
-	merged := mergeOverrides(derived, pubspecOverrides, existing, packageOverrides(t.worktree, t.packages))
+	merged := mergeOverrides(derived, pubspecOverrides, existing, packageOverrides(t.worktree, t.packages), t.extra)
 	if t.self != "" {
 		delete(merged, t.self)
 	}

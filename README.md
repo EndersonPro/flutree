@@ -41,6 +41,7 @@ Install and set up flutree (https://github.com/EndersonPro/flutree) for me:
 
 - **Workspace**: `flutree create <name>` creates Git worktrees for a root app and the packages you pick, under `~/Documents/worktrees/<name>/` (`root/` and `packages/`), on a `feature/<name>` branch. Your original checkouts are not touched.
 - **Overrides**: it writes `pubspec_overrides.yaml` so the root and every package resolve each other from the worktrees, keeping the overrides you already had.
+- **Opt-in remote link**: while a ticket spans several repositories, `link-remote` writes temporary git overrides (your ticket branches) into every `pubspec.yaml` so CI can resolve them, and `unlink-remote` takes them out again. It is the only command that edits `pubspec.yaml`, only when you ask, only between marker comments.
 - **Lifecycle**: `add-repo` attaches more packages, `pubget` runs pub get everywhere, `complete` removes the worktrees and keeps the branches.
 - **With an agent**: through MCP the agent can discover your repos, show you a plan, ask you for missing decisions (base branch, packages) and only create or delete after you confirm.
 
@@ -67,6 +68,7 @@ Install and set up flutree (https://github.com/EndersonPro/flutree) for me:
 - **AI-native (MCP)**: a built-in MCP server (`flutree mcp serve`) with 20 tools, resources and prompts. The agent discovers your repos, plans a workspace, asks you for the missing decisions and creates it only after you confirm.
 - **Interactive create**: a wizard that works from any directory, with a folder navigator, filter-as-you-type lists and a dry plan before anything is written.
 - **Overrides and dependency graph**: a `pubspec_overrides.yaml` in the root worktree and in every package worktree that depends on other selected packages. They keep the overrides already in your `pubspec.yaml` and resolve the whole dependency graph from the selected worktrees.
+- **Remote-linked overrides (opt-in)**: `link-remote` / `unlink-remote` write and remove a marked block of git overrides in every `pubspec.yaml` (real branch per repository, origin URL, `path:` for subfolders, transitive and hub dependencies), and `check-unlinked` stops them from being merged.
 - **Multi-repo workspaces**: root and package worktrees grouped in one folder, with an optional VSCode `.code-workspace`.
 - **SDK setup**: runs `fvm` or `puro` in every new worktree so each one uses the right Flutter SDK.
 - **`--json` everywhere**: machine-readable output and JSON error envelopes for scripts and CI.
@@ -580,6 +582,8 @@ flutree status <workspace> [--json]
 
 Statuses and reasons are the ones described in [list](#list); the workspace status rolls up from its worktrees. Ahead/behind are measured against `origin/<base>` when that remote-tracking ref exists (`compared_to` names the ref used). `local_base_behind` says how far the local `<base>` branch is behind `origin/<base>`, with a `base_warning` such as `local develop is 270 commits behind origin/develop; ahead/behind is measured against origin/develop`. Without an `origin/<base>` ref the local base is used, as before. Nothing is fetched: run `git fetch` yourself to refresh the refs.
 
+`linked` (and `linked_files`, the `pubspec.yaml` paths) tell whether the workspace holds a [`link-remote`](#link-remote) block; the text output adds a `Linked` line.
+
 ```bash
 flutree status feature-login
 flutree status feature-login --json
@@ -683,6 +687,88 @@ flutree verify-remote feature-login
 flutree verify-remote feature-login --analyze --json
 ```
 
+### link-remote
+
+Opt-in. While a ticket spans several repositories you resolve packages locally through `pubspec_overrides.yaml`, but CI only sees the committed `pubspec.yaml`. `link-remote` writes temporary **git overrides** pointing at your ticket branches into the `pubspec.yaml` of every repository of the workspace, so CI resolves them too. **This is the one flutree command that edits `pubspec.yaml`**; `create`, `add-repo` and the rest never do.
+
+```
+flutree link-remote <workspace> [--dry-run] [--on-conflict take-over|keep|abort] [--on-unpushed continue|abort] [--via-hub [--hub <package>]] [--non-interactive] [--json]
+```
+
+| Flag | Type | Default | Description |
+|------|------|---------|-------------|
+| `--dry-run` | bool | `false` | Report the plan (entries, conflicts, branches on origin, push order) and write nothing |
+| `--on-conflict` | string | ask / abort | A manual override of the same package already exists outside the block: `take-over` (replace it while linked; unlink gives it back), `keep` (leave it, link nothing for that package) or `abort` |
+| `--on-unpushed` | string | ask / abort | A branch is not on origin yet: `continue` (warn and link anyway) or `abort` |
+| `--via-hub` | bool | `false` | Link the hub (aggregator package) instead of every package behind it |
+| `--hub` | string | detected | Package name of the hub for `--via-hub` |
+| `--non-interactive` | bool | `false` | Never prompt. Without a terminal (or with `--json`) an undecided conflict or unpushed branch aborts with a clear error |
+
+What it writes, for every repository (root and packages) and for every OTHER workspace package it depends on, directly or transitively (through git or path dependencies and through a hub):
+
+```yaml
+dependency_overrides:
+  # flutree:managed-begin feature-login
+  # Temporary: remove before merging into develop
+  core:
+    git:
+      url: git@github.com:team/core.git   # origin URL of that package's repository
+      ref: Feature/ABC-1/login              # the branch actually checked out in that worktree
+      path: packages/core                   # only when the package is not at the repository root
+  # flutree:managed-end
+```
+
+- **Surgical edit.** Only whole lines between the markers are added. Comments, order, blank lines and every entry outside the block stay byte-identical; if `dependency_overrides` does not exist it is created inside the block and removed with it. `unlink-remote` restores the file byte for byte (also without a final newline and with CRLF). A `dependency_overrides` written in flow style (`{}`) is refused with a clear error: convert it to block style first.
+- **Real branches.** The ref is read from each worktree (`git`), never derived: one repository can be on `Feature/ABC-1/x` while the others are on `feature/abc-1/x`.
+- **Local resolution keeps working.** A `pubspec_overrides.yaml` replaces `dependency_overrides`, so the root's and every package's file is regenerated: committed overrides (the new git ones included) are carried and the workspace packages, including packages inside a repository's subfolder, are swapped to their worktree paths. A local `pub get` still resolves to the worktrees.
+- **Origin check.** Every referenced branch is looked up with `git ls-remote --heads` (nothing is fetched). An unreachable origin is the usual `fetch failed` git error. An unpushed branch is a warning with a continue/abort choice. The report ends with the push order: leaf packages first, packages that depend on them next, the root last.
+- **`pubspec.lock`.** Repositories that track it are reported: it must be refreshed against the remote refs (`flutree verify-remote` can do it).
+- **Hub.** With `--via-hub` the other repositories override the hub and the hub's own `pubspec.yaml` links its packages, instead of every transitive package in the root. The hub is detected from the dependency graph (a package repository that depends on two or more other workspace packages and that another repository depends on); several candidates need `--hub`. Team profiles will name the hub in a later release.
+- **Never commits.** flutree changes files only; you commit, push and merge. `status` and `doctor` show a linked workspace.
+
+```bash
+flutree link-remote feature-login --dry-run
+flutree link-remote feature-login --on-conflict take-over --on-unpushed continue
+```
+
+With `--json` it prints `flutree.link_remote/v1`: `{schema, workspace, applied, dry_run, hub?, repos[{repo, role, package, pubspec, branch, base, status, entries[{package, url, ref, path?, repo, took_over?}], kept?}], conflicts[{repo, package, pubspec, existing, resolution?}], branches[{repo, branch, url, on_origin}], unpushed[], push_order[{order, repo, role, branch, path}], tracked_lockfiles[], overrides[], warnings?}`.
+
+### unlink-remote
+
+Removes exactly the managed blocks `link-remote` wrote, gives back the manual entries a take-over kept, and regenerates `pubspec_overrides.yaml`. If nothing else changed, every `pubspec.yaml` ends up byte-identical to its content before `link-remote`. On a workspace that is not linked it does nothing.
+
+```
+flutree unlink-remote <workspace> [--pin <package>=<ref>]... [--json]
+```
+
+| Flag | Type | Default | Description |
+|------|------|---------|-------------|
+| `--pin` | string (repeatable) | none | Replace that package's managed override with a pinned git override **outside** the block (same `url` and `path`, `ref` set to the tag or ref you give): the "merge the package, tag it, pin it" step |
+
+```bash
+flutree unlink-remote feature-login
+flutree unlink-remote feature-login --pin core=v1.4.0
+```
+
+With `--json` it prints `flutree.unlink_remote/v1`: `{schema, workspace, unlinked, files[{repo, pubspec, status, pinned?, restored?}], overrides[], warnings?}`. Pinning a package that has no managed override is an input error (exit `2`) and changes nothing.
+
+### check-unlinked
+
+Exits non-zero when any `pubspec.yaml` under a path still contains a flutree managed block, so a pre-push hook or the CI of a pull request to a protected branch can stop a temporary link from being merged. It only reads files, needs no registry and skips `.git`, `.dart_tool`, `build` and `node_modules`.
+
+```
+flutree check-unlinked [path] [--json]
+```
+
+`path` defaults to the current directory (a `pubspec.yaml` file is accepted too). Exit `0` when there is no block, `1` when there is at least one, `2` for a path that does not exist. `--json` prints `flutree.check_unlinked/v1`: `{schema, path, ok, checked, linked[{file, workspace, line}]}`.
+
+flutree never installs hooks or files in your repositories. Copy-paste snippets for a shared CI template and a user-level global hook (`core.hooksPath`) are in [docs/usage.md](docs/usage.md#check-unlinked).
+
+```bash
+flutree check-unlinked
+flutree check-unlinked ~/code/my-app --json
+```
+
 ### clean
 
 Cleans the current managed worktree (the one containing your current directory).
@@ -774,6 +860,7 @@ Checks, each printed as a group with `[OK]`, `[WARN]` or `[ERR]` items:
 | `merged_branches` | Workspace branches already merged into `origin/<base>` (the local base when there is no origin ref), via `git merge-base --is-ancestor` `[WARN]`. |
 | `dirty_worktrees` | Worktrees with uncommitted changes `[WARN]`; a worktree whose `git status` fails is also a `[WARN]` ("could not check"), never counted as clean. |
 | `disk_usage` | Disk size per workspace (symlinks are not followed). |
+| `linked_overrides` | Only when a workspace is linked: `[WARN]` per workspace whose `pubspec.yaml` files hold a [`link-remote`](#link-remote) block, with the `unlink-remote` command. Absent otherwise. |
 | `mcp_binary` | The flutree binary path, a live `mcp serve` handshake and the flutree entry of each detected MCP client. |
 
 The exit code is `0` when there is no `[ERR]` and `1` otherwise. `--json` prints one stable document with `"schema": "flutree.doctor/v1"`: `{schema, ok, summary: {ok, warn, err}, checks: [{id, title, status, items: [{status, subject?, message, path?, size_bytes?}]}], fixes: [{action, subject, description}], applied?}`.
@@ -884,7 +971,7 @@ Default destination root is `~/Documents/worktrees`. Each workspace is one folde
 - `flutree create` writes one `pubspec_overrides.yaml` in the root worktree when at least one package is selected; root-only workspaces (`--no-package`) get no file.
 - It keeps every `dependency_overrides` entry already declared in the root `pubspec.yaml` (version, `path`, `git`, `hosted`), because a `pubspec_overrides.yaml` replaces those instead of merging with them. Relative paths that point outside the repository are rebased so they still resolve from the worktree; selected package worktrees win on conflict.
 - The whole dependency graph is resolved from the worktrees, so transitive path dependencies between selected packages point at their worktrees too.
-- The file is ignored through `.git/info/exclude` (never committed); the tracked `.gitignore` is not modified. `pubspec.yaml` is never modified.
+- The file is ignored through `.git/info/exclude` (never committed); the tracked `.gitignore` is not modified. `pubspec.yaml` is not modified by `create` or `add-repo`; only the opt-in [`link-remote`](#link-remote) edits it (and `unlink-remote` restores it).
 - Each selected package worktree gets its own `pubspec_overrides.yaml` too, because `flutree pubget` resolves inside every package and pub only reads the overrides of the package it resolves. It points the selected packages that package depends on (directly or through other selected packages, whatever the dependency spec: `path`, `git`, hosted or version) at their worktrees, and carries the package's own `dependency_overrides` with the same rules as the root. Paths are relative to the package worktree.
 - A package that needs nothing gets no file. A package that uses Dart pub workspaces (`resolution: workspace`) is skipped, and the `--json` result lists it under `package_overrides` with a note. `add-repo` regenerates the files of every package worktree; entries you edited by hand survive.
 

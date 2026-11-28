@@ -190,6 +190,12 @@ func (s *InspectService) WorkspaceStatus(name string) (domain.WorkspaceStatus, e
 		info := readOverridesInfo(filepath.Join(status.Packages[i].Path, overrideFileName))
 		status.Packages[i].Overrides = &info
 	}
+	worktrees := []string{root.Path}
+	for _, pkg := range status.Packages {
+		worktrees = append(worktrees, pkg.Path)
+	}
+	status.LinkedFiles = linkedPubspecs("", worktrees...)
+	status.Linked = len(status.LinkedFiles) > 0
 	return status, nil
 }
 

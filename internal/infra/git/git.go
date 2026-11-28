@@ -117,25 +117,78 @@ var errNoOrigin = errors.New("repository has no origin remote")
 // absent, a typed fetch error when the remote could not be reached, and
 // errNoOrigin when there is no origin remote.
 func (g *Gateway) fetchOrigin(repoRoot, branch string) (bool, error) {
-	remoteURL, err := g.run(repoRoot, "remote", "get-url", "origin")
+	found, remoteURL, err := g.lsRemoteHead(repoRoot, branch)
+	if err != nil || !found {
+		return false, err
+	}
+	if out, code, runErr := g.runExit(repoRoot, "fetch", "--prune", "origin", branch); code != 0 {
+		return false, domain.NewFetchError(filepath.Base(repoRoot), "origin", remoteURL, strings.TrimSpace(out), runErr)
+	}
+	return true, nil
+}
+
+// lsRemoteHead asks origin whether refs/heads/<branch> exists, without fetching
+// anything: found=false with a nil error means origin answered and the branch is
+// absent; a typed fetch error means origin could not be queried; errNoOrigin
+// means there is no origin remote.
+func (g *Gateway) lsRemoteHead(repoRoot, branch string) (found bool, remoteURL string, err error) {
+	remoteURL, err = g.run(repoRoot, "remote", "get-url", "origin")
 	if err != nil {
-		return false, errNoOrigin
+		return false, "", errNoOrigin
 	}
 	remoteURL = strings.TrimSpace(remoteURL)
-	repoName := filepath.Base(repoRoot)
-
 	out, code, runErr := g.runExit(repoRoot, "ls-remote", "--exit-code", "--heads", "origin", "refs/heads/"+branch)
 	switch code {
 	case 0:
+		return true, remoteURL, nil
 	case 2:
+		return false, remoteURL, nil
+	default:
+		return false, remoteURL, domain.NewFetchError(filepath.Base(repoRoot), "origin", remoteURL, strings.TrimSpace(out), runErr)
+	}
+}
+
+// RemoteHeadExists reports whether branch is a head of origin using
+// `git ls-remote --heads` only (nothing is fetched). A remote that cannot be
+// queried is a typed fetch error (errors.Is(err, domain.ErrFetchFailed)); a
+// repository without an origin remote is an input-category error because there
+// is nothing to link to.
+func (g *Gateway) RemoteHeadExists(repoRoot, branch string) (bool, error) {
+	branch = strings.TrimSpace(branch)
+	if branch == "" {
+		return false, domain.NewError(domain.CategoryInput, 2, "Branch cannot be empty.", "", nil)
+	}
+	found, _, err := g.lsRemoteHead(repoRoot, branch)
+	if errors.Is(err, errNoOrigin) {
+		return false, domain.NewError(domain.CategoryPrecondition, 3,
+			"Repository '"+filepath.Base(repoRoot)+"' has no 'origin' remote.",
+			"link-remote writes the origin URL of every repository; add one with 'git remote add origin <url>'.", err)
+	}
+	return found, err
+}
+
+// OriginURL returns the URL of the origin remote of the repository or worktree.
+func (g *Gateway) OriginURL(repoRoot string) (string, error) {
+	out, err := g.run(repoRoot, "remote", "get-url", "origin")
+	if err != nil {
+		return "", domain.NewError(domain.CategoryPrecondition, 3,
+			"Repository '"+filepath.Base(repoRoot)+"' has no 'origin' remote.",
+			"link-remote writes the origin URL of every repository; add one with 'git remote add origin <url>'.", err)
+	}
+	return strings.TrimSpace(out), nil
+}
+
+// TracksFile reports whether file (relative to the worktree root) is tracked.
+func (g *Gateway) TracksFile(worktreePath, file string) (bool, error) {
+	_, code, runErr := g.runExit(worktreePath, "ls-files", "--error-unmatch", "--", file)
+	switch code {
+	case 0:
+		return true, nil
+	case 1:
 		return false, nil
 	default:
-		return false, domain.NewFetchError(repoName, "origin", remoteURL, strings.TrimSpace(out), runErr)
+		return false, runErr
 	}
-	if out, code, runErr = g.runExit(repoRoot, "fetch", "--prune", "origin", branch); code != 0 {
-		return false, domain.NewFetchError(repoName, "origin", remoteURL, strings.TrimSpace(out), runErr)
-	}
-	return true, nil
 }
 
 // runExit runs git and returns its combined output and exit code instead of

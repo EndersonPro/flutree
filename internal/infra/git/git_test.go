@@ -2,7 +2,9 @@ package git
 
 import (
 	"errors"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"testing"
 
 	"github.com/EndersonPro/flutree/internal/domain"
@@ -94,5 +96,75 @@ func TestRemoteBranchExistsReturnsFalseForEmptyBranch(t *testing.T) {
 	}
 	if exists {
 		t.Fatalf("expected false for empty branch")
+	}
+}
+
+// linkedRepo is a repository with a local bare origin that has main pushed.
+func linkedRepo(t *testing.T) (repo, origin string) {
+	t.Helper()
+	repo, origin = t.TempDir(), t.TempDir()
+	gitT(t, origin, "init", "-q", "--bare")
+	gitT(t, repo, "init", "-q", "-b", "main")
+	gitT(t, repo, "commit", "-q", "--allow-empty", "-m", "base")
+	gitT(t, repo, "remote", "add", "origin", origin)
+	gitT(t, repo, "push", "-q", "origin", "main")
+	return repo, origin
+}
+
+func TestRemoteHeadExistsAsksOriginWithoutFetching(t *testing.T) {
+	repo, origin := linkedRepo(t)
+	gitT(t, repo, "branch", "Feature/ABC-1/x")
+	gitT(t, repo, "push", "-q", "origin", "Feature/ABC-1/x")
+	// The push recorded a remote-tracking ref; drop it so a fetch would show.
+	gitT(t, repo, "update-ref", "-d", "refs/remotes/origin/Feature/ABC-1/x")
+	g := &Gateway{}
+
+	if ok, err := g.RemoteHeadExists(repo, "Feature/ABC-1/x"); err != nil || !ok {
+		t.Fatalf("pushed branch: ok=%v err=%v", ok, err)
+	}
+	// The spelling is exact: a different case is another branch.
+	if ok, err := g.RemoteHeadExists(repo, "feature/abc-1/x"); err != nil || ok {
+		t.Fatalf("different case must not match: ok=%v err=%v", ok, err)
+	}
+	if ok, err := g.RemoteHeadExists(repo, "never-pushed"); err != nil || ok {
+		t.Fatalf("unpushed branch: ok=%v err=%v", ok, err)
+	}
+	if out, err := exec.Command("git", "-C", repo, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/Feature/ABC-1/x").CombinedOutput(); err == nil {
+		t.Fatalf("RemoteHeadExists must not fetch, but the remote-tracking ref appeared: %s", out)
+	}
+
+	gitT(t, repo, "remote", "set-url", "origin", origin+"-gone")
+	if _, err := g.RemoteHeadExists(repo, "main"); !errors.Is(err, domain.ErrFetchFailed) {
+		t.Fatalf("an unreachable origin must be a typed fetch error, got %v", err)
+	}
+}
+
+func TestRemoteHeadExistsAndOriginURLWithoutOrigin(t *testing.T) {
+	dir := t.TempDir()
+	gitT(t, dir, "init", "-q", "-b", "main")
+	g := &Gateway{}
+	if _, err := g.RemoteHeadExists(dir, "main"); err == nil {
+		t.Error("a repository without origin cannot be checked")
+	}
+	if _, err := g.OriginURL(dir); err == nil {
+		t.Error("OriginURL needs an origin remote")
+	}
+}
+
+func TestOriginURLAndTracksFile(t *testing.T) {
+	repo, origin := linkedRepo(t)
+	g := &Gateway{}
+	if got, err := g.OriginURL(repo); err != nil || got != origin {
+		t.Fatalf("OriginURL = %q, %v; want %q", got, err, origin)
+	}
+	if tracked, err := g.TracksFile(repo, "pubspec.lock"); err != nil || tracked {
+		t.Fatalf("untracked lock: %v, %v", tracked, err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "pubspec.lock"), []byte("packages: {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitT(t, repo, "add", "pubspec.lock")
+	if tracked, err := g.TracksFile(repo, "pubspec.lock"); err != nil || !tracked {
+		t.Fatalf("tracked lock: %v, %v", tracked, err)
 	}
 }

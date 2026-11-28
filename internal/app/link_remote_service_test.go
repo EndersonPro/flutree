@@ -1,0 +1,135 @@
+package app
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/EndersonPro/flutree/internal/domain"
+)
+
+func TestNormalizeRemoteComparesTheUsualSpellingsOfOneRemote(t *testing.T) {
+	same := [][]string{
+		{"git@github.com:Team/pkg.git", "https://github.com/team/pkg", "ssh://git@github.com/team/pkg.git", "https://user:token@github.com/team/pkg.git/"},
+		{"/tmp/x/origin.git", "/tmp/x/origin"},
+	}
+	for _, group := range same {
+		want := normalizeRemote(group[0])
+		for _, raw := range group[1:] {
+			if got := normalizeRemote(raw); got != want {
+				t.Errorf("normalizeRemote(%q) = %q, want %q", raw, got, want)
+			}
+		}
+	}
+	if normalizeRemote("git@github.com:team/a.git") == normalizeRemote("git@github.com:team/b.git") {
+		t.Error("different repositories must differ")
+	}
+}
+
+// hubGraph builds root -> hub -> {a, b} (and a second candidate when twin is set).
+func hubGraph(t *testing.T, twin bool) *linkGraph {
+	t.Helper()
+	dir := t.TempDir()
+	write := func(repo, body string) {
+		if err := os.MkdirAll(filepath.Join(dir, repo), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, repo, "pubspec.yaml"), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dep := func(name string) string { return "  " + name + ":\n    path: ../" + name + "\n" }
+	write("root", "name: root\ndependencies:\n"+dep("hub")+map[bool]string{true: dep("twin"), false: ""}[twin])
+	write("hub", "name: hub\ndependencies:\n"+dep("a")+dep("b"))
+	write("twin", "name: twin\ndependencies:\n"+dep("a")+dep("b"))
+	write("a", "name: a\n")
+	write("b", "name: b\n")
+	var members []linkMember
+	for i, repo := range []string{"root", "hub", "twin", "a", "b"} {
+		if repo == "twin" && !twin {
+			continue
+		}
+		role := "package"
+		if i == 0 {
+			role = "root"
+		}
+		members = append(members, linkMember{role: role, repoName: repo, pkgName: repo, path: filepath.Join(dir, repo), pubspec: filepath.Join(dir, repo, "pubspec.yaml")})
+	}
+	g, err := buildLinkGraph(members)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return g
+}
+
+func TestHubIsDetectedFromTheDependencyGraph(t *testing.T) {
+	g := hubGraph(t, false)
+	hub, err := g.detectHub()
+	if err != nil || g.members[hub].pkgName != "hub" {
+		t.Fatalf("hub = %v, %v", hub, err)
+	}
+	names := func(nodes []pkgNode) string {
+		var out []string
+		for _, n := range nodes {
+			out = append(out, n.name)
+		}
+		return strings.Join(out, ",")
+	}
+	if got := names(g.closure(0, -1)); got != "a,b,hub" {
+		t.Errorf("without a hub the root reaches everything: %s", got)
+	}
+	if got := names(g.closure(0, hub)); got != "hub" {
+		t.Errorf("with the hub the root stops at it: %s", got)
+	}
+}
+
+func TestAmbiguousHubNeedsAnExplicitName(t *testing.T) {
+	g := hubGraph(t, true)
+	if _, err := g.detectHub(); err == nil || !strings.Contains(err.Error(), "hub") {
+		t.Fatalf("two equal candidates are ambiguous: %v", err)
+	}
+	if idx, err := g.hubMember("twin"); err != nil || g.members[idx].pkgName != "twin" {
+		t.Errorf("an explicit hub wins: %v, %v", idx, err)
+	}
+	if _, err := g.hubMember("root"); err == nil {
+		t.Error("the root cannot be the hub")
+	}
+}
+
+func TestCheckUnlinkedSkipsGeneratedFoldersAndSymlinks(t *testing.T) {
+	dir := t.TempDir()
+	linked, err := applyManagedBlock("name: app\n", "ws", "main", blockTestEntries, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	put := func(rel, body string) {
+		path := filepath.Join(dir, rel)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put("pubspec.yaml", "name: clean\n")
+	put("packages/a/pubspec.yaml", linked)
+	put(".dart_tool/x/pubspec.yaml", linked)
+	put("node_modules/y/pubspec.yaml", linked)
+	if err := os.Symlink(filepath.Join(dir, "packages/a/pubspec.yaml"), filepath.Join(dir, "link-pubspec.yaml")); err != nil {
+		t.Skip("symlinks unavailable: " + err.Error())
+	}
+
+	res, err := NewLinkRemoteService(nil, nil, nil).CheckUnlinked(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.OK || len(res.Linked) != 1 || res.Linked[0].File != "packages/a/pubspec.yaml" || res.Linked[0].Workspace != "ws" || res.Checked != 2 {
+		t.Errorf("result = %+v", res)
+	}
+	if _, err := NewLinkRemoteService(nil, nil, nil).CheckUnlinked(filepath.Join(dir, "missing")); err == nil {
+		t.Error("a missing path is an error")
+	} else if appErr, ok := err.(*domain.AppError); !ok || appErr.Category != domain.CategoryInput {
+		t.Errorf("a missing path is an input error: %v", err)
+	}
+}
