@@ -166,7 +166,12 @@ func TestAnUnknownBaseKeepsTheWorkspaceUnverifiedNeverMerged(t *testing.T) {
 	runGit(t, w.repo, "branch", "-m", "main", "trunk")
 	runGit(t, w.repo, "push", "-q", "origin", "trunk")
 	runGit(t, w.repo, "update-ref", "-d", "refs/remotes/origin/main")
-	runGit(t, w.repo, "branch", "-D", "master") // git init leaves the seed branch behind
+	// git init may leave a seed branch behind, depending on init.defaultBranch.
+	for _, seed := range []string{"master", "develop"} {
+		if strings.TrimSpace(runGit(t, w.repo, "branch", "--list", seed)) != "" {
+			runGit(t, w.repo, "branch", "-D", seed)
+		}
+	}
 	removeRecordedBase(t, home, "lost-base")
 	backdate(t, home, "lost-base", 90)
 

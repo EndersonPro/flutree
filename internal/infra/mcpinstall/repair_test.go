@@ -59,8 +59,10 @@ func TestApplyFix_NoBackupWhenRefused(t *testing.T) {
 	if err := os.WriteFile(cur, []byte("{\n // c\n \"servers\":{\"flutree\":{\"command\":\"/gone/flutree\"}}}"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	// Detection looks for the VS Code user-data directory under home.
+	// Detection looks for the VS Code user-data directory under home (APPDATA
+	// on Windows, which the runner sets outside the test home).
 	home := t.TempDir()
+	t.Setenv("APPDATA", filepath.Join(home, "AppData", "Roaming"))
 	for _, d := range []string{filepath.Join(home, ".config", "Code"), filepath.Join(home, "Library", "Application Support", "Code"), filepath.Join(home, "AppData", "Roaming", "Code")} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			t.Fatal(err)
