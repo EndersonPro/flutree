@@ -105,6 +105,12 @@ flutree follows semantic versioning; release-please computes the version from Co
 - **JSON fields and MCP tool arguments** are only added. Never rename or remove one without a deprecation cycle; consumers must be able to ignore unknown fields.
 - The same applies to commands, exit codes and documented error messages.
 
+### Release cadence for breaking changes
+
+- Batch breaking changes into planned major versions instead of shipping them one by one. Announce the planned major in an issue and in `docs/MIGRATION.md` before it ships.
+- A deprecation lands in a minor release first, with a warning, and the old form keeps working for at least one minor version before the major removes it.
+- Every release note has a `### Deprecated` section listing what was deprecated in that release and what replaces it, or `None`. The release-please PR generates the rest of the CHANGELOG entry; the maintainer adds the `### Deprecated` section to that entry in the release PR before merging it.
+
 ## Style Guides
 
 ### Go Style

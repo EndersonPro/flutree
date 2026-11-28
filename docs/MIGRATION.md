@@ -10,6 +10,11 @@ Each item states what changed, who is affected and what to do.
 
 ## Next release (unreleased)
 
+### Deprecated
+
+None. Every release lists its deprecations here (see "Release cadence for
+breaking changes" in `CONTRIBUTING.md`).
+
 No flag, command, JSON field or MCP argument was removed or renamed. The items
 below change what existing commands report or do, so scripts that depended on the
 old behavior may notice.

@@ -19,7 +19,7 @@ Agents learn flutree through these surfaces. Keep all of them in sync:
 | MCP server instructions | `internal/infra/mcp/instructions.go` |
 | MCP resources (`flutree://guide`, `flutree://config`, `flutree://workspaces`, `flutree://workspace/...`) and prompts | `internal/infra/mcp/resources.go`, `prompts.go` |
 | CLI help text and `--json` output | `cmd/flutree/` |
-| User and agent docs | `README.md` (including "Let your AI agent set it up" and "What the agent gets"), `docs/mcp.md`, `docs/usage.md` |
+| User and agent docs | `README.md` (including "Let your AI agent set it up", "What the agent gets" and "Multi-repo ticket end to end"), `docs/mcp.md`, `docs/usage.md`, `docs/team-adoption.md` |
 
 ## Rules for every change
 

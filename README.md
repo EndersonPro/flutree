@@ -52,6 +52,7 @@ Install and set up flutree (https://github.com/EndersonPro/flutree) for me:
 - [Installation](#installation)
 - [Set up flutree for your AI agent (MCP)](#set-up-flutree-for-your-ai-agent-mcp)
 - [Quickstart (CLI)](#quickstart-cli)
+- [Multi-repo ticket end to end](#multi-repo-ticket-end-to-end)
 - [Commands Reference](#commands-reference)
 - [Workspace layout](#workspace-layout)
 - [Non-interactive behavior and JSON output](#non-interactive-behavior-and-json-output)
@@ -400,6 +401,60 @@ Shell completion:
 ```bash
 flutree completion zsh > "${fpath[1]}/_flutree"
 ```
+
+## Multi-repo ticket end to end
+
+One ticket that touches the app (`app`) and two package repositories (`core`, and `ui`, which depends on `core`). Teams that work this way can also read [Adopting flutree in a team](docs/team-adoption.md).
+
+1. **Create the workspace.** The root and the packages get a worktree on the ticket branch, and `pubspec_overrides.yaml` points every workspace package to its worktree.
+
+   ```bash
+   flutree create abc-1 --root-repo app --package core --package ui --yes --non-interactive
+   ```
+
+2. **Develop with path overrides.** `pub get` resolves `core` and `ui` from the worktrees, so changes are visible across repositories at once. `pubspec.yaml` is untouched and `pubspec_overrides.yaml` stays out of git (`.git/info/exclude`).
+
+   ```bash
+   flutree pubget abc-1
+   ```
+
+3. **Link the branches for CI.** CI only sees the committed `pubspec.yaml`. `link-remote` writes temporary git overrides to the ticket branches inside a marked block of each repository's `pubspec.yaml`, and prints the push order.
+
+   ```bash
+   flutree link-remote abc-1 --dry-run
+   flutree link-remote abc-1
+   ```
+
+4. **Commit and push in order**: leaf packages first (`core`), then the packages that depend on them (`ui`), the root last. flutree never commits or pushes.
+
+5. **Check what CI will resolve.** `verify-remote` resolves every repository against the remote refs only and refreshes a tracked `pubspec.lock`.
+
+   ```bash
+   flutree verify-remote abc-1
+   ```
+
+6. **Merge the packages and tag them**, leaves first, in each package repository.
+
+7. **Pin the released versions.** `unlink-remote --pin` replaces a managed override with the tag outside the block; without `--pin` the block is removed and `pubspec.yaml` is byte-identical to what it was before `link-remote`.
+
+   ```bash
+   flutree unlink-remote abc-1 --pin core=v1.4.0 --pin ui=v2.0.0
+   ```
+
+8. **Merge the root.** A pre-push hook or the CI of the pull request can run `flutree check-unlinked` to make sure no temporary block reaches a protected branch.
+
+9. **Close the workspace** and delete the branches that are merged.
+
+   ```bash
+   flutree complete abc-1 --yes --delete-merged-branches
+   ```
+
+10. **Clean up what is left over** from older tickets.
+
+    ```bash
+    flutree prune --dry-run
+    flutree prune --yes
+    ```
 
 ## Commands Reference
 
