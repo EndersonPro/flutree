@@ -3,6 +3,7 @@ package main
 import (
 	"github.com/EndersonPro/flutree/internal/app"
 	"github.com/EndersonPro/flutree/internal/domain"
+	infraConfig "github.com/EndersonPro/flutree/internal/infra/config"
 	infraGit "github.com/EndersonPro/flutree/internal/infra/git"
 	"github.com/EndersonPro/flutree/internal/infra/prompt"
 	"github.com/EndersonPro/flutree/internal/infra/registry"
@@ -13,7 +14,8 @@ import (
 // newLinkRemoteService wires link-remote with the real git and registry. The CLI
 // and the MCP tools share it.
 func newLinkRemoteService() *app.LinkRemoteService {
-	return app.NewLinkRemoteService(registry.NewDefault(), &infraGit.Gateway{}, prompt.New())
+	return app.NewLinkRemoteService(registry.NewDefault(), &infraGit.Gateway{}, prompt.New()).
+		WithProfiles(newProfileService(infraConfig.NewDefault()))
 }
 
 func newLinkRemoteCmd() *cobra.Command {
@@ -34,7 +36,7 @@ Before writing, each referenced branch is looked up on origin with 'git ls-remot
 
 pubspec_overrides.yaml of the root and of every package is regenerated so a local 'pub get' keeps resolving to the worktrees.
 
---via-hub links an aggregator package (a hub) instead of every package behind it: the other repositories override the hub, and the hub's own pubspec links its packages. The hub is detected from the dependency graph (a package repository that depends on two or more other workspace packages and that another repository depends on); name it with --hub when there are several. Team profiles (planned) will name it too.
+--via-hub links an aggregator package (a hub) instead of every package behind it: the other repositories override the hub, and the hub's own pubspec links its packages. The hub is detected from the dependency graph (a package repository that depends on two or more other workspace packages and that another repository depends on); name it with --hub when there are several. A matching team profile ('flutree profile') names it too, and supplies defaults for --via-hub, --on-unpushed and --on-conflict that a flag always overrides; the report says which profile was applied.
 
 flutree never commits, pushes or creates files inside the repositories except these edits (and the git-excluded pubspec_overrides.yaml). Guard against merging them with 'flutree check-unlinked'. --dry-run writes nothing. --json prints the flutree.link_remote/v1 document.`,
 		Example: `  flutree link-remote feature-login --dry-run
@@ -47,6 +49,7 @@ flutree never commits, pushes or creates files inside the repositories except th
 				OnConflict:     onConflict,
 				OnUnpushed:     onUnpushed,
 				ViaHub:         viaHub,
+				ViaHubSet:      cmd.Flags().Changed("via-hub"),
 				Hub:            hub,
 				DryRun:         dryRun,
 				NonInteractive: nonInteractive || jsonOutput(cmd) || !ui.SupportsInteractiveWizard(),

@@ -25,6 +25,7 @@ type PruneService struct {
 	registry      RegistryPort
 	complete      pruneCompleter
 	staleDays     func() (int, error)
+	profiles      ProfileMatcher
 	defaultBase   DefaultBaseSource
 	worktreesRoot string
 	now           func() time.Time
@@ -37,6 +38,14 @@ func NewPruneService(git GitPort, registry RegistryPort, complete pruneCompleter
 // WithStaleDays sets where cleanup.stale_days is read from (default 60).
 func (s *PruneService) WithStaleDays(source func() (int, error)) *PruneService {
 	s.staleDays = source
+	return s
+}
+
+// WithProfiles lets the team profile of a workspace's root repository decide
+// its cleanup.stale_days when --stale-days is not given. A workspace whose
+// root repository cannot be matched keeps the global value.
+func (s *PruneService) WithProfiles(matcher ProfileMatcher) *PruneService {
+	s.profiles = matcher
 	return s
 }
 
@@ -109,9 +118,27 @@ func (s *PruneService) Run(input domain.PruneInput) (domain.PruneReport, error) 
 		}
 	}
 
+	// Profile matching reads the config and runs git: do it once per
+	// workspace, before the parallel probes.
+	explicitStale := input.StaleDaysSet && input.StaleDays >= 0
+	staleFor := make([]int, len(workspaces))
+	staleProfile := make([]string, len(workspaces))
+	for i, ws := range workspaces {
+		staleFor[i] = staleDays
+		if explicitStale || s.profiles == nil {
+			continue
+		}
+		if applied, err := s.profiles.MatchProfile(ws.root.RepoRoot); err == nil && applied != nil && applied.StaleDays() > 0 {
+			staleFor[i], staleProfile[i] = applied.StaleDays(), applied.Name
+		}
+	}
+
 	inspected := make([]*domain.PruneCandidate, len(workspaces))
 	parallelEach(len(workspaces), func(i int) {
-		inspected[i] = s.inspect(workspaces[i], states, selected, staleDays, now, bases)
+		inspected[i] = s.inspect(workspaces[i], states, selected, staleFor[i], now, bases)
+		if inspected[i] != nil && staleProfile[i] != "" {
+			inspected[i].StaleProfile = staleProfile[i]
+		}
 	})
 
 	report := domain.PruneReport{

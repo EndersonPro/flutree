@@ -54,6 +54,10 @@ func RenderCreateDryPlan(plan domain.CreateDryPlan) {
 		b.WriteString(uiBodyStyle.Render(filesTable))
 		b.WriteString("\n")
 	}
+	if plan.Profile != "" {
+		b.WriteString(uiIconStyle.Render("👥") + uiMutedStyle.Render("Team profile applied: "+plan.Profile+" (profile:"+plan.Profile+")"))
+		b.WriteString("\n")
+	}
 	if line := configSourcesLine(plan.ConfigFile, plan.ConfigSources); line != "" {
 		b.WriteString(uiIconStyle.Render("⚙") + uiMutedStyle.Render(line))
 		b.WriteString("\n")
@@ -69,26 +73,37 @@ func configSourcesLine(file string, sources domain.ConfigSources) string {
 		return ""
 	}
 	groups := []struct {
-		source domain.ConfigSource
-		label  string
+		match func(domain.ConfigSource) bool
+		label func(domain.ConfigSource) string
 	}{
-		{domain.ConfigSourceFlag, "flags"},
-		{domain.ConfigSourceProject, "project config"},
-		{domain.ConfigSourceGlobal, "global config"},
+		{func(s domain.ConfigSource) bool { return s == domain.ConfigSourceFlag }, func(domain.ConfigSource) string { return "flags" }},
+		{func(s domain.ConfigSource) bool { return s == domain.ConfigSourceProject }, func(domain.ConfigSource) string { return "project config" }},
+		{func(s domain.ConfigSource) bool {
+			return strings.HasPrefix(string(s), domain.ConfigSourceProfilePrefix)
+		}, func(s domain.ConfigSource) string { return string(s) }},
+		{func(s domain.ConfigSource) bool { return s == domain.ConfigSourceGlobal }, func(domain.ConfigSource) string { return "global config" }},
 	}
 	parts := []string{}
 	for _, g := range groups {
-		keys := []string{}
+		// One part per distinct source (profile:<name> keeps its name).
+		byLabel := map[string][]string{}
+		labels := []string{}
 		for key, source := range sources {
-			if source == g.source {
-				keys = append(keys, key)
+			if !g.match(source) {
+				continue
 			}
+			label := g.label(source)
+			if _, seen := byLabel[label]; !seen {
+				labels = append(labels, label)
+			}
+			byLabel[label] = append(byLabel[label], key)
 		}
-		if len(keys) == 0 {
-			continue
+		sort.Strings(labels)
+		for _, label := range labels {
+			keys := byLabel[label]
+			sort.Strings(keys)
+			parts = append(parts, label+": "+strings.Join(keys, ", "))
 		}
-		sort.Strings(keys)
-		parts = append(parts, g.label+": "+strings.Join(keys, ", "))
 	}
 	if len(parts) == 0 {
 		return "Config " + file + " found; every value is a default."
@@ -105,6 +120,10 @@ func RenderCreateSuccess(result domain.CreateResult) {
 	b.WriteString(KeyValue("Path", result.Record.Path))
 	b.WriteString("\n")
 	b.WriteString(KeyValue("Packages", strings.Join(result.SelectedPackages, ", ")))
+	if result.Profile != "" {
+		b.WriteString("\n")
+		b.WriteString(KeyValue("Profile", result.Profile))
+	}
 	if result.WorkspacePath != "" {
 		b.WriteString("\n")
 		b.WriteString(KeyValue("Workspace", result.WorkspacePath))
@@ -312,6 +331,10 @@ func RenderAddRepoSuccess(result domain.AddRepoResult) {
 	b.WriteString(KeyValue("Added repos", strings.Join(result.AddedRepos, ", ")))
 	b.WriteString("\n")
 	b.WriteString(KeyValue("Override updated", result.OverridePath))
+	if result.Profile != "" {
+		b.WriteString("\n")
+		b.WriteString(KeyValue("Profile", result.Profile))
+	}
 	if result.ContainerPath != "" {
 		b.WriteString("\n")
 		b.WriteString(KeyValue("Location", result.ContainerPath))

@@ -14,6 +14,9 @@ func RenderLinkRemote(w io.Writer, result domain.LinkRemoteResult) {
 		title += " (dry run: nothing was written)"
 	}
 	fmt.Fprintf(w, "%s %s\n", title, result.Workspace)
+	if result.Profile != "" {
+		fmt.Fprintf(w, "Team profile applied: %s (profile:%s)\n", result.Profile, result.Profile)
+	}
 	if result.Hub != "" {
 		fmt.Fprintf(w, "Hub: %s (its packages are linked inside the hub; the others point at the hub)\n", result.Hub)
 	}

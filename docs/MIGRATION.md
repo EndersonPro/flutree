@@ -141,6 +141,31 @@ old behavior may notice.
   installs hooks or files in your repositories. Clients that pin a list of allowed tools need
   `link_remote`, `unlink_remote` and `check_unlinked` added.
 
+### Team profiles (new `profile` command, `config show`, `profile` fields)
+
+- **What changed:** all additive. New command `flutree profile list|show|export|import|sync|remove`
+  and `flutree config show [--project <root>] [--origin]`; new config key `profile.source` and
+  environment variable `FLUTREE_PROFILE_SOURCE`; a new `profiles` section of the local config
+  (omitted until you import one); seven new MCP tools (`list_profiles`, `get_profile`,
+  `import_profile`, `export_profile`, `sync_profile`, `remove_profile`, `show_config`; 30 tools in
+  total). When the root repository's origin matches a profile, `create`, `add-repo` and
+  `link-remote` use it between your own project section and the global config, and report it:
+  `profile` in `create`, `add-repo` and `link-remote` `--json` and in the MCP `plan_create` plan
+  and results (`link-remote` also `profile_defaults`), `profile:<name>` as a new value of the
+  `config_sources` entries and of `config get --project`'s source, `stale_profile` on `prune`
+  candidates. `prune` takes the profile's `cleanup.stale_days` for that root's workspaces when
+  `--stale-days` is not given. `link-remote` uses the profile's hub and `link_remote` defaults for
+  what you do not pass. The "team profiles will name the hub" notes are now true.
+- **Who is affected:** only people who import a profile. Without one nothing changes: no new JSON
+  field is printed, no value changes. Consumers that switch on `config_sources` values should
+  accept `profile:<name>` (the existing `flag`, `project`, `global` and `default` are unchanged;
+  `project` and `global` are the "user" layer). MCP clients that allow-list tools by name need the
+  seven new tools added.
+- **What to do:** nothing, unless you adopt profiles. A profile never lives in a product
+  repository: share the exported file (`flutree profile export`) in a wiki, gist or tooling
+  repository and import it with `flutree profile import <file|https-url>`. flutree never fetches
+  automatically, accepts only `https://` URLs and shows the diff before changing anything.
+
 ## 2.0.0
 
 2.0.0 moved the command layer to spf13/cobra and tightened the MCP safety

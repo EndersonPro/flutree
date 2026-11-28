@@ -19,6 +19,55 @@ type LinkRemoteService struct {
 	registry RegistryPort
 	git      LinkRemoteGitPort
 	prompt   PromptPort
+	// profiles supplies the team profile that matches the root repository; nil
+	// means "no profiles" (the previous behavior).
+	profiles ProfileMatcher
+}
+
+// WithProfiles makes link-remote pick the team profile that matches the root
+// repository: its link_remote defaults (via_hub, on_unpushed, on_conflict) and
+// its hub package name apply to whatever the caller did not give explicitly.
+func (s *LinkRemoteService) WithProfiles(matcher ProfileMatcher) *LinkRemoteService {
+	s.profiles = matcher
+	return s
+}
+
+// applyProfile fills the options the caller left unset from the profile that
+// matches the root repository and returns the profile name ("" without one).
+// A flag or MCP argument always wins.
+func (s *LinkRemoteService) applyProfile(input *domain.LinkRemoteInput, rootRepo string) (string, map[string]string, error) {
+	if s.profiles == nil {
+		return "", nil, nil
+	}
+	applied, err := s.profiles.MatchProfile(rootRepo)
+	if err != nil || applied == nil {
+		return "", nil, err
+	}
+	defaults := map[string]string{}
+	if lr := applied.LinkRemote; lr != nil {
+		if !input.ViaHubSet && !input.ViaHub && lr.ViaHub != nil {
+			input.ViaHub = *lr.ViaHub
+			defaults["via_hub"] = fmt.Sprint(*lr.ViaHub)
+		}
+		if input.OnUnpushed == "" && lr.OnUnpushed != "" {
+			input.OnUnpushed = lr.OnUnpushed
+			defaults["on_unpushed"] = lr.OnUnpushed
+		}
+		if input.OnConflict == "" && lr.OnConflict != "" {
+			input.OnConflict = lr.OnConflict
+			defaults["on_conflict"] = lr.OnConflict
+		}
+	}
+	// The configured hub names the hub only when the hub is in use; it is
+	// consulted before the dependency-graph heuristic.
+	if input.ViaHub && strings.TrimSpace(input.Hub) == "" && applied.Hub != "" {
+		input.Hub = applied.Hub
+		defaults["hub"] = applied.Hub
+	}
+	if len(defaults) == 0 {
+		defaults = nil
+	}
+	return applied.Name, defaults, nil
 }
 
 // NewLinkRemoteService wires the service. prompt may be nil: every decision then
@@ -111,8 +160,12 @@ func (s *LinkRemoteService) Run(input domain.LinkRemoteInput) (domain.LinkRemote
 	if err != nil {
 		return domain.LinkRemoteResult{}, err
 	}
+	profileName, profileDefaults, err := s.applyProfile(&input, members[0].rec.RepoRoot)
+	if err != nil {
+		return domain.LinkRemoteResult{}, err
+	}
 	result := domain.LinkRemoteResult{
-		Schema: domain.LinkRemoteSchema, Workspace: ws, DryRun: input.DryRun,
+		Schema: domain.LinkRemoteSchema, Workspace: ws, DryRun: input.DryRun, Profile: profileName, ProfileDefaults: profileDefaults,
 		Repos: []domain.LinkRemoteRepo{}, Conflicts: []domain.LinkRemoteConflict{}, Branches: []domain.LinkRemoteBranch{},
 		Unpushed: []string{}, PushOrder: []domain.LinkRemotePushStep{}, TrackedLockfiles: []string{}, Overrides: []string{},
 	}

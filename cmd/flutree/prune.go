@@ -22,9 +22,11 @@ import (
 func newPruneService() *app.PruneService {
 	git := &infraGit.Gateway{}
 	reg := registry.NewDefault()
-	cfg := app.NewConfigService(infraConfig.NewDefault())
+	configRepo := infraConfig.NewDefault()
+	cfg := app.NewConfigService(configRepo)
 	return app.NewPruneService(git, reg, app.NewCompleteService(git, reg, prompt.New())).
 		WithStaleDays(cfg.StaleDays).
+		WithProfiles(newProfileService(configRepo)).
 		WithWorktreesRoot(filepath.Dir(reg.Path)).
 		WithDefaultBase(newDefaultBaseSource(reg))
 }
@@ -34,7 +36,7 @@ func newPruneService() *app.PruneService {
 // infer the base of a record without base_branch.
 func newDefaultBaseSource(reg app.RegistryPort) app.DefaultBaseSource {
 	configRepo := infraConfig.NewDefault()
-	resolver := app.NewConfigResolver(infraConfig.NewProjectLoader(configRepo), app.NewConfigService(configRepo))
+	resolver := app.NewConfigResolver(newProjectLoader(configRepo), app.NewConfigService(configRepo))
 	return app.NewDefaultBaseSource(resolver, reg)
 }
 

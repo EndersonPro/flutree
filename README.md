@@ -65,10 +65,11 @@ Install and set up flutree (https://github.com/EndersonPro/flutree) for me:
 
 ## Features
 
-- **AI-native (MCP)**: a built-in MCP server (`flutree mcp serve`) with 23 tools, resources and prompts. The agent discovers your repos, plans a workspace, asks you for the missing decisions and creates it only after you confirm.
+- **AI-native (MCP)**: a built-in MCP server (`flutree mcp serve`) with 30 tools, resources and prompts. The agent discovers your repos, plans a workspace, asks you for the missing decisions and creates it only after you confirm.
 - **Interactive create**: a wizard that works from any directory, with a folder navigator, filter-as-you-type lists and a dry plan before anything is written.
 - **Overrides and dependency graph**: a `pubspec_overrides.yaml` in the root worktree and in every package worktree that depends on other selected packages. They keep the overrides already in your `pubspec.yaml` and resolve the whole dependency graph from the selected worktrees.
 - **Remote-linked overrides (opt-in)**: `link-remote` / `unlink-remote` write and remove a marked block of git overrides in every `pubspec.yaml` (real branch per repository, origin URL, `path:` for subfolders, transitive and hub dependencies), and `check-unlinked` stops them from being merged.
+- **Team profiles (no files in your repos)**: `profile export` / `profile import` share defaults (packages, base branches, hub, branch template, SDK manager, `link-remote` defaults, stale days) as one versioned file kept outside the product repositories; `create`, `add-repo` and `link-remote` apply the one matching the root's origin URL, and `config show --origin` says where every value comes from.
 - **Multi-repo workspaces**: root and package worktrees grouped in one folder, with an optional VSCode `.code-workspace`.
 - **SDK setup**: runs `fvm` or `puro` in every new worktree so each one uses the right Flutter SDK.
 - **`--json` everywhere**: machine-readable output and JSON error envelopes for scripts and CI.
@@ -285,7 +286,7 @@ Detection never makes network calls: a client counts as present when its binary 
 
 ### What the agent gets
 
-**Tools (23).** All paths in results are absolute.
+**Tools (30).** All paths in results are absolute.
 
 | Tool | Use it to |
 |------|-----------|
@@ -311,6 +312,12 @@ Detection never makes network calls: a client counts as present when its binary 
 | `set_config` | Write one of those config keys; with `project` it saves a per-project default in your local config (same validation as `flutree config set --project`). Only when you ask. |
 | `unset_config` | Remove a per-project key, or the whole project section when `key` is omitted (`project` required). |
 | `list_config` | List the global settings and the roots that have a project section, or with `project` the values of that section. |
+| `list_profiles` / `get_profile` | Read the team profiles (shared defaults for a root repository, matched by its origin URL) of your local config. Read-only. |
+| `import_profile` | Import a team profile from a file or an https URL: validates it, returns the diff and writes only after you confirm (`dry_run=true` only shows the diff). A failed fetch is a typed error and changes nothing. |
+| `sync_profile` | Refresh the local profile from `FLUTREE_PROFILE_SOURCE` or `profile.source`, with the same diff and confirmation. Never runs on its own. |
+| `export_profile` | Render a profile as a standalone `flutree.profile/v1` file to share outside the product repositories; writing a file (`out`) asks the user first. |
+| `remove_profile` | Remove one profile from your local config. Always asks the user first. |
+| `show_config` | Show every effective value with the layer that decided it (`project`, `profile:<name>`, `global`, `default`), optionally for one root repository (`project`). Read-only. |
 | `get_version` | Return the flutree binary version. |
 
 **Resources.** `flutree://guide` (usage guide), `flutree://workspaces` (all workspaces), `flutree://workspace/{name}` (status of one workspace) and `flutree://config` (effective configuration).
@@ -470,6 +477,7 @@ flutree config get <key> [--project <root>]
 flutree config set <key> <value> [--project <root>]
 flutree config unset --project <root> [<key>]
 flutree config list [--project <root>] [--json]
+flutree config show [--project <root>] [--origin] [--json]
 ```
 
 `config get --project <root>` shows the effective value together with the layer that decided it (`project`, `global` or `default`), taking the root repository's [project config](#project-config-per-root-repository) into account. With it, `get` also reads the project-only keys `packages`, `base_branch`, `package_base`, `package_base.<selector>`, `branch_template` and `copy_root_files`. Without `--project` the output of `get` and `set` is unchanged.
@@ -481,10 +489,14 @@ flutree config list [--project <root>] [--json]
 | `sdk.manager` | `auto`, `fvm`, `puro` or `none` (default `auto`): Flutter SDK manager run in every new worktree |
 | `cleanup.stale_days` | Positive whole number (default `60`): age in days after which `list` flags a workspace as stale and `prune` offers it |
 | `sync.update_local_base` | `ask` (default), `always` or `never`: after a sync with origin, fast-forward the local base branch when safe (see [Updating the local base branch](#updating-the-local-base-branch)) |
+| `profile.source` | File path or `https://` URL (never `http://`) that `flutree profile sync` refreshes the team profile from; the `FLUTREE_PROFILE_SOURCE` environment variable wins. See [profile](#profile) |
+
+`config show` prints every effective value; with `--project <root>` the project section and the matching [team profile](#profile) take part, and `--origin` adds where each value comes from (`flag`, `project`, `profile:<name>`, `global`, `default`; `project` and `global` are the "user" layer). `--json` always includes the source (`flutree.config_show/v1`).
 
 ```bash
 flutree config set scope.root ~/code
 flutree config get scope.root
+flutree config show --project ~/code/my-app --origin
 flutree config set sdk.manager fvm
 flutree config set cleanup.stale_days 30
 flutree config set sync.update_local_base always
@@ -544,9 +556,9 @@ flutree config unset --project ~/code/my-app                     # the whole sec
 
 `<root>` must be an existing directory; it is stored as an absolute, cleaned path with symlinks resolved, so the same repo is found however it is spelled. `config list` without `--project` shows every global key with its source plus the roots that have a section. `config unset` removes a key that is not set without error.
 
-**Precedence**, decided in one place: explicit CLI flags (or MCP arguments) **>** the project section **>** the global config (`flutree config`) **>** built-in defaults. `create` (CLI, wizard defaults and the MCP tools `plan_create`, `create_workspace` and `create_worktree`) uses all keys; `add-repo` uses `package_base`, `copy_root_files`, `sdk.manager` and `sync.update_local_base`. A package listed in `packages` still needs a base branch, from `package_base.<selector>`, `--package-base` or the usual `develop` default; an agent using MCP is still asked for it.
+**Precedence**, decided in one place: explicit CLI flags (or MCP arguments) **>** the project section **>** the matching [team profile](#profile) **>** the global config (`flutree config`) **>** built-in defaults. `create` (CLI, wizard defaults and the MCP tools `plan_create`, `create_workspace` and `create_worktree`) uses all keys; `add-repo` uses `package_base`, `copy_root_files`, `sdk.manager` and `sync.update_local_base`. A package listed in `packages` still needs a base branch, from `package_base.<selector>`, `--package-base` or the usual `develop` default; an agent using MCP is still asked for it.
 
-**Which layer decided what.** With a section present, the dry plan prints one line (`Config decided by ...`), and the `--json` result of `create` / `add-repo` and the MCP `plan_create` result carry an additive `config_sources` object (`{"branch": "project", "base_branch": "flag", "sdk.manager": "global", ...}` with the values `flag`, `project`, `global` or `default`) plus `config_file` (the local config file). Without a section none of this appears.
+**Which layer decided what.** With a section present, the dry plan prints one line (`Config decided by ...`), and the `--json` result of `create` / `add-repo` and the MCP `plan_create` result carry an additive `config_sources` object (`{"branch": "project", "base_branch": "flag", "sdk.manager": "global", ...}` with the values `flag`, `project`, `profile:<name>`, `global` or `default`) plus `profile` (the applied team profile) and `config_file` (the local config file). Without a section none of this appears.
 
 **Validation.** `config set` validates before saving: an invalid value is an input error (exit `2`) that names the key and leaves the file unchanged, for example `Invalid value for sdk.manager.`; `branch_template` must contain `{name}` and supports no other placeholder. A value edited into the JSON by hand is validated when it is read and fails with the same exit code.
 
@@ -620,6 +632,66 @@ flutree complete feature-login --non-interactive --yes --force
 flutree complete feature-login --yes --delete-merged-branches
 ```
 
+### profile
+
+Team profiles share settings across a team **without putting any file in the product repositories**. A profile lives in your local flutree config (`~/Documents/worktrees/.flutree_config.json`, under `profiles`) and is exchanged as one standalone file that the team keeps wherever it already shares things (a wiki, a gist, an internal dotfiles or tooling repository). flutree never adds, requires or reads a file committed in your repositories: a `.flutree.yaml` or a profile file inside a repo is ignored.
+
+```
+flutree profile list [--json]
+flutree profile show <name> [--json]
+flutree profile export <name> [--out <file>] [--json]
+flutree profile import <file|https-url> [--yes] [--dry-run] [--json]
+flutree profile sync [--yes] [--dry-run] [--json]
+flutree profile remove <name> [--yes] [--json]
+```
+
+A profile is keyed by the **root repository's normalized origin URL** (credentials, the scheme or `git@host:` form, a port and a trailing `.git` are dropped and the host is lower-cased, so `git@GitHub.com:acme/app.git` and `https://github.com/acme/app` are the same repository), with the root package name as fallback (`match.package`, used only when no profile matches by origin). `create`, `add-repo` and `link-remote` pick the matching profile automatically and print which one was applied; `--json` and the MCP results carry `profile`.
+
+The exported file is YAML with a version tag (JSON is accepted on import too):
+
+```yaml
+schema: flutree.profile/v1
+name: acme
+match:
+  origin: github.com/acme/app     # normalized origin URL of the root repository
+  # package: acme_app             # fallback: the root package name
+packages: [core, ui]              # default packages for create
+base_branch: develop              # base branch of the root
+package_base:                     # base branch per package (folder name, package name or path)
+  core: develop
+  ui: main
+hub: acme_hub                     # hub package name, used by link-remote --via-hub
+branch_template: feature/{name}
+sdk:
+  manager: fvm                    # auto | fvm | puro | none
+sync:
+  update_local_base: never        # ask | always | never
+copy_root_files: [.env.team]
+link_remote:                      # defaults for link-remote (a flag always wins)
+  via_hub: true
+  on_unpushed: continue           # continue | abort
+  on_conflict: keep               # take-over | keep | abort
+cleanup:
+  stale_days: 30                  # used by prune when --stale-days is not given
+```
+
+- **Import validates, shows the diff and asks.** `profile import` checks the schema (`flutree.profile/v1`), rejects unknown keys and wrong types, validates every value, prints what would change against the stored profile of the same name (`+ key = value`, `~ key: old -> new`, `- key (was old)`) and asks before writing. `--yes` skips the question; without a terminal (or with `--json`) and without `--yes` it is refused and nothing is written, so an unattended run never changes your profiles. `--dry-run` only shows the diff. An unchanged profile is reported as already up to date.
+- **Only https, never executed.** A URL must be `https://` (a plain `http://` URL is refused without connecting), redirects to a non-https URL are refused, the download is limited to 1 MiB and times out after 15 seconds. A failed fetch is a typed error (`Failed to fetch the profile from <url>`, exit `3`, the same `fetch failed` family as git) and **leaves the local profile unchanged**. Nothing in the file is ever executed or evaluated.
+- **Sync on demand.** `FLUTREE_PROFILE_SOURCE` (environment variable, wins) or the config key `profile.source` (`flutree config set profile.source <file|https-url>`) name a file or URL; `flutree profile sync` refreshes the local copy with the same validation, diff and confirmation. flutree never fetches a profile automatically.
+- **What each setting does.** `packages`, `base_branch`, `package_base`, `branch_template`, `copy_root_files`, `sdk.manager` and `sync.update_local_base` behave like the [project config](#project-config-per-root-repository) keys of the same name; `hub` names the hub for `link-remote --via-hub` (consulted before the dependency-graph heuristic); `link_remote.*` are defaults for `link-remote` flags; `cleanup.stale_days` is the stale threshold `prune` uses for workspaces of that root when `--stale-days` is not given (a workspace whose root repository cannot be located keeps the global `cleanup.stale_days`).
+- **Precedence**, decided in one place: CLI flags (or MCP arguments) **>** the user's own project section (`config set --project`) **>** the matching profile **>** the global config **>** built-in defaults. The source of each value is `flag`, `project`, `profile:<name>`, `global` or `default`; `project` and `global` are the "user" layer, and the existing spellings are kept for compatibility. `flutree config show --project <root> --origin` prints every effective value with its source.
+- Two layers on purpose: the profile is the **team** layer (shareable, keyed by origin), the project section is **your** local override (keyed by path) and wins over it.
+
+```bash
+flutree profile import https://example.com/team/acme.flutree-profile.yaml
+flutree profile list
+flutree config show --project ~/code/my-app --origin
+flutree profile export acme --out acme.flutree-profile.yaml
+FLUTREE_PROFILE_SOURCE=https://example.com/team/acme.flutree-profile.yaml flutree profile sync
+```
+
+With `--json`: `profile list` prints `flutree.profile_list/v1` (`{schema, profiles[{name, match, ...}]}`), `profile show` `flutree.profile_show/v1`, `profile export` `flutree.profile_export/v1` (`{schema, name, path?, content}`), and `profile import`, `profile sync` and `profile remove` the `flutree.profile_change/v1` document (`{schema, name, source, new, changed, applied, diff[{key, old, new}], match}`).
+
 ### prune
 
 Finds the workspaces that can be cleaned up and removes them on request.
@@ -633,7 +705,7 @@ flutree prune [--dry-run] [--yes] [--all] [--select <workspace>...] [--stale-day
 | `--dry-run` | bool | `false` | Only report; never remove anything |
 | `--yes` | bool | `false` | Remove the safe candidates without prompting |
 | `--select` | string, repeatable | none | Workspace to remove even when it is dirty or unmerged |
-| `--stale-days` | int | `cleanup.stale_days` (60) | Age in days after which a workspace is stale; `0` treats every workspace as stale |
+| `--stale-days` | int | the root's [profile](#profile) `cleanup.stale_days`, else `cleanup.stale_days` (60) | Age in days after which a workspace is stale; `0` treats every workspace as stale. Without the flag, a candidate whose root repository matches a profile that sets `cleanup.stale_days` uses it (`stale_profile` in `--json`); a workspace whose root cannot be located keeps the global value |
 | `--all` | bool | `false` | Select every registered workspace (the report still lists what would be lost; removal still needs `--yes` or the interactive confirmation) |
 | `--include-unregistered` | bool | `false` | Also remove the unregistered folders under `~/Documents/worktrees` that the report lists |
 | `--base` | string | none | Force this base branch for every merge check (default: the recorded base, else an inferred one) |
@@ -741,7 +813,7 @@ dependency_overrides:
 - **Local resolution keeps working.** A `pubspec_overrides.yaml` replaces `dependency_overrides`, so the root's and every package's file is regenerated: committed overrides (the new git ones included) are carried and the workspace packages, including packages inside a repository's subfolder, are swapped to their worktree paths. A local `pub get` still resolves to the worktrees.
 - **Origin check.** Every referenced branch is looked up with `git ls-remote --heads` (nothing is fetched). An unreachable origin is the usual `fetch failed` git error. An unpushed branch is a warning with a continue/abort choice. The report ends with the push order: leaf packages first, packages that depend on them next, the root last.
 - **`pubspec.lock`.** Repositories that track it are reported: it must be refreshed against the remote refs (`flutree verify-remote` can do it).
-- **Hub.** With `--via-hub` the other repositories override the hub and the hub's own `pubspec.yaml` links its packages, instead of every transitive package in the root. The hub is detected from the dependency graph (a package repository that depends on two or more other workspace packages and that another repository depends on); several candidates need `--hub`. Team profiles will name the hub in a later release.
+- **Hub.** With `--via-hub` the other repositories override the hub and the hub's own `pubspec.yaml` links its packages, instead of every transitive package in the root. The hub is detected from the dependency graph (a package repository that depends on two or more other workspace packages and that another repository depends on); several candidates need `--hub`. A matching [team profile](#profile) names the hub (`hub`) and supplies defaults for `--via-hub`, `--on-unpushed` and `--on-conflict` (a flag always wins; `profile` and `profile_defaults` in `--json` say what it supplied).
 - **Never commits.** flutree changes files only; you commit, push and merge. `status` and `doctor` show a linked workspace.
 
 ```bash
@@ -749,7 +821,7 @@ flutree link-remote feature-login --dry-run
 flutree link-remote feature-login --on-conflict take-over --on-unpushed continue
 ```
 
-With `--json` it prints `flutree.link_remote/v1`: `{schema, workspace, applied, dry_run, hub?, repos[{repo, role, package, pubspec, branch, base, status, entries[{package, url, ref, path?, repo, took_over?}], kept?}], conflicts[{repo, package, pubspec, existing, resolution?}], branches[{repo, branch, url, on_origin}], unpushed[], push_order[{order, repo, role, branch, path}], tracked_lockfiles[], overrides[], warnings?}`.
+With `--json` it prints `flutree.link_remote/v1`: `{schema, workspace, applied, dry_run, hub?, profile?, profile_defaults?, repos[{repo, role, package, pubspec, branch, base, status, entries[{package, url, ref, path?, repo, took_over?}], kept?}], conflicts[{repo, package, pubspec, existing, resolution?}], branches[{repo, branch, url, on_origin}], unpushed[], push_order[{order, repo, role, branch, path}], tracked_lockfiles[], overrides[], warnings?}`.
 
 ### unlink-remote
 

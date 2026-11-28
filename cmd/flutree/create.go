@@ -122,7 +122,7 @@ func runCreate(cmd *cobra.Command, name string, opts *createOptions) error {
 
 	configRepo := infraConfig.NewDefault()
 	configService := app.NewConfigService(configRepo)
-	resolver := app.NewConfigResolver(infraConfig.NewProjectLoader(configRepo), configService)
+	resolver := app.NewConfigResolver(newProjectLoader(configRepo), configService)
 	genWorkspace := opts.workspace && !opts.noWorkspace
 	// Explicit flags win; otherwise use the persisted workspace.generate.
 	if !cmd.Flags().Changed("workspace") && !cmd.Flags().Changed("no-workspace") {

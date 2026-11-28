@@ -206,8 +206,9 @@ func (g *linkGraph) closure(from, hub int) []pkgNode {
 // package of a non-root repository that depends on at least two packages of
 // other repositories and that another repository depends on directly. The one
 // with the most dependencies wins; a tie is ambiguous and the caller must name
-// the hub. G4 (team profiles) will supply a configured hub package name that is
-// consulted before this graph heuristic; until then --hub is the only override.
+// the hub. A configured hub (the matching team profile's hub, or --hub) is
+// resolved before this heuristic runs: see hubMember and
+// LinkRemoteService.applyProfile.
 func (g *linkGraph) detectHub() (int, error) {
 	type candidate struct {
 		member, deps int
