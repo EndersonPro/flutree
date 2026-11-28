@@ -15,7 +15,7 @@ Branch: `feat/team-adoption` (stacked on `feat/cleanup-flow`) · Delivery: no pu
 | ID | Specs | Route | Status | Commit |
 | --- | --- | --- | --- | --- |
 | T1 | S1, S2 | delegated writer A (parallel; app/config/cmd/mcp, new integration test files only) | done | 590af6e |
-| T3 | S1 (rewrite) | delegated writer (context backstop) | in progress | — |
+| T3 | S1 (rewrite) | delegated writer (context backstop) | done | fd80df9 |
 | T2 | S3, S4 | delegated writer B (parallel; .github/workflows, scripts, existing integration test build tags/skips, docs/MIGRATION.md, CONTRIBUTING.md) | done | e4d3922 |
 
 ## Log
@@ -25,3 +25,4 @@ Branch: `feat/team-adoption` (stacked on `feat/cleanup-flow`) · Delivery: no pu
 - L3 Native review: the single feature commit (3442 lines) exceeded the lens budget; user chose "Partir el commit". Split locally (backup `backup/team-adoption-pre-split`, final tree identical): 3985817 .flutree.yaml, bdbddcf verify-remote, c4f33de CI. Part 1 approved (advisory R1-repo-controlled-policy: a committed .flutree.yaml can opt into `sync.update_local_base: always` — pending user decision). Part 2 approved; acted on R4-ssh-prompt-hang (non-interactive git env). Part 3 required a correction: CRITICAL — the new env always exported GIT_SSH_COMMAND, overriding GIT_SSH/core.sshCommand; fixed in 556bcad (only added when the user has no ssh selection), RED→GREEN, MIGRATION note; targeted validation approved and acknowledged. Open advisories: complete_e2e_test now builds on Windows and may fail there; duplicated CI steps.
 - L4 (2026-11-27, user): "Y .flutree.yaml de donde salió y para que lo necesitamos y porque se versiona? No debería." Parent: it came from the user's own prompt S5.1 ("committed in the root repo"); flutree only reads it; offered local per-project config / remove / git-excluded file, recommended local per-project config.
 - L5 (2026-11-27, user): "Si eso" → local per-project config replaces .flutree.yaml (this also removes the repo-controlled-policy risk from L3).
+- L6 (2026-11-28): T3 done in fd80df9. `.flutree.yaml` removed; per-project sections under `projects` in the local config; `config set/get/unset/list --project`. Writer checks: gofmt/vet/go test/LC_ALL=C/e2e green; parent spot check (set/get, invalid value exit 2, list --json, nothing written in repo) green. Tests written after implementation (no RED). Open: MCP cannot write project sections; sections keyed by exact root path.
