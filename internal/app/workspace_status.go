@@ -221,7 +221,11 @@ func (s *InspectService) worktreeStatus(v *worktreeValidator, rec domain.Registr
 	out.Status, out.Reason = state.Status, state.Reason
 	if info, err := os.Stat(rec.Path); err == nil && info.IsDir() {
 		out.Exists = true
-		out.Dirty, _ = s.git.IsDirty(rec.Path)
+		dirty, dirtyErr := s.git.IsDirty(rec.Path)
+		out.Dirty = dirty
+		if dirtyErr != nil {
+			out.DirtyError = dirtyErr.Error()
+		}
 	}
 	base := strings.TrimSpace(rec.BaseBranch)
 	switch {

@@ -1,6 +1,63 @@
 package git
 
-import "testing"
+import (
+	"errors"
+	"os/exec"
+	"testing"
+
+	"github.com/EndersonPro/flutree/internal/domain"
+)
+
+func gitT(t *testing.T, dir string, args ...string) {
+	t.Helper()
+	cmd := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"}, args...)...)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+}
+
+func mergedRepo(t *testing.T, reflogs bool) string {
+	t.Helper()
+	dir := t.TempDir()
+	gitT(t, dir, "init", "-q", "-b", "main")
+	if !reflogs {
+		gitT(t, dir, "config", "core.logAllRefUpdates", "false")
+	}
+	gitT(t, dir, "commit", "-q", "--allow-empty", "-m", "base")
+	gitT(t, dir, "branch", "feature")
+	gitT(t, dir, "checkout", "-q", "feature")
+	gitT(t, dir, "commit", "-q", "--allow-empty", "-m", "work")
+	gitT(t, dir, "checkout", "-q", "main")
+	gitT(t, dir, "merge", "-q", "--ff-only", "feature")
+	return dir
+}
+
+func TestBranchMergedIntoWithoutReflogIsUnknownNotUnmerged(t *testing.T) {
+	dir := mergedRepo(t, false)
+	merged, _, err := (&Gateway{}).BranchMergedInto(dir, "feature", "main")
+	if merged || !errors.Is(err, domain.ErrMergeStateUnknown) {
+		t.Fatalf("merged=%v err=%v; want unknown (ErrMergeStateUnknown), never a silent false", merged, err)
+	}
+}
+
+func TestBranchMergedIntoWithReflogStillReportsMergedWork(t *testing.T) {
+	dir := mergedRepo(t, true)
+	merged, compared, err := (&Gateway{}).BranchMergedInto(dir, "feature", "main")
+	if err != nil || !merged || compared != "main" {
+		t.Fatalf("merged=%v compared=%q err=%v", merged, compared, err)
+	}
+}
+
+func TestBranchMergedIntoNeverTouchedBranchIsNotMerged(t *testing.T) {
+	dir := t.TempDir()
+	gitT(t, dir, "init", "-q", "-b", "main")
+	gitT(t, dir, "commit", "-q", "--allow-empty", "-m", "base")
+	gitT(t, dir, "branch", "feature")
+	merged, _, err := (&Gateway{}).BranchMergedInto(dir, "feature", "main")
+	if err != nil || merged {
+		t.Fatalf("merged=%v err=%v; a branch with no commits of its own is not merged work", merged, err)
+	}
+}
 
 func TestParseWorktreesParsesMultipleEntries(t *testing.T) {
 	input := "" +

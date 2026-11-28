@@ -283,7 +283,10 @@ func RenderWorkspaceStatus(status domain.WorkspaceStatus) {
 	var notes []string
 	for _, wt := range worktrees {
 		dirty := "clean"
-		if wt.Dirty {
+		if wt.DirtyError != "" {
+			dirty = "unknown"
+			notes = append(notes, wt.Name+": could not check for uncommitted changes: "+wt.DirtyError)
+		} else if wt.Dirty {
 			dirty = "dirty"
 		}
 		rows = append(rows, []string{wt.Role, wt.Name, statusWithReason(wt.Status, wt.Reason), wt.Branch, dirty, aheadBehindCell(wt), wt.Path})

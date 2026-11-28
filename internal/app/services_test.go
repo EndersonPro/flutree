@@ -11,10 +11,11 @@ import (
 )
 
 type fakeGit struct {
-	currentRepo string
-	worktrees   map[string][]domain.GitWorktreeEntry
-	dirtyByPath map[string]bool
-	removed     []string
+	currentRepo    string
+	worktrees      map[string][]domain.GitWorktreeEntry
+	dirtyByPath    map[string]bool
+	dirtyErrByPath map[string]error
+	removed        []string
 	// aheadBehind maps a worktree path to {ahead, behind}; a missing path
 	// makes AheadBehind fail like an unresolvable base.
 	aheadBehind map[string][2]int
@@ -41,6 +42,9 @@ func (f *fakeGit) RemoveWorktree(repoRoot, path string, force bool) error {
 func (f *fakeGit) EnsureLocalExclude(string, string) error { return nil }
 
 func (f *fakeGit) IsDirty(path string) (bool, error) {
+	if err := f.dirtyErrByPath[path]; err != nil {
+		return false, err
+	}
 	if f.dirtyByPath == nil {
 		return false, nil
 	}

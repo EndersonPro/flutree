@@ -379,12 +379,21 @@ func (s *DoctorService) checkDirty(records []domain.RegistryRecord, states map[s
 		if states[rec.Name].Status != domain.StatusActive {
 			continue
 		}
-		checked++
-		if dirty, err := s.git.IsDirty(rec.Path); err == nil && dirty {
+		dirty, err := s.git.IsDirty(rec.Path)
+		switch {
+		case err != nil:
+			items = append(items, domain.DoctorItem{
+				Status: domain.DoctorWarn, Subject: rec.Name, Path: rec.Path,
+				Message: "could not check for uncommitted changes: " + err.Error(),
+			})
+		case dirty:
+			checked++
 			items = append(items, domain.DoctorItem{
 				Status: domain.DoctorWarn, Subject: rec.Name, Path: rec.Path,
 				Message: "worktree has uncommitted changes",
 			})
+		default:
+			checked++
 		}
 	}
 	return finishCheck(domain.DoctorCheckDirty, "Dirty worktrees", items, fmt.Sprintf("%d worktrees checked, all clean", checked))

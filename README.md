@@ -643,7 +643,7 @@ Checks, each printed as a group with `[OK]`, `[WARN]` or `[ERR]` items:
 | `prunable_worktrees` | Per source repository, `git worktree list --porcelain` entries that are prunable `[WARN]`. |
 | `source_repos` | Workspaces whose source clone no longer exists `[ERR]`. |
 | `merged_branches` | Workspace branches already merged into `origin/<base>` (the local base when there is no origin ref), via `git merge-base --is-ancestor` `[WARN]`. |
-| `dirty_worktrees` | Worktrees with uncommitted changes `[WARN]`. |
+| `dirty_worktrees` | Worktrees with uncommitted changes `[WARN]`; a worktree whose `git status` fails is also a `[WARN]` ("could not check"), never counted as clean. |
 | `disk_usage` | Disk size per workspace (symlinks are not followed). |
 | `mcp_binary` | The flutree binary path, a live `mcp serve` handshake and the flutree entry of each detected MCP client. |
 
