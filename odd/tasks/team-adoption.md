@@ -18,8 +18,8 @@ Branch: `feat/team-adoption` (stacked on `feat/cleanup-flow`) · Delivery: no pu
 | --- | --- | --- | --- | --- |
 | T1 | S1, S2 | delegated writer A (parallel; app/config/cmd/mcp, new integration test files only) | done | 590af6e |
 | T3 | S1 (rewrite) | delegated writer (context backstop) | done | fd80df9 |
-| T4 | S7 | delegated writer (context backstop) | in progress | — |
-| T5 | S8 | delegated writer (context backstop) | in progress | — |
+| T4 | S7 | delegated writer (context backstop) | done | 6207397 |
+| T5 | S8 | delegated writer (context backstop) | done | 6207397 |
 | T2 | S3, S4 | delegated writer B (parallel; .github/workflows, scripts, existing integration test build tags/skips, docs/MIGRATION.md, CONTRIBUTING.md) | done | e4d3922 |
 
 ## Log
@@ -31,3 +31,4 @@ Branch: `feat/team-adoption` (stacked on `feat/cleanup-flow`) · Delivery: no pu
 - L5 (2026-11-27, user): "Si eso" → local per-project config replaces .flutree.yaml (this also removes the repo-controlled-policy risk from L3).
 - L6 (2026-11-28): T3 done in fd80df9. `.flutree.yaml` removed; per-project sections under `projects` in the local config; `config set/get/unset/list --project`. Writer checks: gofmt/vet/go test/LC_ALL=C/e2e green; parent spot check (set/get, invalid value exit 2, list --json, nothing written in repo) green. Tests written after implementation (no RED). Open: MCP cannot write project sections; sections keyed by exact root path.
 - L7 (2026-11-28, user): "Si, además ya quedó pulido y actualizo todo el mcp? Esta cli debe ser ai native asi que debe ser fácil para cualquier agente usarlo y crear espacios de trabajo rápidamente e indicarle al final dónde quedó el workspace y desde qué directorio abrir el agente". Diagram added (3918f8b). Gaps found: MCP config tools lack project; create lacks agent dir → S7, S8.
+- L8 (2026-11-28): T4+T5 done in 6207397. MCP get/set_config take `project`; new unset_config, list_config (20 tools). create/add-repo/create_workspace/plan_create report container_path, agent_dir (container with packages, root worktree when root-only), agent_dir_reason; human output adds "Location" and "Open your agent from". RED observed for all but TestAddRepoReportsAgentDir. Writer: gofmt/vet/test/LC_ALL=C/e2e green; parent re-ran focused tests green.
