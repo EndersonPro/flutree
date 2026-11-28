@@ -12,7 +12,14 @@ import (
 // without FILE_SHARE_DELETE (Go's os.Open does not request it, and antivirus or
 // indexers do the same), so the rename is retried for a short while. POSIX
 // renames never fail for that reason and are attempted once.
+//
+// On Windows it first tries a POSIX-semantics rename (Windows 10 1607+, NTFS),
+// which replaces dst even while readers hold it open with FILE_SHARE_DELETE
+// (see ReadFile); readers keep the old content until they close it.
 func ReplaceFile(src, dst string) error {
+	if runtime.GOOS == "windows" && posixRename(src, dst) == nil {
+		return nil
+	}
 	err := os.Rename(src, dst)
 	if err == nil || runtime.GOOS != "windows" {
 		return err
