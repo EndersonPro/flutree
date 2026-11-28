@@ -505,6 +505,9 @@ type CreateInput struct {
 	PackageSelectors  []string
 	PackageBaseBranch map[string]string
 	RootFiles         []string
+	// RootFilesGiven marks RootFiles as explicit even when empty: an empty list
+	// then overrides the project's copy_root_files instead of being ignored.
+	RootFilesGiven    bool
 	GenerateWorkspace bool
 	Yes               bool
 	NonInteractive    bool
@@ -625,6 +628,8 @@ type AddRepoInput struct {
 	PackageBranchSource map[string]string
 	PackageBaseBranch   map[string]string
 	RootFiles           []string
+	// RootFilesGiven marks RootFiles as explicit even when empty (see CreateInput).
+	RootFilesGiven      bool
 	SyncPolicy          AddRepoSyncPolicy
 	ReuseExistingBranch bool
 	NonInteractive      bool

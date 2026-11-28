@@ -10,6 +10,8 @@ import (
 	"time"
 
 	mcplib "github.com/mark3labs/mcp-go/mcp"
+
+	"github.com/EndersonPro/flutree/internal/domain"
 	mcpserver "github.com/mark3labs/mcp-go/server"
 )
 
@@ -252,7 +254,7 @@ func elicitCreateInputs(ctx context.Context, svc MCPServices, req mcplib.CallToo
 	scope := createScope(svc, req, rootRepo)
 
 	// What the root's project section already decides is not asked again.
-	project := projectConfigFor(svc, scope, rootRepo)
+	project, rootPath := projectConfigFor(svc, scope, rootRepo)
 	baseBranch := strings.TrimSpace(req.GetString("base_branch", ""))
 	_, packagesGiven := args["packages"]
 	packages := req.GetStringSlice("packages", nil)
@@ -308,10 +310,14 @@ func elicitCreateInputs(ctx context.Context, svc MCPServices, req mcplib.CallToo
 	fieldToPackage := map[string]string{}
 	needsBase := packages
 	if !packagesGiven && filePackages {
-		needsBase = project.Packages
+		// Project selectors are relative to the root repository.
+		needsBase = make([]string, 0, len(project.Packages))
+		for _, sel := range project.Packages {
+			needsBase = append(needsBase, domain.ProjectSelector(rootPath, sel))
+		}
 	}
 	for _, pkg := range needsBase {
-		if hasPackageBase(packageBase, pkg) || (project != nil && hasPackageBase(project.PackageBase, pkg)) {
+		if hasPackageBase(svc, scope, packageBase, project, rootPath, pkg) {
 			continue
 		}
 		field := filepath.Base(filepath.Clean(pkg))
@@ -380,25 +386,38 @@ func expandPath(sel string) string {
 // resolveRepoPath maps a selector (path, folder name or package name) to a
 // repository path, or "" when it cannot be resolved cheaply.
 func resolveRepoPath(svc MCPServices, scope, selector string) string {
-	if p := expandPath(selector); p != "" {
-		if st, err := os.Stat(p); err == nil && st.IsDir() {
-			return p
-		}
+	repo := resolveRepo(svc, scope, selector)
+	if repo.RepoRoot == "" {
 		return ""
 	}
-	if svc.Inspect == nil || scope == "" {
+	if st, err := os.Stat(repo.RepoRoot); err != nil || !st.IsDir() {
 		return ""
+	}
+	return repo.RepoRoot
+}
+
+// resolveRepo maps a selector to the repository it names, without requiring it
+// to exist on disk for path selectors. RepoRoot is empty when a name cannot be
+// located; Name is always set.
+func resolveRepo(svc MCPServices, scope, selector string) domain.DiscoveredFlutterRepo {
+	sel := strings.TrimSpace(selector)
+	if p := expandPath(sel); p != "" {
+		return domain.DiscoveredFlutterRepo{Name: filepath.Base(p), RepoRoot: filepath.Clean(p)}
+	}
+	repo := domain.DiscoveredFlutterRepo{Name: sel}
+	if svc.Inspect == nil || scope == "" {
+		return repo
 	}
 	repos, err := svc.Inspect.DiscoverRepos(scope)
 	if err != nil {
-		return ""
+		return repo
 	}
 	for _, r := range repos {
-		if r.Name == selector || r.PackageName == selector || r.RepoRoot == selector {
-			return r.RepoRoot
+		if r.Name == sel || r.PackageName == sel || r.RepoRoot == sel {
+			return domain.DiscoveredFlutterRepo{Name: r.Name, PackageName: r.PackageName, RepoRoot: r.RepoRoot}
 		}
 	}
-	return ""
+	return repo
 }
 
 // packageCandidates lists the names of repositories near the root that could

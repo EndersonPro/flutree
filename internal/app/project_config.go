@@ -1,7 +1,6 @@
 package app
 
 import (
-	"path/filepath"
 	"sort"
 	"strings"
 
@@ -135,7 +134,7 @@ func (r *ConfigResolver) ResolveCreate(root domain.DiscoveredFlutterRepo, input 
 	}
 
 	out.PackageBase = projectPackageBase(root.RepoRoot, pc)
-	r.fillShared(&out, pc, input.RootFiles)
+	r.fillShared(&out, pc, input.RootFiles, input.RootFilesGiven)
 	return out, nil
 }
 
@@ -154,15 +153,15 @@ func (r *ConfigResolver) ResolveAddRepo(rootRepoRoot string, input domain.AddRep
 	}
 	out.Sources = domain.ConfigSources{}
 	out.PackageBase = projectPackageBase(rootRepoRoot, pc)
-	r.fillShared(&out, pc, input.RootFiles)
+	r.fillShared(&out, pc, input.RootFiles, input.RootFilesGiven)
 	return out, nil
 }
 
 // fillShared resolves the keys create and add-repo share.
-func (r *ConfigResolver) fillShared(out *ResolvedSettings, pc *domain.ProjectConfig, flagRootFiles []string) {
+func (r *ConfigResolver) fillShared(out *ResolvedSettings, pc *domain.ProjectConfig, flagRootFiles []string, flagGiven bool) {
 	sources := out.Sources
 	switch {
-	case len(flagRootFiles) > 0:
+	case flagGiven || len(flagRootFiles) > 0:
 		out.RootFiles, sources[domain.SettingCopyRootFiles] = flagRootFiles, domain.ConfigSourceFlag
 	case len(pc.CopyRootFiles) > 0:
 		out.RootFiles, sources[domain.SettingCopyRootFiles] = pc.CopyRootFiles, domain.ConfigSourceProject
@@ -215,43 +214,18 @@ func (r *ConfigResolver) layered(key, projectValue string) (string, domain.Confi
 // projectPackageBase returns the project's package bases with path-like keys made
 // absolute (relative to the root repository).
 func projectPackageBase(rootRepoRoot string, pc *domain.ProjectConfig) map[string]string {
-	if len(pc.PackageBase) == 0 {
-		return nil
-	}
-	out := make(map[string]string, len(pc.PackageBase))
-	for key, branch := range pc.PackageBase {
-		out[projectSelector(rootRepoRoot, key)] = branch
-	}
-	return out
+	return pc.ResolvedPackageBase(rootRepoRoot)
 }
 
-// projectSelector resolves a selector stored in a project section: a relative path
-// (./x, ../x, a/b) is relative to the root repository, "~" expands to the home
-// directory and names stay as they are.
+// projectSelector resolves a selector stored in a project section; see
+// domain.ProjectSelector.
 func projectSelector(rootRepoRoot, selector string) string {
-	sel := strings.TrimSpace(selector)
-	if !looksLikePath(sel) || strings.HasPrefix(sel, "~") || filepath.IsAbs(sel) {
-		return sel
-	}
-	return filepath.Clean(filepath.Join(rootRepoRoot, sel))
+	return domain.ProjectSelector(rootRepoRoot, selector)
 }
 
 // lookupPackageBase finds repo's base branch in a selector-keyed map.
 func lookupPackageBase(bases map[string]string, repo domain.DiscoveredFlutterRepo) (string, bool) {
-	for _, key := range []string{repo.Name, repo.PackageName, repo.RepoRoot} {
-		if key == "" {
-			continue
-		}
-		if v, ok := bases[key]; ok && strings.TrimSpace(v) != "" {
-			return v, true
-		}
-	}
-	for key, v := range bases {
-		if looksLikePath(key) && filepath.Clean(key) == filepath.Clean(repo.RepoRoot) && strings.TrimSpace(v) != "" {
-			return v, true
-		}
-	}
-	return "", false
+	return domain.LookupPackageBase(bases, repo)
 }
 
 func sortedKeys(m map[string]string) []string {

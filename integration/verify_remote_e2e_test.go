@@ -538,3 +538,38 @@ func TestVerifyRemoteRealDartResolvesGitDependenciesFromTheRemoteRef(t *testing.
 		requireSameTree(t, path, fp, treeFingerprint(t, path))
 	}
 }
+
+// A committed pubspec.lock that was deleted locally is still part of a fresh CI
+// checkout: the temporary copy gets the committed one, and the real worktree is
+// left exactly as it was (the lockfile stays deleted).
+func TestVerifyRemoteRestoresACommittedLockfileDeletedLocally(t *testing.T) {
+	ws := verifyWorkspace(t, "ws-verify-lock", nil, "")
+	lock := filepath.Join(ws.rootWT, "pubspec.lock")
+	writeFile(t, lock, "# committed lock\n")
+	runGit(t, ws.rootWT, "add", "pubspec.lock")
+	runGit(t, ws.rootWT, "commit", "-m", "add lockfile")
+	if err := os.Remove(lock); err != nil {
+		t.Fatal(err)
+	}
+	before := snapshotWorkspace(t, ws)
+	statusBefore := runGit(t, ws.rootWT, "status", "--porcelain")
+
+	seen := filepath.Join(t.TempDir(), "lock-seen.txt")
+	tc := newVerifyToolchain(t, fmt.Sprintf("[ -e pubspec.lock ] && cat pubspec.lock > %q; true", seen))
+	res := runE2E(t, t.TempDir(), tc.env(ws.home, t.TempDir()), "verify-remote", ws.name, "--json")
+	res.requireCode(t, 0)
+
+	got, err := os.ReadFile(seen)
+	if err != nil || strings.TrimSpace(string(got)) != "# committed lock" {
+		t.Errorf("pub get must see the committed pubspec.lock in the copy: %q, %v", got, err)
+	}
+	if exists(lock) {
+		t.Error("the real worktree must not get the lockfile back")
+	}
+	for path, fp := range before {
+		requireSameTree(t, path, fp, treeFingerprint(t, path))
+	}
+	if after := runGit(t, ws.rootWT, "status", "--porcelain"); after != statusBefore {
+		t.Errorf("git status --porcelain changed:\nbefore:\n%s\nafter:\n%s", statusBefore, after)
+	}
+}

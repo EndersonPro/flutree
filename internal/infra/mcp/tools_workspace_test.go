@@ -198,3 +198,26 @@ func TestCreateWorkspaceResultCarriesAgentDirFromTheService(t *testing.T) {
 		t.Errorf("result = %v", out.Result)
 	}
 }
+
+// hasPackageBase backs both the create pre-validation and the elicitation form:
+// project keys (relative, name, absolute) and explicit keys all match the
+// package by repository identity.
+func TestHasPackageBase_MatchesByRepositoryIdentity(t *testing.T) {
+	svc := MCPServices{}
+	project := &domain.ProjectConfig{}
+	project.PackageBase = map[string]string{"../core": "develop"}
+	if !hasPackageBase(svc, "", nil, project, "/code/app", "/code/core") {
+		t.Error("a project-relative key must match the package passed as an absolute path")
+	}
+	if hasPackageBase(svc, "", nil, project, "/code/app", "/code/other") {
+		t.Error("another repository must not match")
+	}
+	byName := &domain.ProjectConfig{}
+	byName.PackageBase = map[string]string{"core": "develop"}
+	if !hasPackageBase(svc, "", nil, byName, "/code/app", "/code/core") {
+		t.Error("a folder-name key must match")
+	}
+	if !hasPackageBase(svc, "", map[string]string{"/code/core": "main"}, nil, "", "/code/core/") {
+		t.Error("an explicit absolute key must match the cleaned path")
+	}
+}

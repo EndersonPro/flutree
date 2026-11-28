@@ -132,7 +132,7 @@ func createToolOptions() []mcplib.ToolOption {
 		mcplib.WithString("scope", mcplib.Description("Folder searched for repositories when root_repo or packages are names. Defaults to the configured scope.root. Not needed when every selector is a path.")),
 		mcplib.WithString("branch", mcplib.Description("Name of the new branch created in every worktree. Defaults to the project config's branch_template, else feature/<name>.")),
 		mcplib.WithBoolean("generate_workspace", mcplib.Description("Write a VSCode <name>.code-workspace file. Defaults to the workspace.generate config (true unless changed).")),
-		mcplib.WithArray("copy_root_files", mcplib.Description("Extra file patterns to copy from each source repo into its worktree. .env and .env.* are always copied. Overrides the project config's copy_root_files."), mcplib.WithStringItems()),
+		mcplib.WithArray("copy_root_files", mcplib.Description("Extra file patterns to copy from each source repo into its worktree. .env and .env.* are always copied. Overrides the project config's copy_root_files; pass [] to copy only the always-copied patterns even when the project config lists more. Omit it to use the project config."), mcplib.WithStringItems()),
 	}
 }
 
@@ -249,7 +249,7 @@ func buildCreateInput(svc MCPServices, req mcplib.CallToolRequest) (domain.Creat
 		}
 	}
 	// The root repository's project section fills what the agent did not pass.
-	project := projectConfigFor(svc, scope, rootRepo)
+	project, rootPath := projectConfigFor(svc, scope, rootRepo)
 
 	baseBranch := strings.TrimSpace(req.GetString("base_branch", ""))
 	if baseBranch == "" && (project == nil || project.BaseBranch == "") {
@@ -257,10 +257,11 @@ func buildCreateInput(svc MCPServices, req mcplib.CallToolRequest) (domain.Creat
 	}
 
 	_, packagesGiven := req.GetArguments()["packages"]
+	_, rootFilesGiven := req.GetArguments()["copy_root_files"]
 	packages := req.GetStringSlice("packages", nil)
 	packageBase := getStringMap(req, "package_base")
 	for _, pkg := range packages {
-		if !hasPackageBase(packageBase, pkg) && !(project != nil && hasPackageBase(project.PackageBase, pkg)) {
+		if !hasPackageBase(svc, scope, packageBase, project, rootPath, pkg) {
 			return domain.CreateInput{}, inputError(
 				"Missing base branch for package '"+pkg+"'.",
 				"Ask the user for the base branch of '"+pkg+"' and pass it in package_base as {\""+filepath.Base(pkg)+"\": \"<branch>\"}.")
@@ -292,6 +293,7 @@ func buildCreateInput(svc MCPServices, req mcplib.CallToolRequest) (domain.Creat
 		PackageSelectors:  packages,
 		PackageBaseBranch: packageBase,
 		RootFiles:         req.GetStringSlice("copy_root_files", nil),
+		RootFilesGiven:    rootFilesGiven,
 		GenerateWorkspace: generate,
 		Yes:               true,
 		NonInteractive:    true,
@@ -301,32 +303,42 @@ func buildCreateInput(svc MCPServices, req mcplib.CallToolRequest) (domain.Creat
 }
 
 // projectConfigFor returns the project section of the local config for the
-// root repository, or nil when there is none (or the root cannot be located
-// cheaply). An invalid section is reported by BuildDryPlan, not here.
-func projectConfigFor(svc MCPServices, scope, rootRepo string) *domain.ProjectConfig {
+// root repository and the root's path, or nil when there is none (or the root
+// cannot be located cheaply). An invalid section is reported by BuildDryPlan,
+// not here.
+func projectConfigFor(svc MCPServices, scope, rootRepo string) (*domain.ProjectConfig, string) {
 	if svc.Project == nil {
-		return nil
+		return nil, ""
 	}
 	path := resolveRepoPath(svc, scope, rootRepo)
 	if path == "" {
-		return nil
+		return nil, ""
 	}
 	project, err := svc.Project.LoadProjectConfig(path)
 	if err != nil {
-		return nil
+		return nil, ""
 	}
-	return project
+	return project, path
 }
 
-// hasPackageBase reports whether packageBase has an entry for selector, by the
-// selector itself or by the folder name it ends with.
-func hasPackageBase(packageBase map[string]string, selector string) bool {
-	sel := strings.TrimSpace(selector)
-	if _, ok := packageBase[sel]; ok {
+// hasPackageBase reports whether the package named by selector already has a base
+// branch, either in the explicit package_base argument or in the root's project
+// section. Both sides are matched by repository identity (the same matching the
+// application resolver uses): folder name, package name or repository root,
+// with project keys resolved relative to the root repository.
+func hasPackageBase(svc MCPServices, scope string, explicit map[string]string, project *domain.ProjectConfig, rootPath, selector string) bool {
+	repo := resolveRepo(svc, scope, selector)
+	if _, ok := explicit[strings.TrimSpace(selector)]; ok {
 		return true
 	}
-	_, ok := packageBase[filepath.Base(filepath.Clean(sel))]
-	return ok
+	if _, ok := domain.LookupPackageBase(explicit, repo); ok {
+		return true
+	}
+	if project != nil {
+		_, ok := domain.LookupPackageBase(project.ResolvedPackageBase(rootPath), repo)
+		return ok
+	}
+	return false
 }
 
 // allPathSelectors reports whether every selector is a path (so no discovery

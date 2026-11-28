@@ -644,8 +644,7 @@ func writeWorkspace(path string, folders []string) error {
 
 // looksLikePath tells a path selector (./x, ../x, /x, ~/x, a/b) from a repo name.
 func looksLikePath(selector string) bool {
-	sel := strings.TrimSpace(selector)
-	return strings.HasPrefix(sel, "~") || strings.HasPrefix(sel, ".") || strings.ContainsRune(sel, filepath.Separator)
+	return domain.LooksLikePath(selector)
 }
 
 // resolvePathSelector expands "~" and makes the path absolute (relative paths

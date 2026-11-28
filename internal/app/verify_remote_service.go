@@ -259,7 +259,7 @@ func within(path, dir string) bool {
 // fresh checkout.
 func (s *VerifyRemoteService) copyTree(ctx context.Context, src, dst string) error {
 	statusPort, _ := s.git.(WorktreeStatusPort)
-	return filepath.WalkDir(src, func(path string, d fs.DirEntry, walkErr error) error {
+	if err := filepath.WalkDir(src, func(path string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
@@ -317,7 +317,44 @@ func (s *VerifyRemoteService) copyTree(ctx context.Context, src, dst string) err
 			return os.WriteFile(target, []byte(content), info.Mode().Perm())
 		}
 		return copyFile(path, target)
-	})
+	}); err != nil {
+		return err
+	}
+	return restoreMissingLockfiles(statusPort, src, dst)
+}
+
+// restoreMissingLockfiles writes into the copy every pubspec.lock committed at
+// HEAD that the walk never saw because it is absent from the working tree: a
+// fresh CI checkout has it. Only the copy is written; a lockfile whose folder
+// is not part of the copy (build, .dart_tool) is left out.
+func restoreMissingLockfiles(statusPort WorktreeStatusPort, src, dst string) error {
+	if statusPort == nil {
+		return nil
+	}
+	committed, err := statusPort.HeadFilesNamed(src, "pubspec.lock")
+	if err != nil {
+		return nil
+	}
+	for _, rel := range committed {
+		target := filepath.Join(dst, filepath.FromSlash(rel))
+		if _, err := os.Lstat(target); err == nil {
+			continue
+		}
+		if _, err := os.Lstat(filepath.Join(src, filepath.FromSlash(rel))); err == nil {
+			continue // present locally: the walk already decided about it
+		}
+		if st, err := os.Stat(filepath.Dir(target)); err != nil || !st.IsDir() {
+			continue
+		}
+		content, found, err := statusPort.HeadFile(src, rel)
+		if err != nil || !found {
+			continue
+		}
+		if err := os.WriteFile(target, []byte(content), 0o644); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // pathDependencyWarnings reports the path dependencies of the copy's pubspec

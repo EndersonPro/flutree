@@ -690,3 +690,50 @@ func containsAny(values []any, want string) bool {
 	}
 	return false
 }
+
+// A package may be passed to the MCP create tools by absolute path while the
+// project stores its package_base under a project-relative key, a folder name or
+// an absolute path: every spelling names the same repository.
+func TestProjectConfigMCPPackageBaseMatchesEverySelectorForm(t *testing.T) {
+	for label, key := range map[string]string{
+		"project-relative": "../core-pkg",
+		"folder name":      "core-pkg",
+		"absolute":         "", // filled in per scope
+	} {
+		t.Run(label, func(t *testing.T) {
+			ps := newProjectScope(t)
+			abs := filepath.Join(ps.scope, "core-pkg")
+			if key == "" {
+				key = abs
+			}
+			ps.set(t, "base_branch", "main")
+			ps.set(t, "package_base."+key, "develop")
+			env := testEnv(ps.home)
+			plan := toolJSON(t, ps.root, env, "plan_create", map[string]any{
+				"name": "ws-" + strings.ReplaceAll(label, " ", "-"), "root_repo": ps.root, "packages": []string{abs},
+			})
+			pkgs := asSlice(t, plan["packages"])
+			if len(pkgs) != 1 || asMap(t, pkgs[0])["base_branch"] != "develop" {
+				t.Errorf("packages = %v, want core-pkg from develop", plan["packages"])
+			}
+		})
+	}
+}
+
+// An explicit empty copy_root_files overrides the project's list; omitting the
+// argument keeps using the project value.
+func TestProjectConfigMCPEmptyCopyRootFilesOverridesTheProject(t *testing.T) {
+	ps := newProjectScope(t, kv{"base_branch", "main"}, kv{"copy_root_files", "extra.txt"})
+	env := testEnv(ps.home)
+	omitted := toolJSON(t, ps.root, env, "plan_create", map[string]any{"name": "ws-keep", "root_repo": "root-app", "scope": ps.scope})
+	if got := asSlice(t, omitted["copy_root_files"]); !containsAny(got, "extra.txt") {
+		t.Errorf("omitted copy_root_files must keep the project value, got %v", got)
+	}
+	empty := toolJSON(t, ps.root, env, "plan_create", map[string]any{"name": "ws-empty", "root_repo": "root-app", "scope": ps.scope, "copy_root_files": []string{}})
+	if got := asSlice(t, empty["copy_root_files"]); containsAny(got, "extra.txt") {
+		t.Errorf("an explicit empty copy_root_files must drop the project value, got %v", got)
+	}
+	if asMap(t, empty["config_sources"])["copy_root_files"] != "flag" {
+		t.Errorf("config_sources = %v, want flag for copy_root_files", empty["config_sources"])
+	}
+}

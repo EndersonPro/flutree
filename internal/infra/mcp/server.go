@@ -209,7 +209,7 @@ func buildCreateWorktreeTool() mcplib.Tool {
 		mcplib.WithBoolean("yes", mcplib.Description("Auto-confirm prompts (default true).")),
 		mcplib.WithBoolean("reuse_existing_branch", mcplib.Description("Reuse a branch if it already exists.")),
 		mcplib.WithBoolean("generate_workspace", mcplib.Description("Generate a Flutter workspace file.")),
-		mcplib.WithArray("copy_root_files", mcplib.Description("Root files to copy into the worktree.")),
+		mcplib.WithArray("copy_root_files", mcplib.Description("Root files to copy into the worktree. Pass [] to drop the project config's copy_root_files; omit it to use them.")),
 	)
 }
 
@@ -224,7 +224,7 @@ func buildAddRepoTool() mcplib.Tool {
 		mcplib.WithObject("package_base", mcplib.Description("Per-package base branch overrides.")),
 		mcplib.WithString("sync_policy", mcplib.Description("Sync policy: auto|always|never (default auto). When it syncs, the local base branch may also be fast-forwarded when safe, per sync.update_local_base; see local_base_updates in the result.")),
 		mcplib.WithBoolean("reuse_existing_branch", mcplib.Description("Reuse existing branches.")),
-		mcplib.WithArray("copy_root_files", mcplib.Description("Root files to copy.")),
+		mcplib.WithArray("copy_root_files", mcplib.Description("Root files to copy. Pass [] to drop the project config's copy_root_files; omit it to use them.")),
 	)
 }
 

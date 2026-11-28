@@ -76,6 +76,7 @@ func makeCreateWorktreeHandler(svc MCPServices) toolHandler {
 			}
 
 			reuseExistingBranch := req.GetBool("reuse_existing_branch", false)
+			_, rootFilesGiven := req.GetArguments()["copy_root_files"]
 			input := domain.CreateInput{
 				Name:              name,
 				RootSelector:      rootRepo,
@@ -87,6 +88,7 @@ func makeCreateWorktreeHandler(svc MCPServices) toolHandler {
 				PackageBaseBranch: getStringMap(req, "package_base_branches"),
 				GenerateWorkspace: req.GetBool("generate_workspace", false),
 				RootFiles:         req.GetStringSlice("copy_root_files", nil),
+				RootFilesGiven:    rootFilesGiven,
 				Yes:               req.GetBool("yes", true),
 				NonInteractive:    true,
 			}
@@ -115,6 +117,7 @@ func makeCreateWorktreeHandler(svc MCPServices) toolHandler {
 func makeAddRepoHandler(svc MCPServices) toolHandler {
 	return func(ctx context.Context, req mcplib.CallToolRequest) (*mcplib.CallToolResult, error) {
 		return withPanicRecovery(func() (*mcpCallToolResult, error) {
+			_, rootFilesGiven := req.GetArguments()["copy_root_files"]
 			input := domain.AddRepoInput{
 				WorkspaceName:       req.GetString("workspace_name", ""),
 				RepoSelectors:       req.GetStringSlice("repos", nil),
@@ -124,6 +127,7 @@ func makeAddRepoHandler(svc MCPServices) toolHandler {
 				SyncPolicy:          domain.AddRepoSyncPolicy(req.GetString("sync_policy", string(domain.AddRepoSyncAuto))),
 				ReuseExistingBranch: req.GetBool("reuse_existing_branch", false),
 				RootFiles:           req.GetStringSlice("copy_root_files", nil),
+				RootFilesGiven:      rootFilesGiven,
 				NonInteractive:      true,
 
 				ConfirmLocalBaseUpdate: localBaseConfirmer(ctx),

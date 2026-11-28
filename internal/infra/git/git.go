@@ -354,6 +354,26 @@ func (g *Gateway) HeadFile(path, file string) (content string, found bool, err e
 	return "", false, runErr
 }
 
+// HeadFilesNamed lists the files named base committed at HEAD (git ls-tree),
+// independent of the working tree. A repository without commits has none.
+func (g *Gateway) HeadFilesNamed(path, base string) ([]string, error) {
+	out, code, runErr := g.runExit(path, "ls-tree", "-r", "--name-only", "HEAD")
+	if code > 0 {
+		return nil, nil
+	}
+	if code != 0 {
+		return nil, runErr
+	}
+	var files []string
+	for _, line := range strings.Split(out, "\n") {
+		line = strings.TrimSpace(line)
+		if line != "" && (line == base || strings.HasSuffix(line, "/"+base)) {
+			files = append(files, line)
+		}
+	}
+	return files, nil
+}
+
 // RestoreFile puts a tracked file back to its HEAD content (git checkout -- file).
 func (g *Gateway) RestoreFile(path, file string) error {
 	_, err := g.run(path, "checkout", "--", file)
