@@ -199,6 +199,9 @@ type ClientCheck struct {
 	// example a Homebrew Cellar path) that an upgrade deletes.
 	Versioned bool   `json:"versioned"`
 	Message   string `json:"message,omitempty"`
+	// Unreadable is true when the config file exists but could not be read
+	// (for example malformed JSON), so flutree cannot tell what it holds.
+	Unreadable bool `json:"unreadable,omitempty"`
 }
 
 // Diagnose inspects each targeted client without writing anything.
@@ -233,6 +236,7 @@ func (inst *Installer) Diagnose(opts Options) ([]ClientCheck, error) {
 		switch {
 		case err != nil:
 			chk.Message = err.Error()
+			chk.Unreadable = detected
 		case found:
 			chk.EntryPresent, chk.Command = true, cmd
 			chk.CommandOK = commandExecutable(cmd)

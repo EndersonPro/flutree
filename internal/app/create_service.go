@@ -106,6 +106,7 @@ func (s *CreateService) BuildDryPlan(input domain.CreateInput) (domain.CreateDry
 		packageSelectors = fileSelectors
 	}
 	filePackageBase := normalizeAssignmentKeys(s.git, repos, settings.PackageBase)
+	profilePackageBase := normalizeAssignmentKeys(s.git, repos, settings.ProfilePackageBase)
 
 	packages := []domain.DiscoveredFlutterRepo{}
 	if !input.NoPackage {
@@ -143,6 +144,9 @@ func (s *CreateService) BuildDryPlan(input domain.CreateInput) (domain.CreateDry
 		if !ok {
 			pkgBase, ok = lookupPackageBase(filePackageBase, pkg)
 		}
+		if !ok {
+			pkgBase, ok = lookupPackageBase(profilePackageBase, pkg)
+		}
 		if !ok && input.RequirePackageBase {
 			return domain.CreateDryPlan{}, domain.NewError(domain.CategoryInput, 2,
 				"Missing base branch for package '"+pkg.Name+"'.",
@@ -168,7 +172,7 @@ func (s *CreateService) BuildDryPlan(input domain.CreateInput) (domain.CreateDry
 	}
 	sort.Slice(packagePlans, func(i, j int) bool { return packagePlans[i].Repo.Name < packagePlans[j].Repo.Name })
 	for _, pkg := range packages {
-		markPackageBaseSource(settings.Sources, pkg, packageBase, filePackageBase)
+		markPackageBaseSource(settings.Sources, pkg, packageBase, filePackageBase, profileBases{name: settings.Profile, bases: profilePackageBase})
 	}
 
 	// Fail before any side effect when a package base branch is missing.
@@ -220,6 +224,7 @@ func (s *CreateService) BuildDryPlan(input domain.CreateInput) (domain.CreateDry
 		WorkspaceFolders: workspaceFolders,
 		ConfigFile:       settings.ConfigFile(),
 		ConfigSources:    settings.Sources,
+		Profile:          settings.Profile,
 		SDKManager:       settings.SDKManager,
 		UpdateLocalBase:  settings.UpdateLocalBase,
 	}, nil
@@ -402,6 +407,7 @@ func (s *CreateService) Apply(plan domain.CreateDryPlan, options domain.CreateAp
 		PostCreateDirty:  postCreateDirty(s.git, targets),
 		LocalBaseUpdates: localBase,
 		ConfigSources:    plan.ConfigSources,
+		Profile:          plan.Profile,
 	}, nil
 }
 

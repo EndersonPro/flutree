@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 )
@@ -23,7 +24,12 @@ func commandExecutable(cmd string) bool {
 		return err == nil
 	}
 	info, err := os.Stat(cmd)
-	return err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o111 != 0
+	if err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	// Windows has no execute bit: Go reports 0666/0444 for every file, so an
+	// existing regular file is the best evidence available there.
+	return runtime.GOOS == "windows" || info.Mode().Perm()&0o111 != 0
 }
 
 // BinaryWarning returns a warning when the binary lives in a temporary

@@ -389,7 +389,10 @@ func TestPruneStaleDaysFlagAndConfigKey(t *testing.T) {
 	for _, bad := range []string{"0", "-3", "abc", "1.5"} {
 		runE2E(t, t.TempDir(), env, "config", "set", "cleanup.stale_days", bad).requireCode(t, 2)
 	}
-	runE2E(t, t.TempDir(), env, "prune", "--stale-days", "0").requireCode(t, 2)
+	// The config key still needs a positive value, but the flag accepts 0 since G2
+	// ("everything is stale"); only a negative flag value is rejected.
+	runE2E(t, t.TempDir(), env, "prune", "--stale-days", "0").requireCode(t, 0)
+	runE2E(t, t.TempDir(), env, "prune", "--stale-days", "-3").requireCode(t, 2)
 	if !exists(old.wt) {
 		t.Error("no stale-days test may remove a workspace without --yes")
 	}

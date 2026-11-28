@@ -24,6 +24,9 @@ Supported keys:
                        (default auto: fvm when the repo pins a version, else puro)
   cleanup.stale_days   Age in days after which a workspace is stale, for list and prune
                        (positive whole number, default 60)
+  profile.source       File path or https URL that 'flutree profile sync' refreshes the team
+                       profile from (the FLUTREE_PROFILE_SOURCE variable wins; never fetched
+                       automatically)
   sync.update_local_base
                        After a sync with origin (create with sync, add-repo --sync-policy,
                        MCP sync_with_remote), fast-forward the local base branch when that is
@@ -40,7 +43,10 @@ Per-project keys (--project <root>; stored in this local config, never in the re
   branch_template      Branch name template with the {name} placeholder, e.g. feature/{name}
   copy_root_files      Extra root file patterns to copy (comma-separated)
 
-Precedence: CLI flags > project section > global config > defaults.`,
+Precedence: CLI flags > project section > matching team profile > global config > defaults.
+'flutree config show --project <root> --origin' prints every effective value with its source:
+flag, project (the user's section), profile:<name> (see 'flutree profile'), global or default.
+Team profiles ('flutree profile') are matched to the root repository by its origin URL.`,
 		Example: `  flutree config set scope.root <path>
   flutree config get scope.root
   flutree config set workspace.generate false
@@ -52,13 +58,14 @@ Precedence: CLI flags > project section > global config > defaults.`,
   flutree config set --project ~/code/my-app package_base.core develop
   flutree config get sdk.manager --project <root>   # value and which layer decided it
   flutree config unset --project ~/code/my-app package_base.core
-  flutree config list --project ~/code/my-app --json`,
+  flutree config list --project ~/code/my-app --json
+  flutree config show --project ~/code/my-app --origin`,
 		Args: noUnknownSubcommand,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return cmd.Help()
 		},
 	}
-	cmd.AddCommand(newConfigSetCmd(), newConfigGetCmd(), newConfigUnsetCmd(), newConfigListCmd())
+	cmd.AddCommand(newConfigSetCmd(), newConfigGetCmd(), newConfigUnsetCmd(), newConfigListCmd(), newConfigShowCmd())
 	return cmd
 }
 
@@ -229,7 +236,7 @@ copy_root_files.`,
 				return domain.NewError(domain.CategoryInput, 2, "Invalid --project path.", "Pass the root repository with --project <root>.", nil)
 			}
 			root := domain.CanonicalProjectRoot(project)
-			value, source, err := app.NewConfigResolver(infraConfig.NewProjectLoader(infraConfig.NewDefault()), configService).Get(args[0], root)
+			value, source, err := app.NewConfigResolver(newProjectLoader(infraConfig.NewDefault()), configService).Get(args[0], root)
 			if err != nil {
 				return err
 			}
@@ -261,4 +268,57 @@ func printConfigValue(cmd *cobra.Command, key, value string) error {
 	}
 	fmt.Fprintln(cmd.OutOrStdout(), value)
 	return nil
+}
+
+func newConfigShowCmd() *cobra.Command {
+	var project string
+	var origin bool
+	cmd := &cobra.Command{
+		Use:   "show",
+		Short: "Show every effective configuration value, optionally with the layer that decided it",
+		Long: `Shows every effective value. Without --project it shows the global keys. With --project <root>
+the project section of the local config and the team profile that matches the root repository take
+part (precedence: project section > profile > global config > default).
+
+--origin adds the source of each value: project (the user's own section, config set --project),
+profile:<name> (a team profile, see 'flutree profile'), global (config set) or default. The "user"
+layer is project and global. CLI flags are not part of a show, so flag never appears here.
+--json always includes the source and prints the flutree.config_show/v1 document, including the
+applied profile.`,
+		Example: `  flutree config show
+  flutree config show --project ~/code/my-app --origin
+  flutree config show --project ~/code/my-app --json`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if cmd.Flags().Changed("project") && strings.TrimSpace(project) == "" {
+				return domain.NewError(domain.CategoryInput, 2, "Invalid --project path.", "Pass the root repository with --project <root>.", nil)
+			}
+			repo := infraConfig.NewDefault()
+			service := app.NewConfigService(repo)
+			resolver := app.NewConfigResolver(newProjectLoader(repo), service)
+			result, err := app.NewProjectConfigService(service, resolver).Show(project)
+			if err != nil {
+				return err
+			}
+			out := cmd.OutOrStdout()
+			if jsonOutput(cmd) {
+				printJSON(out, result)
+				return nil
+			}
+			if result.Profile != "" {
+				fmt.Fprintf(out, "# profile applied: %s\n", result.Profile)
+			}
+			for _, e := range result.Settings {
+				if origin {
+					fmt.Fprintf(out, "%s=%s (%s)\n", e.Key, e.Value, e.Source)
+				} else {
+					fmt.Fprintf(out, "%s=%s\n", e.Key, e.Value)
+				}
+			}
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&project, "project", "", "Root repository whose project section and matching profile take part")
+	cmd.Flags().BoolVar(&origin, "origin", false, "Print the source of every value")
+	return cmd
 }

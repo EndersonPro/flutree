@@ -195,9 +195,10 @@ func (s *AddRepoService) Run(input domain.AddRepoInput) (domain.AddRepoResult, e
 		}
 	}
 	filePackageBase := normalizeAssignmentKeys(s.git, selectedRepos, settings.PackageBase)
+	profilePackageBase := normalizeAssignmentKeys(s.git, selectedRepos, settings.ProfilePackageBase)
 	input.PackageBaseBranch = normalizeAssignmentKeys(s.git, selectedRepos, input.PackageBaseBranch)
 	for _, repo := range selectedRepos {
-		markPackageBaseSource(settings.Sources, repo, input.PackageBaseBranch, filePackageBase)
+		markPackageBaseSource(settings.Sources, repo, input.PackageBaseBranch, filePackageBase, profileBases{name: settings.Profile, bases: profilePackageBase})
 	}
 	input.PackageBranchSource = normalizeAssignmentKeys(s.git, selectedRepos, input.PackageBranchSource)
 
@@ -205,7 +206,7 @@ func (s *AddRepoService) Run(input domain.AddRepoInput) (domain.AddRepoResult, e
 	newPlans := []domain.PlannedWorktree{}
 	hasExplicitPackageBase := len(input.PackageBaseBranch) > 0
 	for _, repo := range selectedRepos {
-		branch, base, resolveErr := s.resolvePackageBranching(input, repo, rootBranch, hasExplicitPackageBase, filePackageBase)
+		branch, base, resolveErr := s.resolvePackageBranching(input, repo, rootBranch, hasExplicitPackageBase, filePackageBase, profilePackageBase)
 		if resolveErr != nil {
 			return domain.AddRepoResult{}, resolveErr
 		}
@@ -379,6 +380,7 @@ func (s *AddRepoService) Run(input domain.AddRepoInput) (domain.AddRepoResult, e
 		PostCreateDirty:  postCreateDirty(s.git, targets),
 		LocalBaseUpdates: localBase,
 		ConfigSources:    settings.Sources,
+		Profile:          settings.Profile,
 	}, nil
 }
 
@@ -481,7 +483,7 @@ func (s *AddRepoService) resolveSyncPolicy(input domain.AddRepoInput) (bool, err
 	}
 }
 
-func (s *AddRepoService) resolvePackageBranching(input domain.AddRepoInput, repo domain.DiscoveredFlutterRepo, rootBranch string, hasExplicitPackageBase bool, filePackageBase map[string]string) (string, string, error) {
+func (s *AddRepoService) resolvePackageBranching(input domain.AddRepoInput, repo domain.DiscoveredFlutterRepo, rootBranch string, hasExplicitPackageBase bool, filePackageBase map[string]string, profilePackageBase ...map[string]string) (string, string, error) {
 	branch := strings.TrimSpace(input.PackageBranchSource[repo.Name])
 	if branch == "" {
 		branch = strings.TrimSpace(input.PackageBranchSource[repo.RepoRoot])
@@ -506,6 +508,10 @@ func (s *AddRepoService) resolvePackageBranching(input domain.AddRepoInput, repo
 		// An explicit value wins; then the project's package_base.
 		if fromFile, ok := lookupPackageBase(filePackageBase, repo); ok {
 			base = strings.TrimSpace(fromFile)
+		} else if len(profilePackageBase) > 0 {
+			if fromProfile, ok := lookupPackageBase(profilePackageBase[0], repo); ok {
+				base = strings.TrimSpace(fromProfile)
+			}
 		}
 	}
 	if base == "" {

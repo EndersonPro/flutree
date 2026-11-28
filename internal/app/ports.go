@@ -59,6 +59,23 @@ type GitPort interface {
 	RevParseGitDir(path string) error
 }
 
+// LinkRemoteGitPort is the git capability behind link-remote.
+type LinkRemoteGitPort interface {
+	// CurrentBranch returns the branch checked out in the worktree ("" when
+	// HEAD is detached): the real branch name, never a derived one.
+	CurrentBranch(repoRoot string) (string, error)
+	// OriginURL returns the URL of the origin remote.
+	OriginURL(repoRoot string) (string, error)
+	// RemoteHeadExists asks origin with `git ls-remote --heads` whether the
+	// branch exists, without fetching. An unreachable origin is a typed fetch
+	// error (domain.ErrFetchFailed).
+	RemoteHeadExists(repoRoot, branch string) (bool, error)
+	// TracksFile reports whether file (relative to the worktree root) is tracked.
+	TracksFile(worktreePath, file string) (bool, error)
+	// EnsureLocalExclude adds pattern to the repository's local ignore file.
+	EnsureLocalExclude(worktreePath, pattern string) error
+}
+
 // WorktreeStatusPort is the optional git capability behind the SDK file
 // restore and the post-create check. A git adapter without it simply skips both.
 type WorktreeStatusPort interface {
@@ -85,6 +102,13 @@ type LocalBasePort interface {
 	// out, else with `git fetch origin <base>:<base>`. Never rebases, resets
 	// or forces.
 	FastForwardLocalBase(repoRoot, base, checkoutPath string) error
+}
+
+// WorktreePrunePort is the optional git capability behind
+// `doctor --fix --prune-worktrees`.
+type WorktreePrunePort interface {
+	// PruneWorktrees prunes the worktree metadata whose folder is gone in repoRoot.
+	PruneWorktrees(repoRoot string) error
 }
 
 // SDKStatePort is the optional SDK capability behind "skipped: already pinned".

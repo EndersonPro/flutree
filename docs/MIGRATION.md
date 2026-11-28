@@ -10,9 +10,39 @@ Each item states what changed, who is affected and what to do.
 
 ## Next release (unreleased)
 
+### Deprecated
+
+None. Every release lists its deprecations here (see "Release cadence for
+breaking changes" in `CONTRIBUTING.md`).
+
 No flag, command, JSON field or MCP argument was removed or renamed. The items
 below change what existing commands report or do, so scripts that depended on the
 old behavior may notice.
+
+### `prune`, `complete` and `doctor` clean up more consistently
+
+- **What changed:** (1) `prune --stale-days 0` is accepted and means "everything is
+  stale"; it used to be rejected with exit code `2` (a negative value still is).
+  (2) `prune` and `complete` remove an entry whose folders are gone whatever its
+  folder layout, like `doctor --fix`; before, a legacy entry not at
+  `<container>/root/<repo>` failed with "Cannot determine worktree container for
+  root completion". A legacy layout whose folder still exists is still refused.
+  (3) A record without `base_branch` is no longer skipped by `doctor` and `prune`:
+  its base is inferred (configured default base, `origin/HEAD`, closest of
+  `develop`, `main`, `master`; `base_inferred: true` marks it), and squash or
+  rebase merges (and branches deleted on origin whose pull request `gh` reports
+  as merged) now count as merged. (4) `prune --json` gains `unregistered`,
+  `summary.unregistered` and per-worktree `base_branch`, `base_inferred`,
+  `base_source`, `merge_method`, `warning`; `doctor --json` items gain `kind`,
+  `base_branch`, `base_inferred`, `merge_method`. Orphan folders are now listed
+  by `prune` too, classified; nothing is removed without `prune
+  --include-unregistered`.
+- **Who is affected:** scripts that relied on `--stale-days 0` failing, on the
+  "Cannot determine worktree container" error, or on `doctor` skipping
+  worktrees without a recorded base; and anything that treats a not-yet-ancestor
+  branch as unmerged (a squash-merged workspace is now a safe `prune` candidate).
+- **What to do:** nothing for most users. Pass `--base <branch>` to force a base,
+  and review the report before `--yes`: more workspaces can be candidates.
 
 ### Statuses are verified, and `broken` exists
 
@@ -94,6 +124,52 @@ old behavior may notice.
 - **What changed:** the new `verify-remote` runs `pub get`/`analyze` with `GIT_TERMINAL_PROMPT=0`, so a git dependency that needs credentials fails instead of waiting. When you have no ssh selection of your own it also sets `GIT_SSH_COMMAND="ssh -o BatchMode=yes"`; an ssh `GIT_SSH_COMMAND` you set gains `-o BatchMode=yes`, and `GIT_SSH` or `core.sshCommand` (keys, ports, wrappers, plink) are left untouched.
 - **Who is affected:** anyone whose git dependencies need an interactive passphrase or host-key confirmation.
 - **What to do:** load the key in an ssh agent (or use a credential helper) before running `verify-remote`, so it can authenticate without prompting.
+
+### `pubspec.yaml` can now be edited, only by the opt-in `link-remote`
+
+- **What changed:** until now flutree never edited a `pubspec.yaml` ("`pubspec.yaml` is never edited"
+  appeared in the docs and the MCP instructions). The new `flutree link-remote <workspace>` (MCP
+  `link_remote`) writes temporary git overrides, pointing at the ticket branches of the sibling
+  repositories, into `dependency_overrides` of every repository of the workspace so CI can resolve
+  them. Everything it writes sits between `# flutree:managed-begin <workspace>` and
+  `# flutree:managed-end`; `flutree unlink-remote` (MCP `unlink_remote`) removes it and restores
+  the file byte for byte. `create`, `add-repo` and every other command still never touch
+  `pubspec.yaml`, and nothing changes unless you run `link-remote`. `status --json` gains
+  `linked` and `linked_files`; `doctor` adds a `linked_overrides` check only when a workspace is
+  linked. New commands `unlink-remote` and `check-unlinked` and the MCP tools `link_remote`,
+  `unlink_remote` and `check_unlinked` (23 tools in total).
+- **Who is affected:** anyone who relies on flutree leaving `pubspec.yaml` untouched (for example a
+  hook that fails on a modified `pubspec.yaml`), and MCP clients that allow-list tools by name.
+  Nothing existing was removed or renamed.
+- **What to do:** nothing, unless you adopt `link-remote`. If you do, guard the merge with
+  `flutree check-unlinked` in CI or a global git hook (snippets in `docs/usage.md`); flutree never
+  installs hooks or files in your repositories. Clients that pin a list of allowed tools need
+  `link_remote`, `unlink_remote` and `check_unlinked` added.
+
+### Team profiles (new `profile` command, `config show`, `profile` fields)
+
+- **What changed:** all additive. New command `flutree profile list|show|export|import|sync|remove`
+  and `flutree config show [--project <root>] [--origin]`; new config key `profile.source` and
+  environment variable `FLUTREE_PROFILE_SOURCE`; a new `profiles` section of the local config
+  (omitted until you import one); seven new MCP tools (`list_profiles`, `get_profile`,
+  `import_profile`, `export_profile`, `sync_profile`, `remove_profile`, `show_config`; 30 tools in
+  total). When the root repository's origin matches a profile, `create`, `add-repo` and
+  `link-remote` use it between your own project section and the global config, and report it:
+  `profile` in `create`, `add-repo` and `link-remote` `--json` and in the MCP `plan_create` plan
+  and results (`link-remote` also `profile_defaults`), `profile:<name>` as a new value of the
+  `config_sources` entries and of `config get --project`'s source, `stale_profile` on `prune`
+  candidates. `prune` takes the profile's `cleanup.stale_days` for that root's workspaces when
+  `--stale-days` is not given. `link-remote` uses the profile's hub and `link_remote` defaults for
+  what you do not pass. The "team profiles will name the hub" notes are now true.
+- **Who is affected:** only people who import a profile. Without one nothing changes: no new JSON
+  field is printed, no value changes. Consumers that switch on `config_sources` values should
+  accept `profile:<name>` (the existing `flag`, `project`, `global` and `default` are unchanged;
+  `project` and `global` are the "user" layer). MCP clients that allow-list tools by name need the
+  seven new tools added.
+- **What to do:** nothing, unless you adopt profiles. A profile never lives in a product
+  repository: share the exported file (`flutree profile export`) in a wiki, gist or tooling
+  repository and import it with `flutree profile import <file|https-url>`. flutree never fetches
+  automatically, accepts only `https://` URLs and shows the diff before changing anything.
 
 ## 2.0.0
 

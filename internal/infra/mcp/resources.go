@@ -22,7 +22,7 @@ const (
 )
 
 // configKeys are the keys exposed by flutree://config.
-var configKeys = []string{"scope.root", "workspace.generate", "sdk.manager", "cleanup.stale_days", "sync.update_local_base"}
+var configKeys = []string{"scope.root", "workspace.generate", "sdk.manager", "cleanup.stale_days", "sync.update_local_base", "profile.source"}
 
 // registerResources adds the read-only resources agents use to learn the model
 // and to look at the current state without calling a tool.
@@ -54,7 +54,7 @@ func registerResources(s *mcpserver.MCPServer, svc MCPServices) {
 
 	s.AddResourceTemplate(
 		mcplib.NewResourceTemplate(workspaceURITemplate, "flutree workspace",
-			mcplib.WithTemplateDescription("State of one workspace by name: branch, status with reason when broken, root and package worktrees (name, path, repo_root, branch, status, reason, exists, dirty), base_branch with ahead/behind counts when known (else ahead_behind_note; compared_to, local_base_behind and base_warning when origin/<base> exists), the parsed pubspec_overrides.yaml entries and the .code-workspace file path. Same data as the workspace_status tool."),
+			mcplib.WithTemplateDescription("State of one workspace by name: branch, status with reason when broken, root and package worktrees (name, path, repo_root, branch, status, reason, exists, dirty), base_branch with ahead/behind counts when known (else ahead_behind_note; compared_to, local_base_behind and base_warning when origin/<base> exists), the parsed pubspec_overrides.yaml entries, whether it is linked (linked, linked_files: pubspec.yaml files holding a link_remote block) and the .code-workspace file path. Same data as the workspace_status tool."),
 			mcplib.WithTemplateMIMEType("application/json")),
 		func(_ context.Context, req mcplib.ReadResourceRequest) ([]mcplib.ResourceContents, error) {
 			name, err := url.PathUnescape(strings.TrimPrefix(req.Params.URI, workspaceURIPrefix))
@@ -71,7 +71,7 @@ func registerResources(s *mcpserver.MCPServer, svc MCPServices) {
 
 	s.AddResource(
 		mcplib.NewResource(configURI, "flutree config",
-			mcplib.WithResourceDescription("Effective flutree configuration as JSON: scope.root (empty when unset), workspace.generate (true by default), sdk.manager (auto by default) cleanup.stale_days (60 by default) and sync.update_local_base (ask by default)."),
+			mcplib.WithResourceDescription("Effective flutree configuration as JSON: scope.root (empty when unset), workspace.generate (true by default), sdk.manager (auto by default) cleanup.stale_days (60 by default) sync.update_local_base (ask by default) and profile.source (empty when unset: the file or https URL sync_profile reads). This is the global view; show_config(project) adds the project section and the matching team profile with the source of every value."),
 			mcplib.WithMIMEType("application/json")),
 		func(_ context.Context, req mcplib.ReadResourceRequest) ([]mcplib.ResourceContents, error) {
 			values := make(map[string]string, len(configKeys))

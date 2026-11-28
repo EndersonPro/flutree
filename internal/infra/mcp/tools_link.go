@@ -1,0 +1,227 @@
+package mcp
+
+import (
+	"context"
+	"fmt"
+	"sort"
+	"strings"
+
+	mcplib "github.com/mark3labs/mcp-go/mcp"
+
+	"github.com/EndersonPro/flutree/internal/domain"
+)
+
+// linkRemoteRunner serves link_remote, unlink_remote and check_unlinked: the
+// opt-in edit of pubspec.yaml with a managed block of git overrides, its removal
+// and the read-only check that no block is left.
+type linkRemoteRunner interface {
+	Run(input domain.LinkRemoteInput) (domain.LinkRemoteResult, error)
+	Unlink(input domain.UnlinkRemoteInput) (domain.UnlinkRemoteResult, error)
+	CheckUnlinked(path string) (domain.CheckUnlinkedResult, error)
+}
+
+// linkedStatusNote and linkedDoctorNote extend the descriptions of two existing
+// tools with what the opt-in link_remote adds to their results.
+const (
+	linkedStatusNote = "The result also has linked (true when a pubspec.yaml of the workspace holds a flutree managed block written by link_remote) and linked_files (those pubspec.yaml paths); when linked is true tell the user the pubspec.yaml changes are temporary and that unlink_remote removes them before merging."
+	linkedDoctorNote = "When a workspace is linked by link_remote, an extra check linked_overrides (status warn) lists it with the unlink_remote command; the check is absent when nothing is linked."
+)
+
+// withDescriptionSuffix returns tool with extra text appended to its description.
+func withDescriptionSuffix(tool mcplib.Tool, suffix string) mcplib.Tool {
+	tool.Description += " " + suffix
+	return tool
+}
+
+func buildLinkRemoteTool() mcplib.Tool {
+	return mcplib.NewTool("link_remote",
+		mcplib.WithDescription("OPT-IN, EDITS pubspec.yaml FILES (the only tool that does): write temporary git overrides into the pubspec.yaml of every repository of a workspace (root and packages) so CI, which never sees pubspec_overrides.yaml, resolves the sibling packages from the ticket branches. Use it only when the user asks for it (typically a ticket that spans several repositories and has a PR in CI). For every repository it writes, into dependency_overrides, a git override for every OTHER workspace package it depends on, directly or transitively (through git/path dependencies and through a hub): git:{url: origin URL of that package's repository, ref: the branch actually checked out in that worktree (never assumed, case can differ per repository), path: subfolder when the package is not at the repository root}. Everything sits between '# flutree:managed-begin <workspace>' and '# flutree:managed-end' with the note 'Temporary: remove before merging into <base>'; comments, order and every other entry stay byte-identical, and unlink_remote restores the file byte for byte. pubspec_overrides.yaml (root and packages) is regenerated so a local pub get keeps resolving to the worktrees. It looks every referenced branch up on origin with git ls-remote --heads (network; an unreachable origin is a git error whose message says 'fetch failed'). It NEVER commits or pushes. HOW TO USE: 1) call with dry_run=true: it writes nothing and returns the plan. 2) Show it to the user, including push_order (leaf packages first, root last) and tracked_lockfiles (repositories that track pubspec.lock: it must be refreshed against the remote refs by running pub get in a clean checkout of the pushed branch, without pubspec_overrides.yaml; verify_remote only checks the root in a temporary copy and never changes pubspec.lock). 3) If the result lists conflicts (a manual override of the same package outside the block) ask the user: take-over (flutree replaces it while linked and gives it back on unlink), keep (leave the manual entry, nothing linked for that package) or abort; pass the answer as on_conflict. If unpushed is not empty (a branch is not on origin) ask the user: continue (link anyway; CI cannot resolve it until it is pushed) or abort; pass it as on_unpushed. Without an answer the tool returns needs_user_input with those questions and changes nothing. 4) Apply with the same arguments, confirm=true (after the user approved) and the answers; a client that can elicit asks the user itself. Returns {schema:\"flutree.link_remote/v1\", workspace, applied, dry_run, hub?, repos[{repo, role, package, pubspec, branch, base, status: linked|unchanged|unlinked|planned, entries[{package, url, ref, path?, repo, took_over?}], kept?}], conflicts[{repo, package, pubspec, existing, resolution?}], branches[{repo, branch, url, on_origin}], unpushed[], push_order[{order, repo, role, branch, path}], tracked_lockfiles[], overrides[], warnings[]}. Tell the user: the pubspec.yaml changes are temporary and uncommitted, the push order, and that unlink_remote (and check_unlinked in CI) removes them before merging. via_hub=true links the hub (an aggregator package) instead of every package behind it; the hub is detected from the dependency graph, pass hub (a package name) when several candidates exist. When the root repository matches a team profile (see list_profiles) its hub, via_hub, on_conflict and on_unpushed defaults apply to whatever you do not pass: the result has profile (the profile name) and profile_defaults (the options it supplied), and a decision the profile supplies is not asked again; tell the user which profile was applied. A workspace without package repositories has nothing to link (applied=false with a warning). Fails with category precondition when the workspace is not registered, a worktree folder is missing, a manual override is aborted or a branch is not on origin and not continued."),
+		mcplib.WithString("name", mcplib.Required(), mcplib.Description("Workspace name, as shown by list_worktrees.")),
+		mcplib.WithBoolean("dry_run", mcplib.Description("Only report the plan (entries, conflicts, branches on origin, push order); writes nothing and needs no confirmation. Default false.")),
+		mcplib.WithString("on_conflict", mcplib.Description("What to do when a package already has a manual override outside the managed block: take-over | keep | abort. Ask the user; there is no default."), mcplib.Enum(domain.ConflictTakeOver, domain.ConflictKeep, domain.ConflictAbort)),
+		mcplib.WithString("on_unpushed", mcplib.Description("What to do when a referenced branch is not on origin yet: continue | abort. Ask the user; there is no default."), mcplib.Enum(domain.UnpushedContinue, domain.UnpushedAbort)),
+		mcplib.WithBoolean("via_hub", mcplib.Description("Link the hub (aggregator package) instead of every package behind it. Default false.")),
+		mcplib.WithString("hub", mcplib.Description("Package name of the hub for via_hub. Omit it to detect the hub from the dependency graph.")),
+		mcplib.WithBoolean("confirm", mcplib.Description("Set true only after the user explicitly approved editing the pubspec.yaml files listed in the plan. Required (unless dry_run) when the client cannot ask the user itself; a client that can ask still asks unless you pass it.")),
+		mcplib.WithDestructiveHintAnnotation(false),
+		mcplib.WithOpenWorldHintAnnotation(true),
+	)
+}
+
+func linkInput(req mcplib.CallToolRequest, name string) domain.LinkRemoteInput {
+	return domain.LinkRemoteInput{
+		Name:       name,
+		OnConflict: strings.TrimSpace(req.GetString("on_conflict", "")),
+		OnUnpushed: strings.TrimSpace(req.GetString("on_unpushed", "")),
+		ViaHub:     req.GetBool("via_hub", false),
+		ViaHubSet:  hasArgument(req, "via_hub"),
+		Hub:        strings.TrimSpace(req.GetString("hub", "")),
+		// A tool never prompts on its own: a missing decision comes back as
+		// needs_user_input and a service error otherwise.
+		NonInteractive: true,
+	}
+}
+
+// hasArgument reports whether the caller passed the argument at all (even false).
+func hasArgument(req mcplib.CallToolRequest, name string) bool {
+	v, ok := req.GetArguments()[name]
+	return ok && v != nil
+}
+
+func describeLink(plan domain.LinkRemoteResult) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "Write temporary git overrides into the pubspec.yaml of workspace '%s'? Nothing is committed or pushed.\n", plan.Workspace)
+	for _, repo := range plan.Repos {
+		names := make([]string, len(repo.Entries))
+		for i, e := range repo.Entries {
+			names[i] = e.Package
+		}
+		fmt.Fprintf(&b, "- %s: %s\n", repo.Pubspec, strings.Join(names, ", "))
+	}
+	if len(plan.Unpushed) > 0 {
+		fmt.Fprintf(&b, "Not on origin yet: %s.\n", strings.Join(plan.Unpushed, ", "))
+	}
+	b.WriteString("They are temporary: unlink_remote removes them before merging.")
+	return b.String()
+}
+
+func makeLinkRemoteHandler(svc MCPServices) toolHandler {
+	return func(ctx context.Context, req mcplib.CallToolRequest) (*mcplib.CallToolResult, error) {
+		return withPanicRecovery(func() (*mcpCallToolResult, error) {
+			name := strings.TrimSpace(req.GetString("name", ""))
+			if name == "" {
+				return missingArg("name", "Pass the workspace name from list_worktrees."), nil
+			}
+			input := linkInput(req, name)
+
+			plan := input
+			plan.DryRun = true
+			planned, err := svc.LinkRemote.Run(plan)
+			if err != nil {
+				return toToolError(err), nil
+			}
+			if req.GetBool("dry_run", false) {
+				return marshalStructured(planned)
+			}
+			if len(planned.Repos) == 0 {
+				return marshalStructured(planned) // nothing to link: nothing to confirm
+			}
+
+			var questions []userQuestion
+			// A value the matching team profile supplies is already decided.
+			if len(planned.Conflicts) > 0 && input.OnConflict == "" && planned.ProfileDefaults["on_conflict"] == "" {
+				var lines []string
+				for _, c := range planned.Conflicts {
+					lines = append(lines, c.Repo+": "+c.Package)
+				}
+				questions = append(questions, userQuestion{
+					Field:   "on_conflict",
+					Prompt:  "These packages already have a manual override outside the managed block (" + strings.Join(lines, "; ") + "). take-over replaces them while linked and gives them back on unlink, keep leaves them alone, abort changes nothing.",
+					Type:    "string",
+					Options: []string{domain.ConflictTakeOver, domain.ConflictKeep, domain.ConflictAbort},
+				})
+			}
+			if len(planned.Unpushed) > 0 && input.OnUnpushed == "" && planned.ProfileDefaults["on_unpushed"] == "" {
+				questions = append(questions, userQuestion{
+					Field:   "on_unpushed",
+					Prompt:  "The branch of " + strings.Join(planned.Unpushed, ", ") + " is not on origin yet, so CI cannot resolve the link until it is pushed. Continue anyway?",
+					Type:    "string",
+					Options: []string{domain.UnpushedContinue, domain.UnpushedAbort},
+				})
+			}
+			pending := map[string]any{"applied": false, "status": "confirmation_required", "plan": planned}
+			if len(questions) > 0 {
+				pending["status"] = "decision_required"
+				return needsInputResult(pending,
+					"Nothing was changed. Show the plan to the user, ask these questions and call link_remote again with the same arguments, the answers (on_conflict / on_unpushed) and confirm=true after the user approved.",
+					questions), nil
+			}
+
+			if res, ok := requiresConfirmation(ctx, req, confirmSpec{
+				Message:     describeLink(planned),
+				Pending:     pending,
+				Instruction: "Nothing was changed. link_remote edits pubspec.yaml files (temporarily, never committing). Show the plan (repos, push_order, tracked_lockfiles) to the user, and only after they explicitly say yes call link_remote again with the same arguments and confirm=true.",
+			}); !ok {
+				return res, nil
+			}
+
+			result, err := svc.LinkRemote.Run(input)
+			if err != nil {
+				return toToolError(err), nil
+			}
+			return marshalStructured(result)
+		})
+	}
+}
+
+func buildUnlinkRemoteTool() mcplib.Tool {
+	return mcplib.NewTool("unlink_remote",
+		mcplib.WithDescription("EDITS pubspec.yaml FILES: remove exactly the managed blocks ('# flutree:managed-begin <workspace>' ... '# flutree:managed-end') that link_remote wrote into the pubspec.yaml files of a workspace, give back the manual entries a take-over kept, and regenerate pubspec_overrides.yaml. If nothing else changed, every file ends up byte-identical to its content before link_remote. Use it when the user wants to merge or is done with the remote link; running it on a workspace that is not linked changes nothing (unlinked=false). pin maps a package name to a tag or ref (for example {\"core\":\"v1.4.0\"}): that package's managed override is replaced by a pinned git override OUTSIDE the block (same url and path, the given ref), for the 'merge the package, tag it, pin it' step; the pin stays in pubspec.yaml for the user to commit. Pinning a package that has no managed override fails with category input and changes nothing. It never commits. Asks the user first: a client that can elicit asks, any other client gets needs_user_input until you call again with confirm=true after asking the user. Returns {schema:\"flutree.unlink_remote/v1\", workspace, unlinked, files[{repo, pubspec, status: unlinked|unchanged, pinned?, restored?}], overrides[], warnings[]}. Fails with category precondition when the workspace is not registered."),
+		mcplib.WithString("name", mcplib.Required(), mcplib.Description("Workspace name, as shown by list_worktrees.")),
+		mcplib.WithObject("pin", mcplib.Description("Package name -> tag or ref. Replaces that package's managed override with a pinned git override outside the block. Only for packages the user says were merged and tagged.")),
+		mcplib.WithBoolean("confirm", mcplib.Description("Set true only after the user explicitly approved removing the managed blocks. Required when the client cannot ask the user itself; a client that can ask still asks unless you pass it.")),
+		mcplib.WithDestructiveHintAnnotation(false),
+	)
+}
+
+func makeUnlinkRemoteHandler(svc MCPServices) toolHandler {
+	return func(ctx context.Context, req mcplib.CallToolRequest) (*mcplib.CallToolResult, error) {
+		return withPanicRecovery(func() (*mcpCallToolResult, error) {
+			name := strings.TrimSpace(req.GetString("name", ""))
+			if name == "" {
+				return missingArg("name", "Pass the workspace name from list_worktrees."), nil
+			}
+			pin := getStringMap(req, "pin")
+			message := "Remove the flutree managed blocks from the pubspec.yaml files of workspace '" + name + "' (the files go back to what they were before link_remote)?"
+			if len(pin) > 0 {
+				var pins []string
+				for _, pkg := range sortedPinNames(pin) {
+					pins = append(pins, pkg+"="+pin[pkg])
+				}
+				message += " These packages are pinned instead: " + strings.Join(pins, ", ") + "."
+			}
+			if res, ok := requiresConfirmation(ctx, req, confirmSpec{
+				Message: message,
+				Pending: map[string]any{"unlinked": false, "status": "confirmation_required"},
+				Instruction: "Nothing was changed. unlink_remote edits pubspec.yaml files. Ask the user whether to unlink workspace '" + name +
+					"' (workspace_status shows which files are linked), and only after they explicitly say yes call unlink_remote again with the same arguments and confirm=true.",
+			}); !ok {
+				return res, nil
+			}
+			result, err := svc.LinkRemote.Unlink(domain.UnlinkRemoteInput{Name: name, Pin: pin})
+			if err != nil {
+				return toToolError(err), nil
+			}
+			return marshalStructured(result)
+		})
+	}
+}
+
+func sortedPinNames(m map[string]string) []string {
+	names := make([]string, 0, len(m))
+	for k := range m {
+		names = append(names, k)
+	}
+	sort.Strings(names)
+	return names
+}
+
+func buildCheckUnlinkedTool() mcplib.Tool {
+	return mcplib.NewTool("check_unlinked",
+		mcplib.WithDescription("READ-ONLY: look for flutree managed blocks (written by link_remote) in the pubspec.yaml files under a path and report them. It is the same check as `flutree check-unlinked`, which CI and git hooks run to stop a temporary link from being merged. Use it before the user merges or pushes to a protected branch, or to see which files of a worktree are still linked (workspace_status shows it per workspace). It only reads files, needs no registry, skips .git, .dart_tool, build and node_modules and never follows symlinks. path is a repository or worktree folder (searched recursively) or a pubspec.yaml; it defaults to the server's working directory. Returns {schema:\"flutree.check_unlinked/v1\", path, ok, checked, linked[{file, workspace, line}]}; ok=false is a normal result (show the files and tell the user to run unlink_remote with the workspace name). Fails with category input when the path does not exist."),
+		mcplib.WithString("path", mcplib.Description("Folder (searched recursively) or pubspec.yaml file to check. Default: the server's working directory.")),
+		mcplib.WithReadOnlyHintAnnotation(true), mcplib.WithDestructiveHintAnnotation(false),
+	)
+}
+
+func makeCheckUnlinkedHandler(svc MCPServices) toolHandler {
+	return func(_ context.Context, req mcplib.CallToolRequest) (*mcplib.CallToolResult, error) {
+		return withPanicRecovery(func() (*mcpCallToolResult, error) {
+			result, err := svc.LinkRemote.CheckUnlinked(strings.TrimSpace(req.GetString("path", "")))
+			if err != nil {
+				return toToolError(err), nil
+			}
+			return marshalStructured(result)
+		})
+	}
+}

@@ -74,6 +74,10 @@ Formula URL/checksum naming contract:
     - `flutree --version` matches repository `VERSION`
 6. Review `GITHUB_STEP_SUMMARY` from `release-brew` for traceability (`TAG`, `VERSION`, tarball, sha file).
 
+## After an upgrade: MCP client entries
+
+`brew upgrade` deletes the old `Cellar/<version>` directory. `flutree mcp install` writes the stable `bin/flutree` path, so entries it created survive upgrades; entries written by older versions may still point to a deleted `Cellar/<version>` path. Tell users to run `flutree mcp install --repair` (or `flutree doctor --fix`) after upgrading if an AI client no longer starts the MCP server. No formula `post_install` hook is added for this: it would write into user config files outside the formula's sandbox.
+
 ## Required permissions and secrets
 
 - `release-please` job permissions:

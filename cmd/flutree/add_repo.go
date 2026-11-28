@@ -80,7 +80,7 @@ func runAddRepo(cmd *cobra.Command, workspaceName string, opts *addRepoOptions) 
 	service := app.NewAddRepoService(&infraGit.Gateway{}, registry.NewDefault(), prompt.New()).
 		WithSDK(&infraSDK.Gateway{}, configService.SDKManager).
 		WithLocalBasePolicy(configService.UpdateLocalBase).
-		WithProjectConfig(app.NewConfigResolver(infraConfig.NewProjectLoader(configRepo), configService))
+		WithProjectConfig(app.NewConfigResolver(newProjectLoader(configRepo), configService))
 	// sync.update_local_base=ask can only be asked in a terminal run.
 	askable := ui.SupportsInteractiveWizard() && !nonInteractive
 	if ui.SupportsInteractiveWizard() && !nonInteractive && len(repos) == 0 {

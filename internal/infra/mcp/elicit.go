@@ -258,8 +258,8 @@ func elicitCreateInputs(ctx context.Context, svc MCPServices, req mcplib.CallToo
 	baseBranch := strings.TrimSpace(req.GetString("base_branch", ""))
 	_, packagesGiven := args["packages"]
 	packages := req.GetStringSlice("packages", nil)
-	fileBase := project != nil && project.BaseBranch != ""
-	filePackages := project != nil && len(project.Packages) > 0
+	fileBase := projectBase(project) != ""
+	filePackages := len(projectPackages(project)) > 0
 
 	// Form 1: root base branch and package list.
 	props := map[string]any{}
@@ -311,8 +311,8 @@ func elicitCreateInputs(ctx context.Context, svc MCPServices, req mcplib.CallToo
 	needsBase := packages
 	if !packagesGiven && filePackages {
 		// Project selectors are relative to the root repository.
-		needsBase = make([]string, 0, len(project.Packages))
-		for _, sel := range project.Packages {
+		needsBase = make([]string, 0, len(projectPackages(project)))
+		for _, sel := range projectPackages(project) {
 			needsBase = append(needsBase, domain.ProjectSelector(rootPath, sel))
 		}
 	}

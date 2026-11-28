@@ -1776,6 +1776,8 @@ func TestMCPServeToolsListContainsAllTools(t *testing.T) {
 		"get_config", "set_config", "unset_config", "list_config", "get_version",
 		"discover_repos", "inspect_repo", "list_branches",
 		"plan_create", "create_workspace", "workspace_status", "doctor", "prune", "verify_remote",
+		"link_remote", "unlink_remote", "check_unlinked",
+		"list_profiles", "get_profile", "import_profile", "export_profile", "sync_profile", "remove_profile", "show_config",
 	}
 	if len(tools) != len(wantTools) {
 		t.Fatalf("expected %d tools, got %d: %v", len(wantTools), len(tools), tools)

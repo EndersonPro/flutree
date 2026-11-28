@@ -25,17 +25,22 @@ func (s *CompleteService) Run(input domain.CompleteInput) (domain.CompleteResult
 		return domain.CompleteResult{}, err
 	}
 
-	containerPath, removeContainer, err := completionContainerPath(rec)
-	if err != nil {
-		return domain.CompleteResult{}, err
-	}
-
 	records, err := s.registry.ListRecords()
 	if err != nil {
 		return domain.CompleteResult{}, err
 	}
 
 	targets := associatedCompletionTargets(rec, records)
+	// A legacy entry (not at <container>/root/<repo>) is fine as long as every
+	// folder is already gone: there is no container to delete, only the registry
+	// entries and git metadata to forget. Any other layout problem still refuses.
+	var containerPath string
+	var removeContainer bool
+	if isLegacyRootLayout(rec) && allFoldersGone(targets) {
+		containerPath, removeContainer = "", false
+	} else if containerPath, removeContainer, err = completionContainerPath(rec); err != nil {
+		return domain.CompleteResult{}, err
+	}
 	missingPathDetected := false
 
 	for _, target := range targets {
@@ -77,11 +82,11 @@ func (s *CompleteService) Run(input domain.CompleteInput) (domain.CompleteResult
 		return domain.CompleteResult{}, domain.NewError(domain.CategoryInput, 2, "Completion cancelled by user.", "", nil)
 	}
 
-	var goneTargets []domain.RegistryRecord
+	gone := map[string]bool{}
 	for _, target := range targets {
 		if _, statErr := os.Stat(target.Path); statErr != nil {
 			if os.IsNotExist(statErr) {
-				goneTargets = append(goneTargets, target)
+				gone[target.Name] = true
 				continue
 			}
 			return domain.CompleteResult{}, domain.NewError(domain.CategoryPersistence, 1, "Failed to inspect worktree path during removal.", target.Path, statErr)
@@ -89,18 +94,6 @@ func (s *CompleteService) Run(input domain.CompleteInput) (domain.CompleteResult
 		if err := s.git.RemoveWorktree(target.RepoRoot, target.Path, input.Force); err != nil {
 			return domain.CompleteResult{}, err
 		}
-	}
-
-	// Drop the git metadata of the worktrees deleted by hand, or they stay
-	// "prunable" and block re-creating the same path. Only these exact
-	// flutree-managed paths are touched, never other worktrees of the repo.
-	// Best-effort: the worktrees are already removed, so a failure here must
-	// not leave the registry behind.
-	for _, target := range goneTargets {
-		if target.RepoRoot == "" {
-			continue
-		}
-		_ = s.git.RemoveWorktreeMetadata(target.RepoRoot, target.Path)
 	}
 
 	if removeContainer {
@@ -112,6 +105,17 @@ func (s *CompleteService) Run(input domain.CompleteInput) (domain.CompleteResult
 				containerPath,
 				err,
 			)
+		}
+	}
+
+	// Worktrees deleted by hand: forget their git metadata (or they stay
+	// "prunable" and block re-creating the same path) with the routine prune and
+	// doctor --fix share. Best effort, because the metadata may already be gone;
+	// only these exact flutree-managed paths are touched.
+	remover := goneRecordRemover{git: s.git, registry: s.registry}
+	for _, target := range targets {
+		if gone[target.Name] {
+			remover.RemoveMetadata(target)
 		}
 	}
 
@@ -200,6 +204,25 @@ func errorDetail(err error) string {
 		return strings.TrimSpace(appErr.Hint)
 	}
 	return err.Error()
+}
+
+// isLegacyRootLayout reports whether a root record is not at
+// <container>/root/<repository>.
+func isLegacyRootLayout(record domain.RegistryRecord) bool {
+	if _, isPackage := splitPackageRecordName(record.Name); isPackage {
+		return false
+	}
+	return filepath.Base(filepath.Dir(filepath.Clean(record.Path))) != "root"
+}
+
+// allFoldersGone reports whether none of the targets has a folder on disk.
+func allFoldersGone(targets []domain.RegistryRecord) bool {
+	for _, t := range targets {
+		if _, err := os.Lstat(t.Path); !os.IsNotExist(err) {
+			return false
+		}
+	}
+	return true
 }
 
 func associatedCompletionTargets(record domain.RegistryRecord, records []domain.RegistryRecord) []domain.RegistryRecord {

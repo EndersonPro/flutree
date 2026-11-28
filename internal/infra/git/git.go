@@ -2,6 +2,8 @@ package git
 
 import (
 	"bufio"
+	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -10,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/EndersonPro/flutree/internal/domain"
 )
@@ -117,25 +120,78 @@ var errNoOrigin = errors.New("repository has no origin remote")
 // absent, a typed fetch error when the remote could not be reached, and
 // errNoOrigin when there is no origin remote.
 func (g *Gateway) fetchOrigin(repoRoot, branch string) (bool, error) {
-	remoteURL, err := g.run(repoRoot, "remote", "get-url", "origin")
+	found, remoteURL, err := g.lsRemoteHead(repoRoot, branch)
+	if err != nil || !found {
+		return false, err
+	}
+	if out, code, runErr := g.runExit(repoRoot, "fetch", "--prune", "origin", branch); code != 0 {
+		return false, domain.NewFetchError(filepath.Base(repoRoot), "origin", remoteURL, strings.TrimSpace(out), runErr)
+	}
+	return true, nil
+}
+
+// lsRemoteHead asks origin whether refs/heads/<branch> exists, without fetching
+// anything: found=false with a nil error means origin answered and the branch is
+// absent; a typed fetch error means origin could not be queried; errNoOrigin
+// means there is no origin remote.
+func (g *Gateway) lsRemoteHead(repoRoot, branch string) (found bool, remoteURL string, err error) {
+	remoteURL, err = g.run(repoRoot, "remote", "get-url", "origin")
 	if err != nil {
-		return false, errNoOrigin
+		return false, "", errNoOrigin
 	}
 	remoteURL = strings.TrimSpace(remoteURL)
-	repoName := filepath.Base(repoRoot)
-
 	out, code, runErr := g.runExit(repoRoot, "ls-remote", "--exit-code", "--heads", "origin", "refs/heads/"+branch)
 	switch code {
 	case 0:
+		return true, remoteURL, nil
 	case 2:
+		return false, remoteURL, nil
+	default:
+		return false, remoteURL, domain.NewFetchError(filepath.Base(repoRoot), "origin", remoteURL, strings.TrimSpace(out), runErr)
+	}
+}
+
+// RemoteHeadExists reports whether branch is a head of origin using
+// `git ls-remote --heads` only (nothing is fetched). A remote that cannot be
+// queried is a typed fetch error (errors.Is(err, domain.ErrFetchFailed)); a
+// repository without an origin remote is an input-category error because there
+// is nothing to link to.
+func (g *Gateway) RemoteHeadExists(repoRoot, branch string) (bool, error) {
+	branch = strings.TrimSpace(branch)
+	if branch == "" {
+		return false, domain.NewError(domain.CategoryInput, 2, "Branch cannot be empty.", "", nil)
+	}
+	found, _, err := g.lsRemoteHead(repoRoot, branch)
+	if errors.Is(err, errNoOrigin) {
+		return false, domain.NewError(domain.CategoryPrecondition, 3,
+			"Repository '"+filepath.Base(repoRoot)+"' has no 'origin' remote.",
+			"link-remote writes the origin URL of every repository; add one with 'git remote add origin <url>'.", err)
+	}
+	return found, err
+}
+
+// OriginURL returns the URL of the origin remote of the repository or worktree.
+func (g *Gateway) OriginURL(repoRoot string) (string, error) {
+	out, err := g.run(repoRoot, "remote", "get-url", "origin")
+	if err != nil {
+		return "", domain.NewError(domain.CategoryPrecondition, 3,
+			"Repository '"+filepath.Base(repoRoot)+"' has no 'origin' remote.",
+			"link-remote writes the origin URL of every repository; add one with 'git remote add origin <url>'.", err)
+	}
+	return strings.TrimSpace(out), nil
+}
+
+// TracksFile reports whether file (relative to the worktree root) is tracked.
+func (g *Gateway) TracksFile(worktreePath, file string) (bool, error) {
+	_, code, runErr := g.runExit(worktreePath, "ls-files", "--error-unmatch", "--", file)
+	switch code {
+	case 0:
+		return true, nil
+	case 1:
 		return false, nil
 	default:
-		return false, domain.NewFetchError(repoName, "origin", remoteURL, strings.TrimSpace(out), runErr)
+		return false, runErr
 	}
-	if out, code, runErr = g.runExit(repoRoot, "fetch", "--prune", "origin", branch); code != 0 {
-		return false, domain.NewFetchError(repoName, "origin", remoteURL, strings.TrimSpace(out), runErr)
-	}
-	return true, nil
 }
 
 // runExit runs git and returns its combined output and exit code instead of
@@ -835,4 +891,191 @@ func readPubspecName(path string) (string, bool) {
 		return name, name != ""
 	}
 	return "", false
+}
+
+// PruneWorktrees runs `git worktree prune` in repoRoot: it drops the metadata of
+// every linked worktree whose folder is gone (locked ones are kept by git).
+func (g *Gateway) PruneWorktrees(repoRoot string) error {
+	_, err := g.run(repoRoot, "worktree", "prune")
+	return err
+}
+
+// OriginDefaultBranch returns the default branch of the upstream as recorded in
+// refs/remotes/origin/HEAD ("main" for origin/main). It reads local refs only.
+func (g *Gateway) OriginDefaultBranch(repoRoot string) (string, bool) {
+	out, err := g.run(repoRoot, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD")
+	if err != nil {
+		return "", false
+	}
+	name := strings.TrimPrefix(strings.TrimSpace(out), "origin/")
+	return name, name != ""
+}
+
+// baseRef resolves base to the ref merge checks compare against: the
+// remote-tracking origin/<base> when it exists, else the local base.
+func (g *Gateway) baseRef(repoRoot, base string) (ref, compared string, ok bool) {
+	if g.refExists(repoRoot, "refs/remotes/origin/"+base+"^{commit}") {
+		return "refs/remotes/origin/" + base, "origin/" + base, true
+	}
+	if resolved, found := g.resolveStartPoint(repoRoot, base); found {
+		return resolved, resolved, true
+	}
+	return "", "", false
+}
+
+// ClosestBase picks, among candidates, the base closest to branch by
+// merge-base distance (commits only on one side plus commits only on the
+// other, measured with rev-list --left-right --count). Candidates that do not
+// resolve are ignored; ties keep the order of candidates.
+func (g *Gateway) ClosestBase(repoRoot, branch string, candidates []string) (string, bool) {
+	branch = strings.TrimSpace(branch)
+	if branch == "" || !g.refExists(repoRoot, "refs/heads/"+branch+"^{commit}") {
+		return "", false
+	}
+	best, bestDistance := "", -1
+	for _, candidate := range candidates {
+		ref, _, ok := g.baseRef(repoRoot, candidate)
+		if !ok || candidate == branch {
+			continue
+		}
+		out, err := g.run(repoRoot, "rev-list", "--left-right", "--count", ref+"...refs/heads/"+branch)
+		if err != nil {
+			continue
+		}
+		parts := strings.Fields(out)
+		if len(parts) != 2 {
+			continue
+		}
+		left, errL := strconv.Atoi(parts[0])
+		right, errR := strconv.Atoi(parts[1])
+		if errL != nil || errR != nil {
+			continue
+		}
+		if d := left + right; bestDistance < 0 || d < bestDistance {
+			best, bestDistance = candidate, d
+		}
+	}
+	return best, best != ""
+}
+
+// SquashMergedInto reports whether branch has commits of its own whose combined
+// content is already contained in base (origin/<base> when it exists, else the
+// local base): merging the branch into base would change nothing, which is what
+// a squash or rebase merge leaves behind. It uses `git merge-tree --write-tree`
+// (the merged tree equals the base tree) and falls back to `git cherry` on a
+// git without it. A branch with no commit of its own is never squash-merged,
+// and a conflicting merge is "not merged". It never fetches.
+func (g *Gateway) SquashMergedInto(repoRoot, branch, base string) (bool, error) {
+	branch, base = strings.TrimSpace(branch), strings.TrimSpace(base)
+	if branch == "" || base == "" {
+		return false, domain.NewError(domain.CategoryInput, 2, "Branch and base are required.", "", nil)
+	}
+	ref, _, ok := g.baseRef(repoRoot, base)
+	if !ok {
+		return false, domain.NewError(domain.CategoryGit, 1, "Base branch '"+base+"' does not resolve.", repoRoot, nil)
+	}
+	head := "refs/heads/" + branch
+	if !g.refExists(repoRoot, head+"^{commit}") {
+		return false, domain.NewError(domain.CategoryGit, 1, "Branch '"+branch+"' does not exist locally.", repoRoot, nil)
+	}
+	count, err := g.run(repoRoot, "rev-list", "--count", ref+".."+head)
+	if err != nil {
+		return false, err
+	}
+	if n, convErr := strconv.Atoi(strings.TrimSpace(count)); convErr != nil || n == 0 {
+		return false, nil
+	}
+	out, code, runErr := g.runExit(repoRoot, "merge-tree", "--write-tree", "--no-messages", ref, head)
+	switch code {
+	case 0:
+		merged := strings.TrimSpace(strings.SplitN(strings.TrimSpace(out), "\n", 2)[0])
+		baseTree, err := g.run(repoRoot, "rev-parse", ref+"^{tree}")
+		if err != nil {
+			return false, err
+		}
+		return merged != "" && merged == strings.TrimSpace(baseTree), nil
+	case 1:
+		return false, nil // conflicts: the content is not in the base
+	}
+	// Old git without --write-tree: every commit of the branch has a
+	// patch-equivalent in the base.
+	cherry, err := g.run(repoRoot, "cherry", ref, head)
+	if err != nil {
+		return false, domain.NewError(domain.CategoryGit, 1, "git merge-tree failed.", "Branch: "+branch+" | Base: "+ref, errors.Join(domain.ErrMergeStateUnknown, runErr, err))
+	}
+	lines := 0
+	for _, line := range strings.Split(strings.TrimSpace(cherry), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		lines++
+		if !strings.HasPrefix(line, "-") {
+			return false, nil
+		}
+	}
+	return lines > 0, nil
+}
+
+// BranchGoneFromOrigin reports whether branch was tracking an origin branch
+// (branch.<name>.remote is set) whose remote-tracking ref no longer exists,
+// which is what `git fetch --prune` leaves after the branch was deleted on
+// origin. It is a hint, never proof of a merge. It reads local state only.
+func (g *Gateway) BranchGoneFromOrigin(repoRoot, branch string) bool {
+	branch = strings.TrimSpace(branch)
+	if branch == "" {
+		return false
+	}
+	remote, err := g.run(repoRoot, "config", "--get", "branch."+branch+".remote")
+	if err != nil || strings.TrimSpace(remote) != "origin" {
+		return false
+	}
+	return !g.refExists(repoRoot, "refs/remotes/origin/"+branch)
+}
+
+// BranchPRMerged asks the GitHub CLI whether a merged pull request covers the
+// current tip of branch: its head commit must be the branch's tip, so commits
+// made after the pull request merged keep the branch unmerged. known is false
+// whenever the answer is not available (no gh, no auth, no network, not a
+// GitHub remote, timeout, unknown tip): callers must treat that as "no
+// evidence", never as an error.
+func (g *Gateway) BranchPRMerged(repoRoot, branch string) (merged bool, known bool) {
+	if strings.TrimSpace(branch) == "" {
+		return false, false
+	}
+	tip, err := g.run(repoRoot, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch)
+	if err != nil || strings.TrimSpace(tip) == "" {
+		return false, false
+	}
+	gh, err := exec.LookPath("gh")
+	if err != nil {
+		return false, false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, gh, "pr", "list", "--head", branch, "--state", "merged", "--json", "number,headRefOid", "--limit", "20")
+	cmd.Dir = repoRoot
+	out, err := cmd.Output()
+	if err != nil {
+		return false, false
+	}
+	return mergedPRCoversTip(out, strings.TrimSpace(tip))
+}
+
+// mergedPRCoversTip reads `gh pr list --json number,headRefOid` output and
+// reports whether one of the merged pull requests has tip as its head commit.
+func mergedPRCoversTip(out []byte, tip string) (merged bool, known bool) {
+	var prs []struct {
+		Number     int    `json:"number"`
+		HeadRefOid string `json:"headRefOid"`
+	}
+	if json.Unmarshal(out, &prs) != nil {
+		return false, false
+	}
+	for _, pr := range prs {
+		if pr.HeadRefOid != "" && pr.HeadRefOid == tip {
+			return true, true
+		}
+	}
+	return false, true
 }

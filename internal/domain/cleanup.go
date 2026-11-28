@@ -25,8 +25,18 @@ const (
 type PruneInput struct {
 	// Select names workspaces that may be removed even when dirty or unmerged.
 	Select []string
-	// StaleDays overrides cleanup.stale_days when positive.
-	StaleDays int
+	// StaleDays overrides cleanup.stale_days when positive. With StaleDaysSet it
+	// is used as given, and 0 means "everything is stale".
+	StaleDays    int
+	StaleDaysSet bool
+	// All selects every registered workspace, as if each were named in Select.
+	All bool
+	// IncludeUnregistered lets prune remove the unregistered folders it lists
+	// under the workspaces root, under the same safety rules.
+	IncludeUnregistered bool
+	// Base forces the base branch used for the merge checks of every worktree
+	// (it wins over the recorded base).
+	Base string
 	// Apply removes what is eligible; without it the run only reports.
 	Apply bool
 	// Only restricts removal to these workspaces (the ones a user or an agent
@@ -52,6 +62,17 @@ type PruneWorktree struct {
 	// UnmergedCommits counts the commits of the worktree HEAD that are not in
 	// the compared ref. It is -1 when the base could not be compared.
 	UnmergedCommits int `json:"unmerged_commits"`
+	// BaseBranch is the base the checks used. BaseInferred is true when it did
+	// not come from the registry record (see BaseSource: flag, config,
+	// origin_head or closest).
+	BaseBranch   string `json:"base_branch,omitempty"`
+	BaseInferred bool   `json:"base_inferred"`
+	BaseSource   string `json:"base_source,omitempty"`
+	// MergeMethod says how Merged was established: ancestor, squash or forge_pr.
+	MergeMethod string `json:"merge_method,omitempty"`
+	// Warning explains a loss flutree cannot verify, for example
+	// "cannot verify unpushed work: branch <b> not found locally or on origin".
+	Warning string `json:"warning,omitempty"`
 }
 
 // PruneLoss is what removing a workspace would throw away.
@@ -74,7 +95,11 @@ type PruneCandidate struct {
 	SizeBytes     int64  `json:"size_bytes"`
 	AgeDays       int    `json:"age_days"`
 	Stale         bool   `json:"stale"`
-	Dirty         bool   `json:"dirty"`
+	// StaleProfile names the team profile whose cleanup.stale_days decided
+	// Stale for this workspace (omitted when the flag, the global config or the
+	// default decided it).
+	StaleProfile string `json:"stale_profile,omitempty"`
+	Dirty        bool   `json:"dirty"`
 	// Merged is true when every checked worktree has nothing unmerged and at
 	// least one of them carries merged work of its own.
 	Merged  bool     `json:"merged"`
@@ -94,6 +119,8 @@ type PruneRemoval struct {
 	Name    string `json:"name"`
 	Status  string `json:"status"` // removed | failed | skipped
 	Message string `json:"message,omitempty"`
+	// Kind is "unregistered" for a folder removed with --include-unregistered.
+	Kind string `json:"kind,omitempty"`
 }
 
 // PruneSummary counts the report.
@@ -101,6 +128,8 @@ type PruneSummary struct {
 	Candidates     int   `json:"candidates"`
 	Safe           int   `json:"safe"`
 	TotalSizeBytes int64 `json:"total_size_bytes"`
+	// Unregistered counts the unregistered folders found under the workspaces root.
+	Unregistered int `json:"unregistered"`
 }
 
 // PruneReport is the document printed by `flutree prune --json` and returned
@@ -115,7 +144,56 @@ type PruneReport struct {
 	// Removed lists the outcome of every removal attempted; it is empty for a
 	// dry run.
 	Removed []PruneRemoval `json:"removed"`
+	// Unregistered lists the folders under the workspaces root that the registry
+	// does not know, classified. They are removed only with IncludeUnregistered.
+	Unregistered []UnregisteredEntry `json:"unregistered"`
 }
+
+// Classes of an unregistered folder.
+const (
+	// UnregisteredLiveWorktree is a git worktree of a known source repository.
+	UnregisteredLiveWorktree = "live_worktree"
+	// UnregisteredDeadGit is a checkout whose git metadata is gone.
+	UnregisteredDeadGit = "dead_git"
+	// UnregisteredEmptyOrNonGit is an empty or plain (non-git) folder, or a symlink.
+	UnregisteredEmptyOrNonGit = "empty_or_non_git"
+	// UnregisteredForeignGit is a healthy git checkout that no known source
+	// repository owns. It is listed but never removed by prune.
+	UnregisteredForeignGit = "foreign_git"
+)
+
+// UnregisteredEntry is a folder under the workspaces root that is not in the
+// registry. Name is its path relative to the workspaces root; it is what
+// select and only take.
+type UnregisteredEntry struct {
+	Name     string `json:"name"`
+	Path     string `json:"path"`
+	Kind     string `json:"kind"`
+	Symlink  bool   `json:"symlink,omitempty"`
+	RepoRoot string `json:"repo_root,omitempty"`
+	Branch   string `json:"branch,omitempty"`
+	// SizeBytes sums regular files; symlinks are never followed.
+	SizeBytes int64 `json:"size_bytes"`
+	// Dirty/DirtyFiles: uncommitted files of a live worktree, or the files a
+	// non-git folder holds. UnmergedCommits is -1 when it cannot be verified.
+	Dirty           bool   `json:"dirty"`
+	DirtyFiles      int    `json:"dirty_files"`
+	UnmergedCommits int    `json:"unmerged_commits"`
+	BaseBranch      string `json:"base_branch,omitempty"`
+	BaseInferred    bool   `json:"base_inferred"`
+	// Safe entries are removed by --include-unregistered --yes; the others need
+	// select. Removable is false for foreign_git: prune never removes it.
+	Safe      bool `json:"safe"`
+	Selected  bool `json:"selected"`
+	Removable bool `json:"removable"`
+	// Warning explains what cannot be verified, for example
+	// "cannot verify unpushed work: branch <b> not found locally or on origin".
+	Warning   string     `json:"warning,omitempty"`
+	WouldLose *PruneLoss `json:"would_lose,omitempty"`
+}
+
+// WillRemove reports whether apply would remove the entry.
+func (e UnregisteredEntry) WillRemove() bool { return e.Removable && (e.Safe || e.Selected) }
 
 // WillRemove reports whether apply would remove the candidate: safe ones, and
 // the ones the user named.

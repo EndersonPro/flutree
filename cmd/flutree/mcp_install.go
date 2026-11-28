@@ -106,7 +106,7 @@ func printEntry(out io.Writer, r mcpinstall.InstallResult) {
 // coding client's config file.
 func newMCPInstallCmd() *cobra.Command {
 	var clientFlag, scope string
-	var force, dryRun bool
+	var force, dryRun, repair bool
 	cmd := &cobra.Command{
 		Use:   "install",
 		Short: "Install the flutree MCP server entry into detected AI coding clients",
@@ -114,13 +114,22 @@ func newMCPInstallCmd() *cobra.Command {
 			"Clients: " + clientsHelp + ".\n" +
 			"Existing keys and other servers are preserved; an existing flutree entry is kept unless --force.\n" +
 			"Use --scope project to write the project config of the current directory " +
-			"(clients without one report unsupported_scope) and --dry-run to preview without writing.",
+			"(clients without one report unsupported_scope) and --dry-run to preview without writing.\n\n" +
+			"--repair does not install anything new: it rewrites every existing flutree entry whose command is missing or pinned to a version directory " +
+			"(Homebrew Cellar/<version>, scoop apps/flutree/<version>, ...) to the stable path of the running binary. " +
+			"It shows a diff per file, copies each file it changes to <file>.flutree-bak-<timestamp> (the backup path is reported), " +
+			"keeps every other key and server untouched and refuses a config with comments unless --force. " +
+			"A config it cannot read (malformed JSON) is reported as an error and never rewritten. " +
+			"Run it after upgrading flutree if an AI client can no longer start the MCP server. --dry-run shows the diffs without writing.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			installer := mcpinstall.DefaultInstaller()
 			opts, err := mcpOptions(installer, clientFlag, scope, dryRun)
 			if err != nil {
 				return err
+			}
+			if repair {
+				return runMCPRepair(cmd, installer, opts, force)
 			}
 			opts.Force = force
 			results, err := installer.Install(opts)
@@ -135,9 +144,84 @@ func newMCPInstallCmd() *cobra.Command {
 	}
 	cmd.Flags().StringVar(&clientFlag, "client", "", "Comma-separated list of clients to target ("+clientsHelp+")")
 	cmd.Flags().StringVar(&scope, "scope", "user", "Config scope: user (default) or project (current directory)")
-	cmd.Flags().BoolVar(&force, "force", false, "Overwrite existing entries")
+	cmd.Flags().BoolVar(&force, "force", false, "Overwrite existing entries (with --repair: rewrite configs that contain comments, which are stripped)")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Show the target file and entry per client without writing")
+	cmd.Flags().BoolVar(&repair, "repair", false, "Rewrite existing flutree entries with a missing or version-pinned command to the stable path (diff per file, backup of each changed file)")
 	return cmd
+}
+
+// repairReport is the --json document of `mcp install --repair`.
+type repairReport struct {
+	DryRun  bool                 `json:"dry_run"`
+	Binary  string               `json:"binary"`
+	Warning string               `json:"warning,omitempty"`
+	Fixes   []mcpinstall.FixItem `json:"fixes"`
+}
+
+// runMCPRepair plans the rewrites of broken or version-pinned entries, shows a
+// diff per file and, unless --dry-run, applies them with a backup per file.
+func runMCPRepair(cmd *cobra.Command, installer *mcpinstall.Installer, opts mcpinstall.Options, force bool) error {
+	stable, err := mcpinstall.ResolveStablePath()
+	if err != nil {
+		return domain.NewError(domain.CategoryUnexpected, 1, err.Error(), "", err)
+	}
+	plan, err := installer.PlanFix(opts, stable.Path)
+	if err != nil {
+		return domain.NewError(domain.CategoryUnexpected, 1, err.Error(), "", err)
+	}
+	unreadable, err := installer.UnreadableConfigs(opts)
+	if err != nil {
+		return domain.NewError(domain.CategoryUnexpected, 1, err.Error(), "", err)
+	}
+	fixes := plan
+	if !opts.DryRun && len(plan) > 0 {
+		fixes = installer.ApplyFix(opts, plan, force)
+	}
+	fixes = append(fixes, unreadable...)
+	failed := false
+	for _, f := range fixes {
+		if f.Status != "" && f.Status != mcpinstall.OutcomeConfigured {
+			failed = true
+		}
+	}
+	out := cmd.OutOrStdout()
+	if jsonOutput(cmd) {
+		if fixes == nil {
+			fixes = []mcpinstall.FixItem{}
+		}
+		printJSON(out, repairReport{DryRun: opts.DryRun, Binary: stable.Path, Warning: stable.Warning, Fixes: fixes})
+	} else {
+		renderRepair(out, cmd, stable, fixes, opts.DryRun)
+	}
+	if failed {
+		return domain.NewError(domain.CategoryUnexpected, 1, "One or more entries could not be repaired.", "", nil)
+	}
+	return nil
+}
+
+func renderRepair(out io.Writer, cmd *cobra.Command, stable mcpinstall.StablePath, fixes []mcpinstall.FixItem, dryRun bool) {
+	if stable.Warning != "" {
+		fmt.Fprintf(out, "warning: %s\n", stable.Warning)
+	}
+	if len(fixes) == 0 {
+		fmt.Fprintf(out, "Nothing to repair: no flutree entry points to a missing or version-pinned path (stable path: %s).\n", stable.Path)
+		return
+	}
+	for _, f := range fixes {
+		switch {
+		case f.Reason == mcpinstall.FixUnreadable:
+			fmt.Fprintf(cmd.ErrOrStderr(), "[ERR]  %s: %s (%s)\n", f.Client, f.Message, f.ConfigPath)
+			continue
+		case dryRun:
+			fmt.Fprintf(out, "[DRY]  %s: would rewrite the command to %s (%s) [%s]\n", f.Client, f.To, f.ConfigPath, f.Reason)
+		case f.Status == mcpinstall.OutcomeConfigured:
+			fmt.Fprintf(out, "[OK]   %s: command rewritten to %s (%s)\n", f.Client, f.To, f.ConfigPath)
+			fmt.Fprintf(out, "         backup: %s\n", f.Backup)
+		default:
+			fmt.Fprintf(cmd.ErrOrStderr(), "[ERR]  %s: %s\n", f.Client, f.Message)
+		}
+		printIndented(out, f.Diff, "         ")
+	}
 }
 
 func pathSuffix(path string) string {

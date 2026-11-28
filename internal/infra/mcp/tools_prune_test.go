@@ -2,6 +2,8 @@ package mcp
 
 import (
 	"errors"
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/EndersonPro/flutree/internal/domain"
@@ -72,12 +74,48 @@ func TestPrune_SelectIsForwardedAndNothingToRemoveDoesNotAsk(t *testing.T) {
 }
 
 func TestPrune_BadStaleDaysAndServiceErrorAreToolErrors(t *testing.T) {
-	_, res := callJSON(t, makePruneHandler(MCPServices{Prune: &fakePruneRunner{}}), map[string]any{"stale_days": 0})
+	_, res := callJSON(t, makePruneHandler(MCPServices{Prune: &fakePruneRunner{}}), map[string]any{"stale_days": -1})
 	if !res.IsError {
-		t.Fatal("stale_days 0 must be a tool error")
+		t.Fatal("a negative stale_days must be a tool error")
 	}
 	_, res = callJSON(t, makePruneHandler(MCPServices{Prune: &fakePruneRunner{err: errors.New("registry unreadable")}}), map[string]any{})
 	if !res.IsError {
 		t.Fatal("a prune failure must be a tool error")
+	}
+}
+
+func TestPrune_StaleDaysZeroAllBaseAndUnregisteredAreForwarded(t *testing.T) {
+	fake := pruneWithCandidates()
+	_, res := callJSON(t, makePruneHandler(MCPServices{Prune: fake}), map[string]any{
+		"stale_days": 0, "all": true, "include_unregistered": true, "base": " develop ",
+	})
+	if res.IsError {
+		t.Fatal("stale_days 0 means everything is stale and must be accepted")
+	}
+	in := fake.inputs[0]
+	if !in.StaleDaysSet || in.StaleDays != 0 || !in.All || !in.IncludeUnregistered || in.Base != "develop" {
+		t.Fatalf("input = %+v", in)
+	}
+}
+
+func TestPrune_ApplyListsUnregisteredFoldersAndOnlyRemovesWhatWasShown(t *testing.T) {
+	fake := pruneWithCandidates()
+	fake.report.Unregistered = []domain.UnregisteredEntry{
+		{Name: "legacy/packages/pkg", Kind: domain.UnregisteredDeadGit, Removable: true, Selected: true, Warning: "cannot verify unpushed work: branch b not found locally or on origin"},
+		{Name: "other", Kind: domain.UnregisteredForeignGit, Removable: false},
+	}
+	h := makePruneHandler(MCPServices{Prune: fake})
+
+	out, _ := callJSON(t, h, map[string]any{"apply": true, "include_unregistered": true})
+	if out["needs_user_input"] != true {
+		t.Fatalf("apply must ask: %v", out)
+	}
+	if msg := fmt.Sprint(out["questions"]); !strings.Contains(msg, "legacy/packages/pkg") || !strings.Contains(msg, "cannot verify unpushed work") {
+		t.Errorf("the confirmation must show the unregistered folder and its warning: %v", out)
+	}
+	callJSON(t, h, map[string]any{"apply": true, "include_unregistered": true, "confirm": true})
+	last := fake.inputs[len(fake.inputs)-1]
+	if len(last.Only) != 2 || last.Only[0] != "safe-one" || last.Only[1] != "legacy/packages/pkg" {
+		t.Fatalf("only the eligible candidates and folders may be removed: %+v", last)
 	}
 }

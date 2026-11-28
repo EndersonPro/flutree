@@ -25,6 +25,8 @@ type PruneService struct {
 	registry      RegistryPort
 	complete      pruneCompleter
 	staleDays     func() (int, error)
+	profiles      ProfileMatcher
+	defaultBase   DefaultBaseSource
 	worktreesRoot string
 	now           func() time.Time
 }
@@ -36,6 +38,21 @@ func NewPruneService(git GitPort, registry RegistryPort, complete pruneCompleter
 // WithStaleDays sets where cleanup.stale_days is read from (default 60).
 func (s *PruneService) WithStaleDays(source func() (int, error)) *PruneService {
 	s.staleDays = source
+	return s
+}
+
+// WithProfiles lets the team profile of a workspace's root repository decide
+// its cleanup.stale_days when --stale-days is not given. A workspace whose
+// root repository cannot be matched keeps the global value.
+func (s *PruneService) WithProfiles(matcher ProfileMatcher) *PruneService {
+	s.profiles = matcher
+	return s
+}
+
+// WithDefaultBase sets where the configured default base of a repository is read
+// from when a record has no base_branch (see baseResolver).
+func (s *PruneService) WithDefaultBase(source DefaultBaseSource) *PruneService {
+	s.defaultBase = source
 	return s
 }
 
@@ -60,7 +77,7 @@ func (m workspaceMembers) records() []domain.RegistryRecord {
 // restricted to input.Only when it is not empty.
 func (s *PruneService) Run(input domain.PruneInput) (domain.PruneReport, error) {
 	staleDays := input.StaleDays
-	if staleDays <= 0 {
+	if staleDays < 0 || (staleDays == 0 && !input.StaleDaysSet) {
 		staleDays = resolveStaleDays(s.staleDays)
 	}
 	records, err := s.registry.ListRecords()
@@ -68,10 +85,21 @@ func (s *PruneService) Run(input domain.PruneInput) (domain.PruneReport, error) 
 		return domain.PruneReport{}, err
 	}
 	workspaces := groupWorkspaces(records)
+	bases := baseResolver{git: s.git, forced: input.Base, defaultBase: s.defaultBase}
 
-	selected, err := resolveSelection(input.Select, workspaces)
+	unregistered := newUnregisteredScanner(s.git, s.worktreesRoot, records, bases).scan()
+	selected, selectedUnregistered, err := resolveSelection(input.Select, workspaces, unregistered, input.IncludeUnregistered)
 	if err != nil {
 		return domain.PruneReport{}, err
+	}
+	if input.All {
+		for _, ws := range workspaces {
+			selected[ws.root.Name] = true
+		}
+	}
+	for i := range unregistered {
+		e := &unregistered[i]
+		e.Selected = e.Removable && (selectedUnregistered[e.Name] || (input.All && input.IncludeUnregistered))
 	}
 
 	now := time.Now()
@@ -90,18 +118,41 @@ func (s *PruneService) Run(input domain.PruneInput) (domain.PruneReport, error) 
 		}
 	}
 
+	// Profile matching reads the config and runs git: do it once per
+	// workspace, before the parallel probes.
+	explicitStale := input.StaleDaysSet && input.StaleDays >= 0
+	staleFor := make([]int, len(workspaces))
+	staleProfile := make([]string, len(workspaces))
+	for i, ws := range workspaces {
+		staleFor[i] = staleDays
+		if explicitStale || s.profiles == nil {
+			continue
+		}
+		if applied, err := s.profiles.MatchProfile(ws.root.RepoRoot); err == nil && applied != nil && applied.StaleDays() > 0 {
+			staleFor[i], staleProfile[i] = applied.StaleDays(), applied.Name
+		}
+	}
+
 	inspected := make([]*domain.PruneCandidate, len(workspaces))
 	parallelEach(len(workspaces), func(i int) {
-		inspected[i] = s.inspect(workspaces[i], states, selected, staleDays, now)
+		inspected[i] = s.inspect(workspaces[i], states, selected, staleFor[i], now, bases)
+		if inspected[i] != nil && staleProfile[i] != "" {
+			inspected[i].StaleProfile = staleProfile[i]
+		}
 	})
 
 	report := domain.PruneReport{
-		Schema:     domain.PruneSchema,
-		DryRun:     !input.Apply,
-		StaleDays:  staleDays,
-		Candidates: []domain.PruneCandidate{},
-		Removed:    []domain.PruneRemoval{},
+		Schema:       domain.PruneSchema,
+		DryRun:       !input.Apply,
+		StaleDays:    staleDays,
+		Candidates:   []domain.PruneCandidate{},
+		Removed:      []domain.PruneRemoval{},
+		Unregistered: unregistered,
 	}
+	if report.Unregistered == nil {
+		report.Unregistered = []domain.UnregisteredEntry{}
+	}
+	report.Summary.Unregistered = len(report.Unregistered)
 	byName := map[string]workspaceMembers{}
 	for i, c := range inspected {
 		if c == nil {
@@ -126,6 +177,17 @@ func (s *PruneService) Run(input domain.PruneInput) (domain.PruneReport, error) 
 				continue
 			}
 			report.Removed = append(report.Removed, s.remove(c, byName[c.Name], states))
+		}
+		if input.IncludeUnregistered {
+			for _, e := range report.Unregistered {
+				if !e.WillRemove() {
+					continue
+				}
+				if _, ok := only[e.Name]; len(only) > 0 && !ok {
+					continue
+				}
+				report.Removed = append(report.Removed, s.removeUnregistered(e, records))
+			}
 		}
 	}
 	return report, nil
@@ -157,31 +219,49 @@ func groupWorkspaces(records []domain.RegistryRecord) []workspaceMembers {
 }
 
 // resolveSelection validates the --select names against the registry before
-// anything is inspected or removed.
-func resolveSelection(names []string, workspaces []workspaceMembers) (map[string]bool, error) {
+// anything is inspected or removed. A name may also be an unregistered folder
+// (its path relative to the workspaces root, or its absolute path) when
+// includeUnregistered is set; it is returned in the second map.
+func resolveSelection(names []string, workspaces []workspaceMembers, unregistered []domain.UnregisteredEntry, includeUnregistered bool) (map[string]bool, map[string]bool, error) {
 	known := map[string]bool{}
 	for _, ws := range workspaces {
 		known[ws.root.Name] = true
 	}
+	folders := map[string]string{}
+	for _, e := range unregistered {
+		folders[e.Name] = e.Name
+		folders[filepath.ToSlash(e.Path)] = e.Name
+	}
 	selected := map[string]bool{}
+	selectedUnregistered := map[string]bool{}
 	for _, raw := range names {
 		name := strings.TrimSpace(raw)
 		if name == "" {
 			continue
 		}
-		if !known[name] {
-			return nil, domain.NewError(domain.CategoryInput, 2,
-				"Unknown workspace '"+name+"' in --select.",
-				"Run 'flutree list' to see the registered workspaces.", nil)
+		if known[name] {
+			selected[name] = true
+			continue
 		}
-		selected[name] = true
+		if folder, ok := folders[filepath.ToSlash(name)]; ok {
+			if !includeUnregistered {
+				return nil, nil, domain.NewError(domain.CategoryInput, 2,
+					"'"+name+"' in --select is an unregistered folder.",
+					"Add --include-unregistered to let prune remove unregistered folders.", nil)
+			}
+			selectedUnregistered[folder] = true
+			continue
+		}
+		return nil, nil, domain.NewError(domain.CategoryInput, 2,
+			"Unknown workspace '"+name+"' in --select.",
+			"Run 'flutree list' to see the registered workspaces; unregistered folders are listed by 'flutree prune' and 'flutree doctor'.", nil)
 	}
-	return selected, nil
+	return selected, selectedUnregistered, nil
 }
 
 // inspect measures one workspace and decides whether it is a candidate. It
 // returns nil when the workspace is neither a candidate nor selected.
-func (s *PruneService) inspect(ws workspaceMembers, states map[string]worktreeState, selected map[string]bool, staleDays int, now time.Time) *domain.PruneCandidate {
+func (s *PruneService) inspect(ws workspaceMembers, states map[string]worktreeState, selected map[string]bool, staleDays int, now time.Time, bases baseResolver) *domain.PruneCandidate {
 	memberStates := make([]worktreeState, 0, 1+len(ws.packages))
 	for _, rec := range ws.records() {
 		memberStates = append(memberStates, states[rec.Name])
@@ -217,7 +297,7 @@ func (s *PruneService) inspect(ws workspaceMembers, states map[string]worktreeSt
 		}
 		if st.Status == domain.StatusActive {
 			activeCount++
-			s.probe(&wt, rec)
+			probeWorktree(s.git, bases, &wt, rec)
 			if wt.Dirty {
 				c.Dirty = true
 				dirtyFiles += wt.DirtyFiles
@@ -235,13 +315,16 @@ func (s *PruneService) inspect(ws workspaceMembers, states map[string]worktreeSt
 		// worktree has no folder, so there is nothing left to lose.
 		if st.Status == domain.StatusBroken && pathExists(rec.Path) {
 			unverified++
+			if st.Reason == domain.ReasonGitdirMissing {
+				wt.Warning = branchLossWarning(s.git, rec.RepoRoot, rec.Branch)
+			}
 		}
 		c.Worktrees = append(c.Worktrees, wt)
 	}
 
 	c.SizeBytes = workspaceSize(ws.records())
 	c.AgeDays = workspaceAgeDays(ws.root, now)
-	c.Stale = c.AgeDays > staleDays
+	c.Stale = staleDays <= 0 || c.AgeDays > staleDays
 	c.Merged = overall.Status == domain.StatusActive && activeCount > 0 && unverified == 0 && unmerged == 0 && anyMerged
 
 	switch overall.Status {
@@ -274,10 +357,13 @@ func (s *PruneService) inspect(ws workspaceMembers, states map[string]worktreeSt
 	return c
 }
 
-// probe fills the git facts of a healthy worktree. Anything it cannot verify
-// makes the worktree dirty or unverified, which keeps it out of the safe set.
-func (s *PruneService) probe(wt *domain.PruneWorktree, rec domain.RegistryRecord) {
-	n, err := s.git.DirtyFileCount(rec.Path)
+// probeWorktree fills the git facts of a healthy worktree. Anything it cannot
+// verify makes the worktree dirty or unverified, which keeps it out of the safe
+// set. A record without base_branch gets an inferred base (see baseResolver).
+// A branch whose content is already in the base (squash merge) has nothing
+// unmerged to lose; unknown merge state stays unmerged.
+func probeWorktree(git GitPort, bases baseResolver, wt *domain.PruneWorktree, rec domain.RegistryRecord) {
+	n, err := git.DirtyFileCount(rec.Path)
 	if err != nil {
 		wt.Dirty = true
 		wt.UnmergedCommits = -1
@@ -286,19 +372,25 @@ func (s *PruneService) probe(wt *domain.PruneWorktree, rec domain.RegistryRecord
 	wt.DirtyFiles = n
 	wt.Dirty = n > 0
 
-	if strings.TrimSpace(rec.BaseBranch) == "" || strings.TrimSpace(rec.Branch) == "" {
+	inferred := bases.resolve(rec)
+	wt.BaseBranch, wt.BaseInferred, wt.BaseSource = inferred.Base, inferred.Inferred, inferred.Source
+	if inferred.Base == "" || strings.TrimSpace(rec.Branch) == "" {
 		wt.UnmergedCommits = -1
 		return
 	}
-	cmp, err := s.git.CompareBase(rec.Path, rec.BaseBranch)
+	cmp, err := git.CompareBase(rec.Path, inferred.Base)
 	if err != nil {
 		wt.UnmergedCommits = -1
 		return
 	}
 	wt.UnmergedCommits = cmp.Ahead
 	wt.ComparedTo = cmp.ComparedTo
-	if merged, _, err := s.git.BranchMergedInto(rec.RepoRoot, rec.Branch, rec.BaseBranch); err == nil {
-		wt.Merged = merged
+	if verdict := detectMerge(git, rec.RepoRoot, rec.Branch, inferred.Base); verdict.Err == nil {
+		wt.Merged = verdict.Merged
+		wt.MergeMethod = verdict.Method
+		if verdict.Merged && verdict.Method != MergeMethodAncestor {
+			wt.UnmergedCommits = 0
+		}
 	}
 }
 
@@ -318,6 +410,25 @@ func containerOf(root domain.RegistryRecord) string {
 // the complete flow.
 func (s *PruneService) remove(c domain.PruneCandidate, ws workspaceMembers, states map[string]worktreeState) domain.PruneRemoval {
 	res := domain.PruneRemoval{Name: c.Name}
+	allMissing := true
+	for _, rec := range ws.records() {
+		allMissing = allMissing && states[rec.Name].Status == domain.StatusMissing
+	}
+	if allMissing {
+		// Every folder is already gone: forget the entries and the git metadata
+		// with the routine complete and doctor --fix share, whatever the layout.
+		remover := goneRecordRemover{git: s.git, registry: s.registry}
+		members := ws.records()
+		for i := len(members) - 1; i >= 0; i-- { // packages first, the root last
+			if err := remover.RemoveRecord(members[i]); err != nil {
+				res.Status, res.Message = domain.PruneFailed, errorDetailWithMessage(err)
+				return res
+			}
+		}
+		res.Status = domain.PruneRemoved
+		res.Message = "registry entry and git metadata removed (the folders were already gone); branches kept"
+		return res
+	}
 	for _, rec := range ws.records() {
 		if states[rec.Name].Status != domain.StatusBroken {
 			continue
@@ -387,6 +498,84 @@ func (s *PruneService) removeBrokenFolder(rec domain.RegistryRecord) error {
 		return os.RemoveAll(path)
 	default: // a symlink or a plain file: remove the entry itself, never its target
 		return os.Remove(path)
+	}
+}
+
+// removeUnregistered deletes one unregistered folder the report listed, under
+// the same guards as removeBrokenFolder: it stays inside the workspaces root
+// (also once symlinks in its parents are resolved), never owns a registered
+// worktree, is never the source repository, and a symlink is removed as a link,
+// never followed. A live worktree goes through `git worktree remove` in its
+// owning repository (--force only when it holds uncommitted files, which the
+// report showed); anything else is deleted with RemoveAll, which does not
+// follow symlinks either.
+func (s *PruneService) removeUnregistered(e domain.UnregisteredEntry, records []domain.RegistryRecord) domain.PruneRemoval {
+	res := domain.PruneRemoval{Name: e.Name, Kind: "unregistered"}
+	fail := func(message string) domain.PruneRemoval {
+		res.Status, res.Message = domain.PruneFailed, message
+		return res
+	}
+	refuse := func(why string) domain.PruneRemoval {
+		return fail("refusing to delete " + e.Path + ": " + why)
+	}
+	root := filepath.Clean(s.worktreesRoot)
+	path := filepath.Clean(e.Path)
+	rel, err := filepath.Rel(root, path)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return refuse("it is outside the worktrees root " + root)
+	}
+	// The parent may be the root itself (a top-level folder) or a folder below
+	// it; either way, once symlinks are resolved it must still be inside.
+	if parent, rootReal := canonicalLoose(filepath.Dir(path)), canonicalLoose(root); parent != rootReal && !isPathWithinScope(parent, rootReal) {
+		return refuse("a symlink leads out of the worktrees root " + root)
+	}
+	prefix := canonicalLoose(path) + string(filepath.Separator)
+	for _, rec := range records {
+		owned := canonicalLoose(rec.Path)
+		if owned+string(filepath.Separator) == prefix || strings.HasPrefix(owned+string(filepath.Separator), prefix) {
+			return refuse("it holds the registered worktree '" + rec.Name + "'")
+		}
+		if rec.RepoRoot != "" && canonicalLoose(rec.RepoRoot) == canonicalLoose(path) {
+			return refuse("it is a source repository")
+		}
+	}
+	info, err := os.Lstat(path)
+	switch {
+	case os.IsNotExist(err):
+		res.Status, res.Message = domain.PruneRemoved, "already gone"
+		return res
+	case err != nil:
+		return fail(err.Error())
+	case info.Mode()&os.ModeSymlink != 0:
+		if err := os.Remove(path); err != nil {
+			return fail(err.Error())
+		}
+		res.Message = "symlink removed; its target was not touched"
+	case e.Kind == domain.UnregisteredLiveWorktree:
+		if err := s.git.RemoveWorktree(e.RepoRoot, path, e.Dirty); err != nil {
+			return fail(errorDetailWithMessage(err))
+		}
+		res.Message = "worktree removed with git worktree remove in " + e.RepoRoot + "; branch kept"
+	case e.Kind == domain.UnregisteredForeignGit:
+		return refuse("it is a git checkout that no known source repository owns")
+	default:
+		if err := os.RemoveAll(path); err != nil {
+			return fail(err.Error())
+		}
+		res.Message = "folder removed"
+	}
+	removeEmptyParents(path, root)
+	res.Status = domain.PruneRemoved
+	return res
+}
+
+// removeEmptyParents removes the now-empty folders between path and root
+// (root excluded). os.Remove fails on a folder with content, which stops it.
+func removeEmptyParents(path, root string) {
+	for dir := filepath.Dir(path); dir != root && isPathWithinScope(dir, root); dir = filepath.Dir(dir) {
+		if err := os.Remove(dir); err != nil {
+			return
+		}
 	}
 }
 

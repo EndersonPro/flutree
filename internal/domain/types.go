@@ -226,6 +226,10 @@ type WorkspaceStatus struct {
 	Root          WorktreeStatus   `json:"root"`
 	Packages      []WorktreeStatus `json:"packages"`
 	Overrides     OverridesInfo    `json:"pubspec_overrides"`
+	// Linked is true when a pubspec.yaml of the workspace holds a flutree
+	// managed block (link-remote); LinkedFiles lists those files.
+	Linked      bool     `json:"linked"`
+	LinkedFiles []string `json:"linked_files"`
 }
 
 type RegistryRecord struct {
@@ -261,6 +265,17 @@ type UserConfigDocument struct {
 	// Projects holds the per-project sections, keyed by the canonical absolute
 	// path of the root repository. Omitted from the file until one is set.
 	Projects map[string]UserProjectConfig `json:"projects,omitempty"`
+	// Profiles holds the named team profiles (see Profile). Omitted from the
+	// file until one is imported.
+	Profiles map[string]Profile `json:"profiles,omitempty"`
+	// ProfileSettings holds the profile.source key. Omitted until it is set.
+	ProfileSettings *UserProfileConfig `json:"profile,omitempty"`
+}
+
+// UserProfileConfig is the profile section of the user config: where
+// `flutree profile sync` reads the team profile from (a file or an https URL).
+type UserProfileConfig struct {
+	Source string `json:"source,omitempty"`
 }
 
 // UserProjectConfig is the per-project section: defaults for one root
@@ -570,6 +585,8 @@ type CreateDryPlan struct {
 	// a section.
 	ConfigFile    string
 	ConfigSources ConfigSources
+	// Profile is the name of the team profile applied to the plan ("" without one).
+	Profile string
 	// SDKManager and UpdateLocalBase are the settings resolved for Apply
 	// (project section over global config); empty means "read the global config".
 	SDKManager      SDKManager
@@ -606,8 +623,10 @@ type CreateResult struct {
 	// after a sync with origin.
 	LocalBaseUpdates []LocalBaseUpdate `json:"local_base_updates,omitempty"`
 	// ConfigSources says which layer decided each value; present only when the
-	// root repository has a project section in the local config.
+	// root repository has a project section or a matching profile.
 	ConfigSources ConfigSources `json:"config_sources,omitempty"`
+	// Profile names the team profile applied ("" and omitted without one).
+	Profile string `json:"profile,omitempty"`
 }
 
 // AgentDirFor returns the directory a coding agent should be opened from and
@@ -666,8 +685,10 @@ type AddRepoResult struct {
 	// after a sync with origin.
 	LocalBaseUpdates []LocalBaseUpdate `json:"local_base_updates,omitempty"`
 	// ConfigSources says which layer decided each value; present only when the
-	// root repository has a project section in the local config.
+	// root repository has a project section or a matching profile.
 	ConfigSources ConfigSources `json:"config_sources,omitempty"`
+	// Profile names the team profile applied ("" and omitted without one).
+	Profile string `json:"profile,omitempty"`
 }
 
 type UpdateInput struct {
@@ -712,15 +733,34 @@ const (
 	DoctorCheckSources  = "source_repos"
 	DoctorCheckMerged   = "merged_branches"
 	DoctorCheckDirty    = "dirty_worktrees"
-	DoctorCheckDisk     = "disk_usage"
-	DoctorCheckMCP      = "mcp_binary"
+	// DoctorCheckLinked appears only when a workspace holds a link-remote block.
+	DoctorCheckLinked = "linked_overrides"
+	DoctorCheckDisk   = "disk_usage"
+	DoctorCheckMCP    = "mcp_binary"
 )
 
 // Doctor fix actions.
 const (
 	DoctorFixRemoveEntry            = "remove_registry_entry"
 	DoctorFixRemoveWorktreeMetadata = "remove_worktree_metadata"
+	// DoctorFixPruneWorktrees runs `git worktree prune` in a known source
+	// repository. It is planned only when asked for (doctor --prune-worktrees).
+	DoctorFixPruneWorktrees = "prune_worktrees"
+	// DoctorFixRepairMCP rewrites the command of a flutree MCP client entry that
+	// is broken or version-pinned to the stable binary path. Subject is the
+	// client name; the file is backed up first.
+	DoctorFixRepairMCP = "repair_mcp_entry"
 )
+
+// DoctorOptions tunes one doctor run.
+type DoctorOptions struct {
+	// Base forces the base branch of the merged_branches check (it wins over the
+	// recorded base).
+	Base string
+	// PruneWorktrees plans a worktree prune fix for every known source
+	// repository that still lists worktrees whose folder is gone.
+	PruneWorktrees bool
+}
 
 // DoctorItem is one finding of a doctor check.
 type DoctorItem struct {
@@ -730,6 +770,12 @@ type DoctorItem struct {
 	Path    string `json:"path,omitempty"`
 	// SizeBytes is set by the disk_usage check.
 	SizeBytes *int64 `json:"size_bytes,omitempty"`
+	// Kind classifies an unregistered folder (registry_vs_disk check).
+	Kind string `json:"kind,omitempty"`
+	// BaseBranch, BaseInferred and MergeMethod describe a merged_branches item.
+	BaseBranch   string `json:"base_branch,omitempty"`
+	BaseInferred bool   `json:"base_inferred,omitempty"`
+	MergeMethod  string `json:"merge_method,omitempty"`
 }
 
 // DoctorCheck groups the findings of one check; Status is the worst of its items.
@@ -746,6 +792,8 @@ type DoctorFix struct {
 	Action      string `json:"action"`
 	Subject     string `json:"subject"`
 	Description string `json:"description"`
+	// Diff is the change a repair_mcp_entry fix makes to the client config.
+	Diff string `json:"diff,omitempty"`
 }
 
 // DoctorFixResult reports what happened to one fix: applied, skipped or failed.
@@ -754,6 +802,8 @@ type DoctorFixResult struct {
 	Subject string `json:"subject"`
 	Status  string `json:"status"`
 	Message string `json:"message,omitempty"`
+	// Backup is the copy of the config file taken before a repair_mcp_entry fix.
+	Backup string `json:"backup,omitempty"`
 }
 
 // DoctorReport is the versioned document printed by `flutree doctor --json`
