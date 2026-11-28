@@ -87,6 +87,13 @@ type LocalBasePort interface {
 	FastForwardLocalBase(repoRoot, base, checkoutPath string) error
 }
 
+// WorktreePrunePort is the optional git capability behind
+// `doctor --fix --prune-worktrees`.
+type WorktreePrunePort interface {
+	// PruneWorktrees prunes the worktree metadata whose folder is gone in repoRoot.
+	PruneWorktrees(repoRoot string) error
+}
+
 // SDKStatePort is the optional SDK capability behind "skipped: already pinned".
 type SDKStatePort interface {
 	// AlreadyConfigured reports whether the worktree itself already pins

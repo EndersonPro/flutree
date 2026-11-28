@@ -289,11 +289,11 @@ Detection never makes network calls: a client counts as present when its binary 
 | `create_workspace` | Create the workspace after the plan; needs `confirm=true` or the user's confirmation. The result says where it is (`container_path`) and the directory to open the agent from (`agent_dir`, with `agent_dir_reason`); the agent must tell you both. |
 | `workspace_status` | Read one workspace: validated status, branches, dirty state, ahead/behind (against `origin/<base>` when it exists), overrides. |
 | `list_worktrees` | List registered workspaces with their validated status (`show_all`, `global_scope`). |
-| `doctor` | Diagnose the state (registry vs disk, broken/prunable worktrees, missing source clones, merged branches, dirty worktrees, disk size, MCP binary). Read-only; `fix=true` applies the safe repairs after confirmation. |
+| `doctor` | Diagnose the state (registry vs disk, broken/prunable worktrees, missing source clones, merged branches, dirty worktrees, disk size, MCP binary). Read-only; `fix=true` applies the safe repairs after confirmation (`prune_worktrees=true` also prunes git worktree metadata in the known source repositories); `base` forces the base of the merged-branches check. |
 | `create_worktree` | Legacy one-shot create with no confirmation step; prefer `plan_create` + `create_workspace`. |
 | `add_repo` | Attach more repositories to an existing workspace. |
 | `complete_worktree` | Remove a workspace's worktrees (branches stay unless `delete_merged_branches=true`, which deletes the merged ones with `git branch -d`). Always asks the user first. |
-| `prune` | Report the workspaces that are merged, broken, missing or stale, with size, age and what removal would lose. Read-only; `apply=true` removes the safe ones (plus any named in `select`) after confirmation. Branches are never deleted. |
+| `prune` | Report the workspaces that are merged, broken, missing or stale, with size, age and what removal would lose. Read-only; `apply=true` removes the safe ones (plus any named in `select`, or every workspace with `all=true`) after confirmation; `include_unregistered=true` also removes the unregistered folders it lists; `base` forces the base of the merge checks. Branches are never deleted. |
 | `pubget` | Run `pub get` across the packages of a workspace. |
 | `verify_remote` | Check that a workspace resolves (and with `analyze=true` compiles) without its local overrides, in a temporary copy. Read-only for the workspace, but it runs network commands and needs git credentials. |
 | `clean_worktree` | Clean the managed worktree that contains the server's working directory. |
@@ -613,7 +613,7 @@ flutree complete feature-login --yes --delete-merged-branches
 Finds the workspaces that can be cleaned up and removes them on request.
 
 ```
-flutree prune [--dry-run] [--yes] [--select <workspace>...] [--stale-days N] [--json]
+flutree prune [--dry-run] [--yes] [--all] [--select <workspace>...] [--stale-days N] [--include-unregistered] [--base <branch>] [--json]
 ```
 
 | Flag | Type | Default | Description |
@@ -621,7 +621,10 @@ flutree prune [--dry-run] [--yes] [--select <workspace>...] [--stale-days N] [--
 | `--dry-run` | bool | `false` | Only report; never remove anything |
 | `--yes` | bool | `false` | Remove the safe candidates without prompting |
 | `--select` | string, repeatable | none | Workspace to remove even when it is dirty or unmerged |
-| `--stale-days` | int | `cleanup.stale_days` (60) | Age in days after which a workspace is stale |
+| `--stale-days` | int | `cleanup.stale_days` (60) | Age in days after which a workspace is stale; `0` treats every workspace as stale |
+| `--all` | bool | `false` | Select every registered workspace (the report still lists what would be lost; removal still needs `--yes` or the interactive confirmation) |
+| `--include-unregistered` | bool | `false` | Also remove the unregistered folders under `~/Documents/worktrees` that the report lists |
+| `--base` | string | none | Force this base branch for every merge check (default: the recorded base, else an inferred one) |
 
 A workspace is a candidate when its branch is merged into `origin/<base>` in every repository (the local base when there is no origin ref), when it is broken or missing (for example its source clone was deleted), or when it is older than the stale threshold. For each candidate the report shows size, age, dirty state, merge state and the reasons.
 
@@ -629,14 +632,19 @@ A workspace is a candidate when its branch is merged into `origin/<base>` in eve
 - `--yes` removes only the **safe** candidates: missing ones, and those with no uncommitted changes and nothing unmerged. A **broken** workspace whose folder still exists cannot be checked by git, so it is reported as unverified and needs `--select <workspace>`.
 - A dirty or unmerged workspace is never removed unless named with `--select`. The report always lists what that would lose: uncommitted files and unmerged commits (worktrees whose base cannot be compared are flagged as unverified, never treated as safe).
 - Healthy worktrees go through the same flow as `flutree complete`. Broken worktrees, which `git worktree remove` cannot handle, have their folder and registry entry deleted, only inside `~/Documents/worktrees`, only for registry-managed paths and without following symlinks.
+- A workspace whose folders are already gone (including a legacy entry that is not at `<container>/root/<repo>`) is removed whatever its layout: its registry entry and the git worktree metadata in the source repositories. `flutree complete` and `flutree doctor --fix` use the same routine for such entries.
 - Branches are never deleted; use `flutree complete --delete-merged-branches` for that.
-- `--json` prints one document with `"schema": "flutree.prune/v1"`: `{schema, dry_run, stale_days, candidates: [{name, branch, path, status, reason?, size_bytes, age_days, stale, dirty, merged, reasons, safe, selected, would_lose?, worktrees}], summary: {candidates, safe, total_size_bytes}, removed: [{name, status, message}]}`. The exit code is `1` when a removal failed.
+- **Unregistered folders.** Folders under `~/Documents/worktrees` that the registry does not know are always listed (`unregistered` in `--json`, `doctor` lists them too), classified as `live_worktree` (a git worktree of a known source repository), `dead_git` (a checkout whose git metadata is gone), `empty_or_non_git` (an empty or plain folder, or a symlink) or `foreign_git` (a checkout no known repository owns; never removed). `--include-unregistered` removes them under the same rules: the report shows the uncommitted files and unmerged commits first, `--yes` removes only the safe ones (empty folders, symlinks as links, clean live worktrees with nothing unmerged), the others need `--select <path relative to ~/Documents/worktrees>`, deletion stays inside the workspaces root, symlinks are never followed, and live worktrees go through `git worktree remove` in their owning repository. A `dead_git` checkout can never be verified: `cannot verify unpushed work: branch <b> not found locally or on origin` (or `branch unknown` when nothing remembers it) means it is only removed when named explicitly.
+- `--json` prints one document with `"schema": "flutree.prune/v1"`: `{schema, dry_run, stale_days, candidates: [{name, branch, path, status, reason?, size_bytes, age_days, stale, dirty, merged, reasons, safe, selected, would_lose?, worktrees}], summary: {candidates, safe, total_size_bytes, unregistered}, removed: [{name, status, message, kind?}], unregistered: [{name, path, kind, symlink?, repo_root?, branch?, size_bytes, dirty, dirty_files, unmerged_commits, safe, selected, removable, warning?, would_lose?}]}`. The exit code is `1` when a removal failed.
 
 ```bash
 flutree prune
 flutree prune --yes
 flutree prune --select wip-feature --yes
 flutree prune --stale-days 30 --json
+flutree prune --all --yes
+flutree prune --include-unregistered --yes
+flutree prune --include-unregistered --yes --select legacy/packages/pkg_old
 ```
 
 ### pubget
@@ -755,19 +763,21 @@ flutree completion powershell | Out-String | Invoke-Expression
 Read-only health report of everything flutree tracks.
 
 ```
-flutree doctor [--json] [--fix] [--yes]
+flutree doctor [--json] [--fix] [--yes] [--prune-worktrees] [--base <branch>]
 ```
 
 | Flag | Type | Default | Description |
 |------|------|---------|-------------|
 | `--fix` | bool | `false` | Apply the safe fixes listed in the report, after confirmation |
+| `--prune-worktrees` | bool | `false` | With `--fix`, also run `git worktree prune` in every known source repository that lists worktrees whose folder is gone (it also drops the metadata of worktrees flutree does not manage) |
+| `--base` | string | none | Force this base branch for the `merged_branches` check |
 | `--yes` | bool | `false` | Confirm `--fix` without prompting (required when there is no terminal) |
 
 Checks, each printed as a group with `[OK]`, `[WARN]` or `[ERR]` items:
 
 | Check | Reports |
 |-------|---------|
-| `registry_vs_disk` | Registry entries whose folder is gone `[ERR]`, and worktree folders under `~/Documents/worktrees` that are not in the registry (orphans) `[WARN]`. |
+| `registry_vs_disk` | Registry entries whose folder is gone `[ERR]`, and folders under `~/Documents/worktrees` that are not in the registry (orphans) `[WARN]`, with their `kind` (`live_worktree`, `dead_git`, `empty_or_non_git`, `foreign_git`); `flutree prune --include-unregistered` removes them, `doctor` never deletes folders. |
 | `worktree_health` | Worktrees whose folder exists but git rejects them (`gitdir_missing`, `not_registered_in_source`) `[ERR]`. |
 | `prunable_worktrees` | Per source repository, `git worktree list --porcelain` entries that are prunable `[WARN]`. |
 | `source_repos` | Workspaces whose source clone no longer exists `[ERR]`. |
@@ -776,14 +786,15 @@ Checks, each printed as a group with `[OK]`, `[WARN]` or `[ERR]` items:
 | `disk_usage` | Disk size per workspace (symlinks are not followed). |
 | `mcp_binary` | The flutree binary path, a live `mcp serve` handshake and the flutree entry of each detected MCP client. |
 
-The exit code is `0` when there is no `[ERR]` and `1` otherwise. `--json` prints one stable document with `"schema": "flutree.doctor/v1"`: `{schema, ok, summary: {ok, warn, err}, checks: [{id, title, status, items: [{status, subject?, message, path?, size_bytes?}]}], fixes: [{action, subject, description}], applied?}`.
+The exit code is `0` when there is no `[ERR]` and `1` otherwise. `--json` prints one stable document with `"schema": "flutree.doctor/v1"`: `{schema, ok, summary: {ok, warn, err}, checks: [{id, title, status, items: [{status, subject?, message, path?, size_bytes?, kind?, base_branch?, base_inferred?, merge_method?}]}], fixes: [{action, subject, description}], applied?}`.
 
-`--fix` lists the safe actions, asks for confirmation (or needs `--yes` when stdin or stdout is not a terminal; otherwise it exits `2` without changing anything) and applies only those: removing registry entries whose folder is gone, and removing the git metadata of exactly those flutree worktrees (`remove git metadata of <path> in <repo>`); worktrees you added yourself are never touched. A workspace whose root folder is gone but whose package folders still exist is left alone and the report suggests `flutree complete <ws> --force`. It never deletes folders or branches. After the fixes it checks again; `applied` lists what was done.
+`--fix` lists the safe actions, asks for confirmation (or needs `--yes` when stdin or stdout is not a terminal; otherwise it exits `2` without changing anything) and applies only those: removing registry entries whose folder is gone, and removing the git metadata of exactly those flutree worktrees (`remove git metadata of <path> in <repo>`); worktrees you added yourself are never touched. A workspace whose root folder is gone but whose package folders still exist is left alone and the report suggests `flutree complete <ws> --force`. With `--prune-worktrees` it also plans one `prune_worktrees` action per known source repository (`git worktree prune`), which removes the git metadata of every worktree whose folder is gone, flutree-managed or not. It never deletes folders or branches. After the fixes it checks again; `applied` lists what was done.
 
 ```bash
 flutree doctor
 flutree doctor --json
 flutree doctor --fix --yes
+flutree doctor --fix --prune-worktrees --yes
 ```
 
 ### mcp

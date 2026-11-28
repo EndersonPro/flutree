@@ -289,9 +289,14 @@ func TestCompleteRootRefusesUnexpectedRootPathLayout(t *testing.T) {
 	home := t.TempDir()
 	setTestHome(t, home)
 
+	// The folder exists, so flutree cannot tell which container to delete.
+	legacy := filepath.Join(destinationRoot(), "demo", "root-app")
+	if err := os.MkdirAll(legacy, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	g := &fakeGit{}
 	r := &fakeRegistry{records: []domain.RegistryRecord{{
-		Name: "demo", Branch: "feature/demo", Path: filepath.Join(destinationRoot(), "demo", "root-app"), RepoRoot: "/tmp/repo", Status: "active",
+		Name: "demo", Branch: "feature/demo", Path: legacy, RepoRoot: "/tmp/repo", Status: "active",
 	}}}
 	p := &fakePrompt{ok: true}
 
@@ -302,6 +307,26 @@ func TestCompleteRootRefusesUnexpectedRootPathLayout(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "Cannot determine worktree container") {
 		t.Fatalf("unexpected error message: %v", err)
+	}
+}
+
+// A legacy entry whose folder is gone has no container to delete: complete
+// forgets the entry like doctor --fix does instead of demanding the layout.
+func TestCompleteForgetsLegacyEntryWhoseFolderIsGone(t *testing.T) {
+	home := t.TempDir()
+	setTestHome(t, home)
+
+	g := &fakeGit{}
+	r := &fakeRegistry{records: []domain.RegistryRecord{{
+		Name: "demo", Branch: "feature/demo", Path: filepath.Join(destinationRoot(), "demo", "root-app"), RepoRoot: "/tmp/repo", Status: "active",
+	}}}
+
+	result, err := NewCompleteService(g, r, &fakePrompt{ok: true}).Run(domain.CompleteInput{Name: "demo", Yes: true})
+	if err != nil {
+		t.Fatalf("a legacy entry whose folder is gone must be completable: %v", err)
+	}
+	if !result.StaleCleaned || len(r.completed) != 1 || r.completed[0] != "demo" {
+		t.Fatalf("the entry must be forgotten as stale: cleaned=%v completed=%v", result.StaleCleaned, r.completed)
 	}
 }
 

@@ -11,6 +11,12 @@ type fakeDoctorRunner struct {
 	report  domain.DoctorReport
 	err     error
 	applied []domain.DoctorFix
+	options []domain.DoctorOptions
+}
+
+func (f *fakeDoctorRunner) DiagnoseWith(opts domain.DoctorOptions) (domain.DoctorReport, error) {
+	f.options = append(f.options, opts)
+	return f.Diagnose()
 }
 
 func (f *fakeDoctorRunner) Diagnose() (domain.DoctorReport, error) {
@@ -71,5 +77,13 @@ func TestDoctor_DiagnoseErrorIsToolError(t *testing.T) {
 	_, res := callJSON(t, makeDoctorHandler(MCPServices{Doctor: &fakeDoctorRunner{err: errors.New("registry unreadable")}}), map[string]any{})
 	if !res.IsError {
 		t.Fatal("a diagnose failure must be a tool error")
+	}
+}
+
+func TestDoctor_BaseAndPruneWorktreesAreForwarded(t *testing.T) {
+	fake := doctorWithFixes()
+	callJSON(t, makeDoctorHandler(MCPServices{Doctor: fake}), map[string]any{"base": " develop ", "prune_worktrees": true})
+	if len(fake.options) != 1 || fake.options[0].Base != "develop" || !fake.options[0].PruneWorktrees {
+		t.Fatalf("options = %+v", fake.options)
 	}
 }
