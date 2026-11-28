@@ -131,7 +131,7 @@ type LinkRemoteResult struct {
 	Unpushed  []string             `json:"unpushed"`
 	PushOrder []LinkRemotePushStep `json:"push_order"`
 	// TrackedLockfiles lists repositories that track pubspec.lock; it must be
-	// refreshed against the remote refs (verify-remote can do it).
+	// refreshed against the remote refs (pub get in a clean checkout of the pushed branch; verify-remote never changes it).
 	TrackedLockfiles []string `json:"tracked_lockfiles"`
 	// Overrides lists the pubspec_overrides.yaml files regenerated.
 	Overrides []string `json:"overrides"`

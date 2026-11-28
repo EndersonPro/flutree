@@ -270,7 +270,7 @@ func (s *LinkRemoteService) Run(input domain.LinkRemoteInput) (domain.LinkRemote
 		m := members[p.member]
 		if tracked, err := s.git.TracksFile(m.path, "pubspec.lock"); err == nil && tracked {
 			result.TrackedLockfiles = append(result.TrackedLockfiles, m.repoName)
-			result.Warnings = append(result.Warnings, m.repoName+" tracks pubspec.lock: it must be refreshed against the remote refs (flutree verify-remote "+ws+" can do it). flutree never commits.")
+			result.Warnings = append(result.Warnings, m.repoName+" tracks pubspec.lock: it must be refreshed against the remote refs. Run pub get in a clean checkout of the pushed branch (without pubspec_overrides.yaml) and commit it; flutree verify-remote "+ws+" only checks the root and never changes pubspec.lock. flutree never commits.")
 		}
 	}
 	for _, name := range result.Unpushed {

@@ -32,7 +32,7 @@ Everything flutree writes sits between '# flutree:managed-begin <workspace>' and
 
 If a package already has a manual entry outside the block you choose take-over (flutree replaces it while linked and gives it back on unlink), keep (leave the manual entry) or abort, with --on-conflict; in a terminal you are asked, without one the default is to abort with an error.
 
-Before writing, each referenced branch is looked up on origin with 'git ls-remote --heads'. An unreachable origin is an error ("fetch failed"); a branch that is not pushed yet is a warning and you choose continue or abort (--on-unpushed; abort without a terminal). The report ends with the push order: leaf packages first, packages that depend on them next, the root last. Repositories that track pubspec.lock are reported: it must be refreshed against the remote refs (verify-remote can do it).
+Before writing, each referenced branch is looked up on origin with 'git ls-remote --heads'. An unreachable origin is an error ("fetch failed"); a branch that is not pushed yet is a warning and you choose continue or abort (--on-unpushed; abort without a terminal). The report ends with the push order: leaf packages first, packages that depend on them next, the root last. Repositories that track pubspec.lock are reported: it must be refreshed against the remote refs with pub get in a clean checkout of the pushed branch, without pubspec_overrides.yaml (verify-remote only checks the root and never changes pubspec.lock).
 
 pubspec_overrides.yaml of the root and of every package is regenerated so a local 'pub get' keeps resolving to the worktrees.
 

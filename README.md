@@ -427,7 +427,7 @@ One ticket that touches the app (`app`) and two package repositories (`core`, an
 
 4. **Commit and push in order**: leaf packages first (`core`), then the packages that depend on them (`ui`), the root last. flutree never commits or pushes.
 
-5. **Check what CI will resolve.** `verify-remote` resolves every repository against the remote refs only and refreshes a tracked `pubspec.lock`.
+5. **Check what CI will resolve.** `verify-remote` resolves the root against the remote refs only, in a temporary copy, and changes nothing. It does not resolve the package repositories (their own CI does) and never refreshes a `pubspec.lock`: when a repository tracks one, run `pub get` in a clean checkout of its pushed branch (without `pubspec_overrides.yaml`), commit the lockfile and push again.
 
    ```bash
    flutree verify-remote abc-1
@@ -867,7 +867,7 @@ dependency_overrides:
 - **Real branches.** The ref is read from each worktree (`git`), never derived: one repository can be on `Feature/ABC-1/x` while the others are on `feature/abc-1/x`.
 - **Local resolution keeps working.** A `pubspec_overrides.yaml` replaces `dependency_overrides`, so the root's and every package's file is regenerated: committed overrides (the new git ones included) are carried and the workspace packages, including packages inside a repository's subfolder, are swapped to their worktree paths. A local `pub get` still resolves to the worktrees.
 - **Origin check.** Every referenced branch is looked up with `git ls-remote --heads` (nothing is fetched). An unreachable origin is the usual `fetch failed` git error. An unpushed branch is a warning with a continue/abort choice. The report ends with the push order: leaf packages first, packages that depend on them next, the root last.
-- **`pubspec.lock`.** Repositories that track it are reported: it must be refreshed against the remote refs (`flutree verify-remote` can do it).
+- **`pubspec.lock`.** Repositories that track it are reported: it must be refreshed against the remote refs: run `pub get` in a clean checkout of the pushed branch (without `pubspec_overrides.yaml`) and commit the result. `flutree verify-remote` only checks that the root resolves against the remote refs, in a temporary copy, and never changes `pubspec.lock`.
 - **Hub.** With `--via-hub` the other repositories override the hub and the hub's own `pubspec.yaml` links its packages, instead of every transitive package in the root. The hub is detected from the dependency graph (a package repository that depends on two or more other workspace packages and that another repository depends on); several candidates need `--hub`. A matching [team profile](#profile) names the hub (`hub`) and supplies defaults for `--via-hub`, `--on-unpushed` and `--on-conflict` (a flag always wins; `profile` and `profile_defaults` in `--json` say what it supplied).
 - **Never commits.** flutree changes files only; you commit, push and merge. `status` and `doctor` show a linked workspace.
 
