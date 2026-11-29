@@ -13,7 +13,8 @@ import (
 // MCP push_workspace tool share it.
 func newPushService() *app.PushService {
 	git := &infraGit.Gateway{}
-	return app.NewPushService(registry.NewDefault(), git, newLinkRemoteService())
+	reg := registry.NewDefault()
+	return app.NewPushService(reg, git, newLinkRemoteService()).WithDefaultBase(newDefaultBaseSource(reg))
 }
 
 func newPushCmd() *cobra.Command {

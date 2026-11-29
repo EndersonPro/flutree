@@ -19,6 +19,7 @@ type PushOrderSource interface {
 // PushGitPort is the git capability behind push.
 type PushGitPort interface {
 	CurrentBranch(repoRoot string) (string, error)
+	BaseBranchExists(repoRoot, branch string) (bool, error)
 	IsDirty(path string) (bool, error)
 	PushStatusPort
 	UnpushedPort
@@ -33,6 +34,15 @@ type PushService struct {
 	registry RegistryPort
 	git      PushGitPort
 	order    PushOrderSource
+	// defaultBase feeds base inference for records without a base_branch.
+	defaultBase DefaultBaseSource
+}
+
+// WithDefaultBase sets the configured default base used to infer the base
+// branch of a record that has none.
+func (s *PushService) WithDefaultBase(source DefaultBaseSource) *PushService {
+	s.defaultBase = source
+	return s
 }
 
 func NewPushService(registry RegistryPort, git PushGitPort, order PushOrderSource) *PushService {
@@ -86,7 +96,7 @@ func (s *PushService) Run(input domain.PushInput) (domain.PushResult, error) {
 				"The worktree of '"+m.repo+"' has a detached HEAD.",
 				"Check out the workspace branch in "+m.rec.Path+" before pushing; flutree never pushes a detached HEAD.", nil)
 		}
-		if base := strings.TrimSpace(m.rec.BaseBranch); base != "" && base == m.branch {
+		if base, hit := s.baseBranchHit(m.rec, m.branch); hit {
 			return result, domain.NewError(domain.CategoryPrecondition, 3,
 				"Refusing to push the base branch '"+base+"' of '"+m.repo+"'.",
 				"The workspace branch of '"+m.repo+"' is its base branch. Check out the ticket branch in "+m.rec.Path+" first; flutree only pushes work branches.", nil)
@@ -118,6 +128,23 @@ func (s *PushService) Run(input domain.PushInput) (domain.PushResult, error) {
 	}
 	s.execute(&result)
 	return result, nil
+}
+
+// baseBranchHit reports whether branch is the base branch of rec: the recorded
+// one or, for a record without base_branch, the one prune and complete infer
+// (an ambiguous inference refuses any of its candidates).
+func (s *PushService) baseBranchHit(rec domain.RegistryRecord, branch string) (string, bool) {
+	inf := baseResolver{git: s.git, defaultBase: s.defaultBase}.resolve(rec)
+	candidates := inf.Candidates
+	if !inf.Ambiguous {
+		candidates = []string{inf.Base}
+	}
+	for _, c := range candidates {
+		if c = strings.TrimSpace(c); c != "" && c == branch {
+			return c, true
+		}
+	}
+	return "", false
 }
 
 // orderMembers sorts members by the dependency order of link-remote. Only an

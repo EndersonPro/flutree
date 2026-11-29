@@ -62,6 +62,12 @@ type DefaultBaseSource func(rec domain.RegistryRecord) string
 // tells the base.
 var closestBaseCandidates = []string{"develop", "main", "master"}
 
+// baseExistsGit is what the resolver needs of git beyond the optional
+// BaseInferencePort and BaseTiePort capabilities it looks for on the same value.
+type baseExistsGit interface {
+	BaseBranchExists(repoRoot, branch string) (bool, error)
+}
+
 // baseInference is the base chosen for one worktree.
 type baseInference struct {
 	Base string
@@ -81,7 +87,7 @@ type baseInference struct {
 // must resolve in the repository; when nothing does, Base is empty and the
 // worktree stays unverified (never assumed merged).
 type baseResolver struct {
-	git         GitPort
+	git         baseExistsGit
 	forced      string
 	defaultBase DefaultBaseSource
 }
