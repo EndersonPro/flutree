@@ -94,8 +94,9 @@ func (s *SyncService) Run(input domain.SyncInput) (domain.SyncResult, error) {
 		Strategy: strategy, Repos: []domain.SyncRepo{},
 	}
 	pubspecChanged := false
+	var pending []asideBlock
 	for _, m := range selected {
-		repo, changed := s.syncRepo(sp, root.Name, m, input, strategy)
+		repo, changed := s.syncRepo(sp, root.Name, m, input, strategy, &pending)
 		pubspecChanged = pubspecChanged || changed
 		result.Repos = append(result.Repos, repo)
 	}
@@ -116,13 +117,16 @@ func (s *SyncService) Run(input domain.SyncInput) (domain.SyncResult, error) {
 	}
 
 	if pubspecChanged {
-		s.refreshAfterPubspecChange(&result, root, packages, members)
+		s.refreshAfterPubspecChange(&result, root, packages, members, len(pending) > 0)
 	}
+	s.warnUnrestored(&result, pending)
 	return result, nil
 }
 
 // syncRepo syncs one repository and reports whether its pubspec.yaml changed.
-func (s *SyncService) syncRepo(sp SyncPort, ws string, m syncMember, input domain.SyncInput, strategy string) (domain.SyncRepo, bool) {
+// A managed block that the update changed underneath is added to pending: the
+// link refresh regenerates it.
+func (s *SyncService) syncRepo(sp SyncPort, ws string, m syncMember, input domain.SyncInput, strategy string, pending *[]asideBlock) (domain.SyncRepo, bool) {
 	rec := m.rec
 	repo := domain.SyncRepo{
 		Repo: m.repoName, Role: m.role, Path: rec.Path, Branch: rec.Branch, Base: strings.TrimSpace(rec.BaseBranch),
@@ -154,7 +158,7 @@ func (s *SyncService) syncRepo(sp SyncPort, ws string, m syncMember, input domai
 		return skip("HEAD is detached (not on a branch)")
 	}
 	repo.Branch = state.Branch
-	dirty, err := s.dirtyFiles(rec.Path, ws)
+	dirty, aside, err := s.dirtyFiles(rec.Path, ws)
 	if err != nil {
 		return fail(err)
 	}
@@ -214,16 +218,28 @@ func (s *SyncService) syncRepo(sp SyncPort, ws string, m syncMember, input domai
 	if err != nil {
 		return fail(err)
 	}
+	// The managed blocks are flutree's own temporary change: set them aside so
+	// git sees a clean worktree, and put them back exactly as they were when
+	// the update fails or conflicts.
+	if len(aside) > 0 {
+		if err := s.setAside(rec.Path, aside); err != nil {
+			putBackExactly(aside)
+			return fail(err)
+		}
+	}
 	planned := repo.Action
 	conflicts, err := sp.SyncUpdate(rec.Path, repo.Base, planned)
 	if err != nil {
+		putBackExactly(aside)
 		return fail(err)
 	}
 	if len(conflicts) > 0 {
+		putBackExactly(aside)
 		repo.Action, repo.Conflicts = domain.SyncActionConflict, conflicts
 		repo.Reason = "the " + planned + " conflicts and was aborted; the worktree is unchanged"
 		return repo, false
 	}
+	*pending = append(*pending, s.putBack(aside)...)
 	repo.Applied = true
 	after, err := sp.HeadSHA(rec.Path)
 	if err != nil {
@@ -235,32 +251,122 @@ func (s *SyncService) syncRepo(sp SyncPort, ws string, m syncMember, input domai
 	return repo, repo.PubspecChanged
 }
 
-// dirtyFiles counts the uncommitted entries of a worktree. A pubspec.yaml that
-// only holds the managed block of link-remote is not counted: it is flutree's
-// own temporary change, not work to protect.
-func (s *SyncService) dirtyFiles(worktree, ws string) (int, error) {
+// asideBlock is a pubspec.yaml whose only uncommitted change is a managed block
+// of the workspace: original is the file as found, stripped the same file with
+// the blocks removed, which is byte-identical to what HEAD holds.
+type asideBlock struct {
+	file, rel, original, stripped string
+}
+
+// dirtyFiles counts the uncommitted entries of a worktree. A pubspec.yaml whose
+// only change is the managed block of link-remote is not counted: it is
+// flutree's own temporary change, not work to protect. The block is verified,
+// not assumed: removing it must give back exactly the committed file, otherwise
+// the file counts as the user's change. The verified files are returned so sync
+// can set them aside while it updates the branch.
+func (s *SyncService) dirtyFiles(worktree, ws string) (int, []asideBlock, error) {
 	status, ok := s.git.(WorktreeStatusPort)
 	if !ok {
-		return s.git.DirtyFileCount(worktree)
+		n, err := s.git.DirtyFileCount(worktree)
+		return n, nil, err
 	}
 	entries, err := status.StatusEntries(worktree)
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
-	managed := map[string]bool{}
+	managed := map[string]string{}
 	for _, file := range linkedPubspecs(ws, worktree) {
 		if rel, err := filepath.Rel(worktree, file); err == nil {
-			managed[filepath.ToSlash(rel)] = true
+			managed[filepath.ToSlash(rel)] = file
 		}
 	}
 	count := 0
+	var aside []asideBlock
 	for _, entry := range entries {
-		if strings.TrimSpace(entry.Code) == "M" && managed[entry.Path] {
-			continue
+		if file, isManaged := managed[entry.Path]; isManaged && entry.Code == " M" {
+			if block, ok := s.verifyBlockOnly(status, worktree, ws, entry.Path, file); ok {
+				aside = append(aside, block)
+				continue
+			}
 		}
 		count++
 	}
-	return count, nil
+	return count, aside, nil
+}
+
+func (s *SyncService) verifyBlockOnly(status WorktreeStatusPort, worktree, ws, rel, file string) (asideBlock, bool) {
+	raw, err := os.ReadFile(file)
+	if err != nil {
+		return asideBlock{}, false
+	}
+	stripped, _, err := stripManagedBlock(string(raw), ws, nil)
+	if err != nil || stripped == string(raw) {
+		return asideBlock{}, false
+	}
+	head, found, err := status.HeadFile(worktree, rel)
+	if err != nil || !found || head != stripped {
+		return asideBlock{}, false
+	}
+	return asideBlock{file: file, rel: rel, original: string(raw), stripped: stripped}, true
+}
+
+// setAside writes the committed content of every block file and checks that git
+// agrees the worktree is clean.
+func (s *SyncService) setAside(worktree string, aside []asideBlock) error {
+	for _, a := range aside {
+		if err := os.WriteFile(a.file, []byte(a.stripped), 0o644); err != nil {
+			return err
+		}
+	}
+	status, ok := s.git.(WorktreeStatusPort)
+	if !ok {
+		return nil
+	}
+	entries, err := status.StatusEntries(worktree)
+	if err != nil {
+		return err
+	}
+	if len(entries) > 0 {
+		return domain.NewError(domain.CategoryGit, 1, "Could not set the link-remote managed block aside before syncing.",
+			"The worktree is still not clean ("+entries[0].Path+"); nothing was synced and the block was put back.", nil)
+	}
+	return nil
+}
+
+// putBackExactly restores the original bytes of every set-aside file: the
+// worktree ends exactly as it was before sync.
+func putBackExactly(aside []asideBlock) {
+	for _, a := range aside {
+		_ = os.WriteFile(a.file, []byte(a.original), 0o644)
+	}
+}
+
+// putBack restores a block file the update did not touch to its original
+// bytes. A file the update changed (upstream edited the pubspec.yaml) cannot
+// take the old block back; it is returned for the link refresh to regenerate.
+func (s *SyncService) putBack(aside []asideBlock) []asideBlock {
+	var changed []asideBlock
+	for _, a := range aside {
+		current, err := os.ReadFile(a.file)
+		if err == nil && string(current) != a.stripped {
+			changed = append(changed, a)
+			continue
+		}
+		_ = os.WriteFile(a.file, []byte(a.original), 0o644)
+	}
+	return changed
+}
+
+// warnUnrestored reports a managed block that the update replaced and that the
+// link refresh did not bring back.
+func (s *SyncService) warnUnrestored(result *domain.SyncResult, pending []asideBlock) {
+	for _, a := range pending {
+		raw, err := os.ReadFile(a.file)
+		if err == nil && len(findLinkedWorkspaces(string(raw))) > 0 {
+			continue
+		}
+		result.Warnings = append(result.Warnings, "The link-remote managed block of "+a.rel+" in '"+filepath.Base(filepath.Dir(a.file))+"' could not be restored after the sync changed that file; run 'flutree link-remote "+result.Workspace+"' to add it again.")
+	}
 }
 
 func anyPubspec(files []string) bool {
@@ -275,12 +381,12 @@ func anyPubspec(files []string) bool {
 // refreshAfterPubspecChange rewrites the workspace overrides (and refreshes the
 // link-remote blocks of a linked workspace) after a sync changed a pubspec.yaml.
 // A dry run only reports it.
-func (s *SyncService) refreshAfterPubspecChange(result *domain.SyncResult, root domain.RegistryRecord, packages []domain.RegistryRecord, members []syncMember) {
+func (s *SyncService) refreshAfterPubspecChange(result *domain.SyncResult, root domain.RegistryRecord, packages []domain.RegistryRecord, members []syncMember, blocksSetAside bool) {
 	paths := make([]string, 0, len(members))
 	for _, m := range members {
 		paths = append(paths, m.rec.Path)
 	}
-	linked := len(linkedPubspecs(root.Name, paths...)) > 0
+	linked := blocksSetAside || len(linkedPubspecs(root.Name, paths...)) > 0
 	if result.DryRun {
 		if linked {
 			result.Warnings = append(result.Warnings, "The workspace is linked by link-remote: a real sync refreshes its managed blocks after the pubspec.yaml change.")

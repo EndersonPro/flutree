@@ -10,6 +10,16 @@ Each item states what changed, who is affected and what to do.
 
 ## Next release (unreleased)
 
+### Fixed: sync in linked workspaces and push to an existing branch
+
+- `flutree sync` on a workspace linked by `link-remote` now works when the only uncommitted change of a
+  repository is the managed block: the block is set aside during the update and restored (or regenerated
+  when upstream changed the `pubspec.yaml`); `sync --offline` also keeps the link refresh offline.
+- `flutree push` and `status` (`ready_to_push`) compare a branch that already exists on origin with
+  `origin/<branch>` itself, not with every origin ref: a ticket branch fast-forwarded to a newer
+  `origin/main` is pushed, and a branch that only lags behind its own remote branch is skipped as
+  "behind origin". **Who is affected:** nobody who relied on the old, wrong "up to date" answer.
+
 ### New: create --from-existing
 
 - `flutree create --from-existing` (MCP `from_existing` on `plan_create` and `create_workspace`) joins or

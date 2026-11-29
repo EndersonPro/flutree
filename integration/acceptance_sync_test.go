@@ -561,6 +561,88 @@ func TestACC_SYN_OfflineSyncKeepsOfflineWhenRelinking(t *testing.T) {
 	}
 }
 
+// Review finding: a linked workspace whose only uncommitted changes are the
+// managed blocks can be synced for real: the block is set aside while git
+// updates the branch and comes back on top of the new upstream content.
+func TestACC_SYN_LinkedWorkspaceSyncsWithItsUncommittedManagedBlocks(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+	}{{"merge", nil}, {"rebase", []string{"--rebase"}}} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := accSynLinked(t)
+			root := s.wt["root-app"]
+			accPshCommit(t, root, "own.txt") // an own commit, so the update is a merge/rebase
+			accSynLinkedAdvance(t, s, "root-app", func(clone string) {
+				accSynReplaceInFile(t, filepath.Join(clone, "pubspec.yaml"), "# The application.", "# The upstream application.")
+			})
+
+			out := accSynLinkedRun(t, s, 0, tc.args...)
+			rootRepo := out.repo(t, "root-app")
+			if !rootRepo.Applied || rootRepo.Action == "skipped" || rootRepo.Action == "conflict" {
+				t.Fatalf("root-app = %+v, want the sync applied", rootRepo)
+			}
+			got := s.read(t, "root-app", "pubspec.yaml")
+			if !strings.Contains(got, "# The upstream application.") {
+				t.Errorf("the upstream change must be in pubspec.yaml:\n%s", got)
+			}
+			if strings.Count(got, "flutree:managed-begin") != 1 || !strings.Contains(got, "flutree:managed-end") {
+				t.Errorf("the managed block must be back, exactly once:\n%s", got)
+			}
+			if status := strings.TrimSpace(runGit(t, root, "status", "--porcelain")); !strings.HasSuffix(status, "pubspec.yaml") || strings.Count(status, "\n") != 0 {
+				t.Errorf("only the managed pubspec.yaml may be uncommitted, got:\n%s", status)
+			}
+			if tc.name == "merge" && accSynParents(t, root) != 2 {
+				t.Errorf("the default strategy merges")
+			}
+			if out.LinkRefresh == nil || !out.LinkRefresh.Applied {
+				t.Errorf("link_refresh = %+v, want applied", out.LinkRefresh)
+			}
+		})
+	}
+
+	t.Run("a conflict leaves the worktree byte-identical, block included", func(t *testing.T) {
+		s := accSynLinked(t)
+		root := s.wt["root-app"]
+		accPshCommit(t, root, "clash.txt")
+		writeFile(t, filepath.Join(root, "clash.txt"), "mine\n")
+		runGit(t, root, "add", "-A")
+		runGit(t, root, "-c", "user.email=me@example.com", "-c", "user.name=Me", "commit", "-q", "-m", "mine")
+		accSynLinkedAdvance(t, s, "root-app", func(clone string) {
+			writeFile(t, filepath.Join(clone, "clash.txt"), "theirs\n")
+		})
+		pubspecBefore := s.read(t, "root-app", "pubspec.yaml")
+		headBefore, statusBefore := accSynHead(t, root), runGit(t, root, "status", "--porcelain")
+
+		out := accSynLinkedRun(t, s, 1)
+		if repo := out.repo(t, "root-app"); repo.Action != "conflict" {
+			t.Fatalf("root-app = %+v, want a conflict", repo)
+		}
+		if got := s.read(t, "root-app", "pubspec.yaml"); got != pubspecBefore {
+			t.Errorf("pubspec.yaml must be byte-identical after the conflict\nbefore:\n%s\nafter:\n%s", pubspecBefore, got)
+		}
+		if accSynHead(t, root) != headBefore || runGit(t, root, "status", "--porcelain") != statusBefore {
+			t.Error("HEAD and status must be unchanged after the conflict")
+		}
+	})
+
+	t.Run("any other uncommitted change still skips the repository", func(t *testing.T) {
+		s := accSynLinked(t)
+		root := s.wt["root-app"]
+		accSynLinkedAdvance(t, s, "root-app", func(clone string) { writeFile(t, filepath.Join(clone, "new.txt"), "n\n") })
+		writeFile(t, filepath.Join(root, "README.md"), "edited\n")
+		pubspecBefore := s.read(t, "root-app", "pubspec.yaml")
+
+		out := accSynLinkedRun(t, s, 3)
+		if repo := out.repo(t, "root-app"); repo.Action != "skipped" || !strings.Contains(repo.Reason, "uncommitted") {
+			t.Errorf("root-app = %+v, want skipped as dirty", repo)
+		}
+		if s.read(t, "root-app", "pubspec.yaml") != pubspecBefore || s.read(t, "root-app", "README.md") != "edited\n" {
+			t.Error("a skipped repository keeps its files, block included")
+		}
+	})
+}
+
 // ------------------------------------------------------------------ MCP
 
 func TestACC_SYN_MCPToolPlansFirstAndAppliesOnlyWithConfirm(t *testing.T) {
