@@ -49,26 +49,22 @@ func TestApplyFix_BacksUpAndReportsPath(t *testing.T) {
 }
 
 func TestApplyFix_NoBackupWhenRefused(t *testing.T) {
-	cwd := t.TempDir()
+	home, cwd := t.TempDir(), t.TempDir()
 	stable := executableStub(t)
-	// A commented JSONC config is refused before any backup is taken.
-	cur := filepath.Join(cwd, ".vscode", "mcp.json")
-	if err := os.MkdirAll(filepath.Dir(cur), 0o755); err != nil {
+	// An inline-table entry with a comment cannot be edited in place and a
+	// rewrite would drop the comment: refused before any backup survives.
+	cfg := filepath.Join(cwd, ".codex", "config.toml")
+	if err := os.MkdirAll(filepath.Dir(cfg), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(cur, []byte("{\n // c\n \"servers\":{\"flutree\":{\"command\":\"/gone/flutree\"}}}"), 0o600); err != nil {
+	original := "# mine\n[mcp_servers]\nflutree = { command = \"/gone/flutree\", args = [\"mcp\", \"serve\"] }\n"
+	if err := os.WriteFile(cfg, []byte(original), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	// Detection looks for the VS Code user-data directory under home (APPDATA
-	// on Windows, which the runner sets outside the test home).
-	home := t.TempDir()
-	t.Setenv("APPDATA", filepath.Join(home, "AppData", "Roaming"))
-	for _, d := range []string{filepath.Join(home, ".config", "Code"), filepath.Join(home, "Library", "Application Support", "Code"), filepath.Join(home, "AppData", "Roaming", "Code")} {
-		if err := os.MkdirAll(d, 0o755); err != nil {
-			t.Fatal(err)
-		}
+	if err := os.MkdirAll(filepath.Join(home, ".codex"), 0o755); err != nil {
+		t.Fatal(err)
 	}
-	inst := mcpinstall.NewInstaller([]mcpinstall.Merger{mcpinstall.NewVSCodeMerger(home)}, mcpinstall.ExecResolver("/x"))
+	inst := mcpinstall.NewInstaller([]mcpinstall.Merger{mcpinstall.NewCodexMerger(home)}, mcpinstall.ExecResolver("/x"))
 	opts := mcpinstall.Options{Scope: mcpinstall.ScopeProject, Cwd: cwd}
 	plan, _ := inst.PlanFix(opts, stable)
 	if len(plan) != 1 {
@@ -76,9 +72,12 @@ func TestApplyFix_NoBackupWhenRefused(t *testing.T) {
 	}
 	res := inst.ApplyFix(opts, plan, false)
 	if res[0].Status != mcpinstall.OutcomeError || res[0].Backup != "" {
-		t.Fatalf("commented config should be refused without backup: %+v", res)
+		t.Fatalf("a config that cannot be edited in place should be refused without backup: %+v", res)
 	}
-	if m, _ := filepath.Glob(cur + mcpinstall.BackupInfix + "*"); len(m) != 0 {
+	if got, _ := os.ReadFile(cfg); string(got) != original {
+		t.Fatalf("refused config must be untouched:\n%s", got)
+	}
+	if m, _ := filepath.Glob(cfg + mcpinstall.BackupInfix + "*"); len(m) != 0 {
 		t.Fatalf("no backup expected, got %v", m)
 	}
 }

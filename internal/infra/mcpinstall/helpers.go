@@ -281,16 +281,44 @@ func setEntryCommand(raw json.RawMessage, absCmd string) (json.RawMessage, error
 	return json.Marshal(e)
 }
 
+// patchJSONFile rewrites the command of the entry at entryPath in place (see
+// patchJSONCommand) and writes the file atomically with its permissions.
+func patchJSONFile(path string, entryPath []string, absCmd string) error {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	patched, err := patchJSONCommand(data, entryPath, absCmd)
+	if err != nil {
+		return err
+	}
+	return writeKeepingMode(path, patched)
+}
+
+// writeKeepingMode writes data atomically, keeping the permissions of an
+// existing file (0o600 for a new one).
+func writeKeepingMode(path string, data []byte) error {
+	perm := fs.FileMode(0o600)
+	if info, err := os.Stat(path); err == nil {
+		perm = info.Mode().Perm()
+	}
+	return atomicWrite(path, data, perm)
+}
+
 // jsonSetCommandOpt rewrites the command of root[key][flutree] in the JSON
-// file, leaving everything else as is.
+// file, leaving everything else as is: the command value is replaced in the
+// original bytes, so key order, indentation, line endings and comments stay.
+// A layout the in-place editor cannot follow falls back to a full rewrite,
+// which is refused when the file has comments or trailing commas.
 func jsonSetCommandOpt(path, key string, allowJSONC bool) func(string) (Outcome, error) {
 	return func(absCmd string) (Outcome, error) {
 		var (
-			root map[string]json.RawMessage
-			err  error
+			root  map[string]json.RawMessage
+			lossy bool
+			err   error
 		)
 		if allowJSONC {
-			root, _, err = loadJSONCMap(path)
+			root, lossy, err = loadJSONCMap(path)
 		} else {
 			root, err = loadJSONMap(path)
 		}
@@ -308,6 +336,16 @@ func jsonSetCommandOpt(path, key string, allowJSONC bool) func(string) (Outcome,
 		updated, err := setEntryCommand(entry, absCmd)
 		if err != nil {
 			return OutcomeError, err
+		}
+		perr := patchJSONFile(path, []string{key, entryName}, absCmd)
+		if perr == nil {
+			return OutcomeConfigured, nil
+		}
+		if !errors.Is(perr, errNoSurgicalEdit) {
+			return OutcomeError, fmt.Errorf("write config: %w", perr)
+		}
+		if lossy {
+			return OutcomeError, fmt.Errorf("config contains comments and the %q entry cannot be edited in place; change its command in %s by hand", entryName, path)
 		}
 		servers[entryName] = updated
 		ser, err := json.Marshal(servers)

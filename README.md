@@ -174,7 +174,7 @@ flutree mcp install --repair             # fix entries that point to a deleted o
 
 The installer is non-destructive: existing keys and other servers are preserved, and an existing flutree entry is kept unless you pass `--force`. It always writes the stable path of the binary (the one on `PATH`, the Homebrew `bin` or Scoop shim), never a `Cellar/<version>` path.
 
-After `brew upgrade flutree` (or any upgrade that moves the binary), run `flutree mcp install --repair` if an agent stops starting the MCP server: it rewrites only the `command` of every flutree entry that is missing or version-pinned, shows a diff per file, and copies each file it changes to `<file>.flutree-bak-<timestamp>`. `--dry-run` shows the diffs without writing, `--json` prints `{dry_run, binary, warning?, fixes: [{client, config_path, from, to, reason, diff, status?, backup?}]}`. `flutree doctor --fix` and `flutree mcp doctor --fix` apply the same repair. A config that cannot be read (for example malformed JSON) is reported as an error (`reason: unreadable`, exit code 1) and never rewritten.
+After `brew upgrade flutree` (or any upgrade that moves the binary), run `flutree mcp install --repair` if an agent stops starting the MCP server: it rewrites only the `command` of every flutree entry that is missing or version-pinned (an in-place edit of that one value: key order, indentation, line endings and comments of the file stay byte for byte), shows a diff per file, and copies each file it changes to `<file>.flutree-bak-<timestamp>`. `--dry-run` shows the diffs without writing, `--json` prints `{dry_run, binary, warning?, fixes: [{client, config_path, from, to, reason, diff, status?, backup?}]}`. `flutree doctor --fix` and `flutree mcp doctor --fix` apply the same repair. A config that cannot be read (for example malformed JSON) is reported as an error (`reason: unreadable`, exit code 1) and never rewritten.
 
 ### Step 3: check the installation
 
@@ -1059,7 +1059,7 @@ flutree mcp install [flags]
 | `--scope` | string | `user` | `user` or `project` (the current directory). Clients without a project config report `unsupported_scope` |
 | `--dry-run` | bool | `false` | Show the target file and entry per client without writing (works with `--json`) |
 | `--force` | bool | `false` | Overwrite existing entries; also strips comments from JSONC/TOML configs |
-| `--repair` | bool | `false` | Only rewrite existing flutree entries whose command is missing or version-pinned (`Cellar/<version>`, `scoop/apps/flutree/<version>`) to the stable path. Shows a diff per file and backs each changed file up to `<file>.flutree-bak-<timestamp>`; with `--dry-run` it only shows the diffs; with `--force` it also rewrites configs that contain comments |
+| `--repair` | bool | `false` | Only rewrite existing flutree entries whose command is missing or version-pinned (`Cellar/<version>`, `scoop/apps/flutree/<version>`) to the stable path. Shows a diff per file and backs each changed file up to `<file>.flutree-bak-<timestamp>`; with `--dry-run` it only shows the diffs; the edit is made in place (key order, indentation, line endings and comments are kept), so `--force` is not needed |
 
 ```bash
 flutree mcp install --repair --dry-run

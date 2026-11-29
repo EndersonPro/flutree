@@ -211,8 +211,10 @@ func (c *codexMerger) EntryCommand() (string, bool, error) {
 	return cmd, true, nil
 }
 
-// SetCommand replaces only the command of [mcp_servers.flutree]; args, env and
-// every other key are kept.
+// SetCommand replaces only the command of [mcp_servers.flutree] in the original
+// bytes; args, env, comments, order and every other key are kept. An entry
+// layout it cannot follow (inline table) is rewritten only when the file has
+// no comments.
 func (c *codexMerger) SetCommand(absCmd string) (Outcome, error) {
 	path := c.ConfigPath()
 	root, err := loadTOMLMap(path)
@@ -226,6 +228,20 @@ func (c *codexMerger) SetCommand(absCmd string) (Outcome, error) {
 	e, ok := servers[entryName].(map[string]any)
 	if !ok {
 		return OutcomeNotFound, nil
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return OutcomeError, fmt.Errorf("codex: %w", err)
+	}
+	patched, perr := patchTOMLCommand(data, absCmd)
+	if perr == nil {
+		if err := writeKeepingMode(path, patched); err != nil {
+			return OutcomeError, fmt.Errorf("codex: write config: %w", err)
+		}
+		return OutcomeConfigured, nil
+	}
+	if tomlHasComments(data) {
+		return OutcomeError, fmt.Errorf("codex: config contains comments and the %q entry cannot be edited in place; change its command in %s by hand", entryName, path)
 	}
 	e["command"] = absCmd
 	if err := writeTOMLMap(path, root); err != nil {

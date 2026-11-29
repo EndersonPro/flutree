@@ -3,11 +3,7 @@ package mcpinstall
 import (
 	"fmt"
 	"os"
-	"path/filepath"
-	"strings"
 	"time"
-
-	"github.com/tidwall/jsonc"
 )
 
 // FixReason says why an entry needs rewriting.
@@ -135,12 +131,15 @@ func (inst *Installer) UnreadableConfigs(opts Options) ([]FixItem, error) {
 	return items, nil
 }
 
-// ApplyFix rewrites only the command of each planned entry (SetCommand),
-// preserving args, every other field of the entry and every other server. A config with
-// comments (JSONC or TOML) is refused unless force is set, the same policy as
-// install. Each file is copied to <file>.flutree-bak-<timestamp> before its
-// first rewrite and the backup path is reported in the item.
-func (inst *Installer) ApplyFix(opts Options, items []FixItem, force bool) []FixItem {
+// ApplyFix rewrites only the command of each planned entry (SetCommand) in the
+// original bytes of the config: args, every other field, every other server,
+// key order, indentation, line endings and comments are kept. force is kept
+// for compatibility and no longer needed, because nothing is stripped. A
+// config whose entry layout cannot be edited in place and that has comments
+// is refused with a message. Each file is copied to
+// <file>.flutree-bak-<timestamp> before its first rewrite and the backup path
+// is reported in the item.
+func (inst *Installer) ApplyFix(opts Options, items []FixItem, _ bool) []FixItem {
 	out := make([]FixItem, len(items))
 	backups := map[string]string{}
 	now := time.Now()
@@ -158,11 +157,6 @@ func (inst *Installer) ApplyFix(opts Options, items []FixItem, force bool) []Fix
 				continue
 			}
 			m = scoped
-			if !force && hasComments(scoped.ConfigPath()) {
-				out[i].Status = OutcomeError
-				out[i].Message = fmt.Sprintf("%s: config contains comments; use --force to strip them and proceed", it.Client)
-				continue
-			}
 		}
 		c, ok := m.(Client)
 		if !ok {
@@ -203,17 +197,4 @@ func (inst *Installer) merger(name string) Merger {
 		}
 	}
 	return nil
-}
-
-// hasComments reports whether rewriting the file would drop comments or
-// trailing commas (JSONC) or comments (TOML).
-func hasComments(path string) bool {
-	data, err := os.ReadFile(path)
-	if err != nil || len(data) == 0 {
-		return false
-	}
-	if strings.EqualFold(filepath.Ext(path), ".toml") {
-		return tomlHasComments(data)
-	}
-	return string(jsonc.ToJSONInPlace(append([]byte(nil), data...))) != string(data)
 }

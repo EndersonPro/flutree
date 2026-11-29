@@ -171,6 +171,24 @@ old behavior may notice.
   repository and import it with `flutree profile import <file|https-url>`. flutree never fetches
   automatically, accepts only `https://` URLs and shows the diff before changing anything.
 
+### `mcp install --repair` edits only the command in place
+
+- **What changed:** `flutree mcp install --repair` (and `mcp doctor --fix` /
+  `doctor --fix`, which share it) now replaces only the `command` value of the
+  flutree entry inside the original bytes of the client config. Key order,
+  indentation (spaces or tabs), line endings (LF or CRLF), unrelated keys and
+  servers, and comments (JSONC and TOML) stay exactly as they were. Before, JSON
+  files were re-serialized (keys sorted, 2-space indent) and TOML files were
+  re-marshaled, and a config with comments was refused unless `--force`. Repair
+  never adds an entry; `mcp install` without `--repair` is unchanged.
+- **Who is affected:** anyone who version-controls or diffs their client
+  configs (dotfiles), and scripts that passed `--force` to `--repair`/`--fix` to
+  allow comments.
+- **What to do:** nothing. `--force` is still accepted but no longer needed for
+  repair. A config whose flutree entry has a layout that cannot be edited in
+  place (for example a TOML inline table) and that has comments is reported as
+  an error and left untouched: change its `command` by hand.
+
 ## 2.0.0
 
 2.0.0 moved the command layer to spf13/cobra and tightened the MCP safety

@@ -309,3 +309,34 @@ func TestMCPInstallRepairReportsAnUnreadableConfig(t *testing.T) {
 		t.Fatal("no backup expected")
 	}
 }
+
+func TestMCPInstallRepairKeepsEveryOtherByteOfTheConfig(t *testing.T) {
+	b := newBrewLayout(t)
+	original := "{\n\t\"theme\": \"dark\",\n\t\"mcpServers\": {\n\t\t\"zeta\": {\"command\": \"/usr/bin/z\"},\n\t\t\"flutree\": {\n\t\t\t\"type\": \"stdio\",\n\t\t\t\"command\": \"" + b.cellar + "\",\n\t\t\t\"args\": [\"mcp\", \"serve\"]\n\t\t},\n\t\t\"alpha\": {\"command\": \"/usr/bin/a\"}\n\t},\n\t\"aaa\": [1,   2]\n}\r\n"
+	mustWrite(t, b.cursorFile(), original)
+	for _, args := range [][]string{
+		{"mcp", "install", "--repair", "--client", "cursor"},
+	} {
+		res := b.run(t, args...)
+		res.requireCode(t, 0)
+	}
+	want := strings.Replace(original, b.cellar, b.shim, 1)
+	if got, _ := os.ReadFile(b.cursorFile()); string(got) != want {
+		t.Fatalf("only the command value may change.\nwant %q\ngot  %q", want, got)
+	}
+}
+
+func TestMCPInstallWithoutRepairKeepsItsBehavior(t *testing.T) {
+	b := newBrewLayout(t)
+	original := "{\n    \"theme\": \"dark\",\n    \"mcpServers\": {\"flutree\": {\"command\": \"" + b.cellar + "\"}}\n}\n"
+	mustWrite(t, b.cursorFile(), original)
+	// An existing entry is kept (nothing is written) without --force.
+	res := b.run(t, "mcp", "install", "--client", "cursor")
+	res.requireCode(t, 0)
+	if got, _ := os.ReadFile(b.cursorFile()); string(got) != original {
+		t.Fatalf("install without --force must not touch an existing entry:\n%s", got)
+	}
+	if len(backupsOf(t, b.cursorFile())) != 0 {
+		t.Fatal("install makes no repair backup")
+	}
+}

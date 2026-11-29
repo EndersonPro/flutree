@@ -351,7 +351,7 @@ func (o *opencodeMerger) EntryCommand() (string, bool, error) {
 // SetCommand replaces only element 0 of the flutree command array, in
 // whichever layout (mcp.servers.<name> or mcp.<name>) holds the entry.
 func (o *opencodeMerger) SetCommand(absCmd string) (Outcome, error) {
-	root, _, err := o.readStripped()
+	root, raw, err := o.readStripped()
 	if err != nil {
 		return OutcomeError, fmt.Errorf("opencode: %w", err)
 	}
@@ -366,6 +366,20 @@ func (o *opencodeMerger) SetCommand(absCmd string) (Outcome, error) {
 	updated, err := setEntryCommand(entry, absCmd)
 	if err != nil {
 		return OutcomeError, fmt.Errorf("opencode: %w", err)
+	}
+	entryPath := []string{"mcp", entryName}
+	if servers != nil {
+		entryPath = []string{"mcp", "servers", entryName}
+	}
+	perr := patchJSONFile(o.ConfigPath(), entryPath, absCmd)
+	if perr == nil {
+		return OutcomeConfigured, nil
+	}
+	if !errors.Is(perr, errNoSurgicalEdit) {
+		return OutcomeError, fmt.Errorf("opencode: write config: %w", perr)
+	}
+	if string(jsonc.ToJSONInPlace(append([]byte(nil), raw...))) != string(raw) {
+		return OutcomeError, fmt.Errorf("opencode: config contains comments and the %q entry cannot be edited in place; change its command in %s by hand", entryName, o.ConfigPath())
 	}
 	if servers != nil {
 		servers[entryName] = updated

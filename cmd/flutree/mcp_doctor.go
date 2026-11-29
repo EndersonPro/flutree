@@ -37,7 +37,7 @@ func newMCPDoctorCmd() *cobra.Command {
 			"An entry whose command lives in a versioned directory (for example a Homebrew Cellar path) breaks on upgrade and is a [WARN]. " +
 			"--fix rewrites only the command of flutree entries that are versioned or broken to the stable binary path, " +
 			"after showing the plan and asking for confirmation (--yes skips the prompt; required with --non-interactive). " +
-			"A config with comments is refused unless --force.\n\n" +
+			"The edit is made in place: key order, indentation, line endings and comments of the config are kept (--force is no longer needed for comments).\n\n" +
 			"A detected client without a flutree entry is informational ([-]); a [WARN] is reserved for real warnings such as a temporary binary path; a broken command path or a failed handshake is an [ERR] and exits 1.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -129,7 +129,7 @@ func newMCPDoctorCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&fix, "fix", false, "Rewrite versioned or broken flutree entries to the stable binary path")
 	cmd.Flags().BoolVar(&yes, "yes", false, "Apply --fix without asking for confirmation")
 	cmd.Flags().BoolVar(&nonInteractive, "non-interactive", false, "Disable prompts (--fix then requires --yes)")
-	cmd.Flags().BoolVar(&force, "force", false, "With --fix, rewrite configs that contain comments (comments are stripped)")
+	cmd.Flags().BoolVar(&force, "force", false, "Kept for compatibility: --fix edits the command in place and keeps comments, so it is not needed")
 	return cmd
 }
 

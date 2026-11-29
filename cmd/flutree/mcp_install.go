@@ -118,7 +118,7 @@ func newMCPInstallCmd() *cobra.Command {
 			"--repair does not install anything new: it rewrites every existing flutree entry whose command is missing or pinned to a version directory " +
 			"(Homebrew Cellar/<version>, scoop apps/flutree/<version>, ...) to the stable path of the running binary. " +
 			"It shows a diff per file, copies each file it changes to <file>.flutree-bak-<timestamp> (the backup path is reported), " +
-			"keeps every other key and server untouched and refuses a config with comments unless --force. " +
+			"edits only the command value in place (key order, indentation, line endings and comments of the file are kept byte for byte; --force is not needed for comments). " +
 			"A config it cannot read (malformed JSON) is reported as an error and never rewritten. " +
 			"Run it after upgrading flutree if an AI client can no longer start the MCP server. --dry-run shows the diffs without writing.",
 		Args: cobra.NoArgs,
@@ -144,7 +144,7 @@ func newMCPInstallCmd() *cobra.Command {
 	}
 	cmd.Flags().StringVar(&clientFlag, "client", "", "Comma-separated list of clients to target ("+clientsHelp+")")
 	cmd.Flags().StringVar(&scope, "scope", "user", "Config scope: user (default) or project (current directory)")
-	cmd.Flags().BoolVar(&force, "force", false, "Overwrite existing entries (with --repair: rewrite configs that contain comments, which are stripped)")
+	cmd.Flags().BoolVar(&force, "force", false, "Overwrite existing entries (with --repair it has no effect: repair edits in place and keeps comments)")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Show the target file and entry per client without writing")
 	cmd.Flags().BoolVar(&repair, "repair", false, "Rewrite existing flutree entries with a missing or version-pinned command to the stable path (diff per file, backup of each changed file)")
 	return cmd
