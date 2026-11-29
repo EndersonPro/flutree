@@ -1,0 +1,28 @@
+# acceptance-catalog
+
+Objective: automate the acceptance cases tagged `[2.3.0]` and `[H1]`–`[H5]` that are partial or untested today. Branch: `test/acceptance-catalog` (from `feat/gaps-2-3`).
+Delivery strategy: ask-on-risk (no push/PR unless the user asks). Test runner: `go test ./...`, `LC_ALL=C go test ./...`, `./scripts/e2e.sh`.
+
+## Specs
+
+- S1 — Catalog: `odd/tasks/acceptance-catalog.catalog.md` (condensed copy of the user's "flutree acceptance scenarios" catalog, same IDs and Given/When/Then). Only cases tagged `[2.3.0]` or `[H*]` are in scope.
+- S2 — Scope (parent mapping, L2): cases mapped PARTIAL, IMPLEMENTED-UNTESTED or "not verified":
+  INS-01 (scoop layout), INS-03 (every client: Claude, Codex TOML, Cursor, VS Code, Gemini, OpenCode), CFG-01, CFG-02 (full flag > user > profile > default), DSC-02, CRT-02 (no pubspec_overrides.yaml), CRT-04 (F-HUB create, pub get), CRT-07 (branches from origin/<base>; never rebase/reset/force), CRT-13 (.env and copy_root_files copied, values never in output), STA-05 (stale block), LNK-10, LNK-13 (with --on-unpushed continue writes nothing), LNK-15 (abort writes nothing; keep reported), LNK-17 (CRLF, missing trailing newline, comments, blank lines), LNK-24 (dry-run writes nothing; JSON lists repos, overrides, reasons, push order), UNL-04 (existing pin behavior only), CMP-03 (report shows what would be lost), DOC-04 (base_inferred: true), PRN-08 (symlinked temp root, real git), MCP-01 (table over every mutating tool), MCP-02 (link_remote conflicts, unpushed, no detection source).
+- S3 — Out of scope until the user decides (L2 conflicts): CMP-02 squash with -d, CMP-06 for complete, UNL-03, UNL-04 tag check on origin, INS-05, PRN-09 wording; every `[NEW]` and untagged case.
+- S4 — Test names carry the catalog ID (e.g. `TestACC_LNK17_...`), per the catalog's definition of done. Existing tests are not renamed; `docs/acceptance.md` maps every catalog ID to its test(s) and status.
+- S5 — A test that exposes a divergence from documented 2.3.0/H behavior is a bug: fix it with the test (RED observed). If the expected behavior is ambiguous, do not commit the test; report it.
+
+## Tasks
+
+| ID | Specs | Route | Status | Commit |
+| --- | --- | --- | --- | --- |
+| T1 | S2 sections 1–8 (INS, CFG, DSC, CRT, STA) | delegated writer, worktree ../flutree-worktrees/acc-setup (parallel with T2) | in progress | |
+| T2 | S2 sections 10–19 (LNK, UNL, CMP, DOC, PRN, MCP) | delegated writer, worktree ../flutree-worktrees/acc-lifecycle (parallel with T1) | in progress | |
+| T3 | S4 docs/acceptance.md index | delegated writer after T1, T2 | pending | |
+
+Route evidence: L2 "Recuerda delegar toda la implementación." (gaps-2-3 L2) still applies. T1 and T2 have disjoint new test files and disjoint product code areas (create/config/mcpinstall vs link-remote/prune/doctor/mcp tools).
+
+## Log
+
+- L1 (2026-11-28, user, verbatim): "Haz push y después revisamos estos criterios de aceptación" + the catalog (condensed in the catalog file). Then, to the proposal "automatizar primero los casos 2.3.0 y H que faltan o están a medias ... Después cerramos las cinco contradicciones y especificamos los [NEW]. ¿Te parece ese orden?": "Si".
+- L2 (2026-11-28, parent): two read-only explorers mapped the catalog against feat/gaps-2-3 (a51…, sections 1–10 and 11–21). Scope in S2 is their PARTIAL/UNTESTED/n.v. list for tagged cases. Engram unavailable: mirror pending.
