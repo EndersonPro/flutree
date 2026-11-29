@@ -168,6 +168,9 @@ func (s *SyncService) syncRepo(sp SyncPort, ws string, m syncMember, input domai
 			return skip("the repository has no origin remote")
 		case errors.Is(err, domain.ErrOriginBaseMissing):
 			return skip("origin has no branch '" + repo.Base + "'")
+		case errors.Is(err, domain.ErrFetchFailed):
+			repo.Action, repo.Reason = domain.SyncActionFailed, describeSyncFetchError(err)
+			return repo, false
 		case err != nil:
 			return fail(err)
 		}
@@ -318,6 +321,18 @@ func (s *SyncService) refreshAfterPubspecChange(result *domain.SyncResult, root 
 		}
 	}
 	result.LinkRefresh = refresh
+}
+
+// describeSyncFetchError renders a failed fetch for the sync report. It keeps
+// the typed error's message and git's own output, but replaces the closing
+// advice (written for create) with what sync did: this repository was not
+// synced and its worktree was left unchanged.
+func describeSyncFetchError(err error) string {
+	text := describeSyncError(err)
+	if i := strings.Index(text, " Nothing was created from a stale ref"); i >= 0 {
+		text = text[:i]
+	}
+	return strings.TrimRight(text, ". ") + ". This repository was not synced and its worktree was left unchanged; check the network and credentials and run sync again, or pass --offline to plan from the refs already fetched."
 }
 
 // describeSyncError renders an error for a report: message and hint.

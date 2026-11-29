@@ -98,3 +98,26 @@ func TestSyncRejectsAnUnknownStrategyOrRepo(t *testing.T) {
 		t.Error("unknown repo must be an input error")
 	}
 }
+
+func TestSyncFetchFailureHintIsAboutSyncNotCreate(t *testing.T) {
+	fetchErr := domain.NewFetchError("app", "origin", "https://u:tok@example.com/app.git", "fatal: unable to access", nil)
+	fake := &syncFake{state: domain.SyncWorktreeState{Branch: "feature/ws"}, fetchErr: fetchErr}
+	res, err := syncService(t, fake).Run(domain.SyncInput{Name: "ws"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo := res.Repos[0]
+	if repo.Action != domain.SyncActionFailed {
+		t.Fatalf("action = %s, want failed", repo.Action)
+	}
+	for _, want := range []string{"fetch failed", "unable to access", "was not synced", "--offline"} {
+		if !strings.Contains(repo.Reason, want) {
+			t.Errorf("reason %q must contain %q", repo.Reason, want)
+		}
+	}
+	for _, bad := range []string{"Nothing was created", "stale ref", "tok@"} {
+		if strings.Contains(repo.Reason, bad) {
+			t.Errorf("reason %q must not contain %q", repo.Reason, bad)
+		}
+	}
+}
