@@ -67,10 +67,12 @@ func accPshCommit(t *testing.T, dir, file string) {
 func TestACC_STA06_StatusReportsUnpushedCommitsAndBranchesMissingOnOrigin(t *testing.T) {
 	s := newLinkScenario(t)
 
-	// Nothing pushed yet: every workspace branch is missing on origin.
+	// Nothing pushed yet and no commits of their own: every branch is new on
+	// origin (new_branch) but there is nothing to push, so none is listed in
+	// missing_on_origin and the text line does not warn (push agrees).
 	ready := accPshStatus(t, s)
-	if len(ready.Repos) != len(s.repos) || len(ready.MissingOnOrigin) != len(s.repos) {
-		t.Fatalf("a fresh workspace has every branch missing on origin: %+v", ready)
+	if len(ready.Repos) != len(s.repos) || len(ready.MissingOnOrigin) != 0 {
+		t.Fatalf("a fresh workspace has nothing to push, so nothing is missing on origin: %+v", ready)
 	}
 	for _, repo := range s.repos {
 		unpushed, onOrigin, newBranch := ready.repo(t, repo)
@@ -78,6 +80,18 @@ func TestACC_STA06_StatusReportsUnpushedCommitsAndBranchesMissingOnOrigin(t *tes
 			t.Errorf("%s: on_origin=%v new_branch=%v unpushed=%d, want false/true/0", repo, onOrigin, newBranch, unpushed)
 		}
 	}
+	fresh := s.run(t, "status", s.name)
+	fresh.requireCode(t, 0)
+	if strings.Contains(fresh.stdout, "branch not on origin") || !strings.Contains(fresh.stdout, "nothing to push") {
+		t.Errorf("a fresh workspace must say nothing to push:\n%s", fresh.stdout)
+	}
+	// A new branch WITH commits of its own is listed.
+	accPshCommit(t, s.wt["pkg-a"], "own.txt")
+	withOwn := accPshStatus(t, s)
+	if len(withOwn.MissingOnOrigin) != 1 || withOwn.MissingOnOrigin[0] != "pkg-a" || withOwn.TotalUnpushed != 1 {
+		t.Errorf("a new branch with commits is missing on origin: %+v", withOwn)
+	}
+	runGit(t, s.wt["pkg-a"], "reset", "-q", "--hard", "HEAD~1")
 
 	s.pushAll(t)
 	accPshCommit(t, s.wt["root-app"], "a.txt")
@@ -110,6 +124,7 @@ func TestACC_STA06_StatusReportsUnpushedCommitsAndBranchesMissingOnOrigin(t *tes
 func TestACC_STA06_StatusStaysFetchFreeAndRemoteAsksOrigin(t *testing.T) {
 	s := newLinkScenario(t)
 	s.pushAll(t)
+	accPshCommit(t, s.wt["pkg-a"], "own.txt") // a branch without commits of its own is never "missing"
 
 	// The branch disappears from origin behind flutree's back: the local
 	// remote-tracking ref is stale, and a fetch-free status must not notice.

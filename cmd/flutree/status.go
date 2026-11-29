@@ -25,7 +25,7 @@ func newStatusCmd() *cobra.Command {
 			"<base> is behind. Nothing is fetched: refs are used as they are.\n\n" +
 			"When the workspace is linked (link-remote), each managed-block override is compared with the branch actually checked out in the repository it points to: a mismatch is listed as a stale override (JSON: stale_overrides[{file, package, ref, branch}], always present, empty when none) and 'flutree link-remote <workspace>' refreshes it.\n\n" +
 			"It also summarizes what is ready to push (JSON: ready_to_push{repos[{repo, role, branch, unpushed_commits, on_origin: true|false|\"unknown\", new_branch}], total_unpushed, missing_on_origin[], remote_checked}), " +
-			"computed from local refs only: status stays fetch-free. With --remote, origin is asked with git ls-remote whether each branch exists (an origin that cannot be queried is a typed fetch error). 'flutree push <workspace>' pushes it. Read-only.",
+			"computed from local refs only: status stays fetch-free (on_origin is true when refs/remotes/origin/<branch> exists, false when the repository has origin refs but not that branch, \"unknown\" when it has no origin ref at all; missing_on_origin lists only new branches with commits of their own, like push). With --remote, origin is asked with git ls-remote whether each branch exists (an origin that cannot be queried is a typed fetch error). 'flutree push <workspace>' pushes it. Read-only.",
 		Args: requireName("Missing workspace name.", "Usage: flutree status <workspace> [--json]"),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			service := app.NewInspectService(&infraGit.Gateway{}, &infraSDK.Gateway{}, registry.NewDefault())

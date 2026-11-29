@@ -265,10 +265,12 @@ func (s *InspectService) readyToPush(members []readyMember, remote bool) (domain
 			branch = m.rec.Branch
 		}
 		entry := domain.ReadyToPushRepo{Repo: repoName, Role: m.role, Branch: branch, OnOrigin: domain.OnOriginUnknown}
+		unpushedKnown := false
 		if branch != "" {
 			if unpushedPort != nil {
 				if commits, known, err := unpushedPort.UnpushedCommits(m.rec.Path, branch); err == nil && known {
 					entry.UnpushedCommits = len(commits)
+					unpushedKnown = true
 				}
 			}
 			if statusPort != nil {
@@ -296,7 +298,11 @@ func (s *InspectService) readyToPush(members []readyMember, remote bool) (domain
 		}
 		entry.NewBranch = entry.OnOrigin == domain.OnOriginNo
 		out.TotalUnpushed += entry.UnpushedCommits
-		if entry.NewBranch {
+		// Same rule as push: a branch origin lacks but that has no commits of
+		// its own has nothing to push, so it stays visible per repo
+		// (new_branch) but is not "missing on origin". When the local refs
+		// cannot count the commits, push sends the branch as it is.
+		if entry.NewBranch && (entry.UnpushedCommits > 0 || !unpushedKnown) {
 			out.MissingOnOrigin = append(out.MissingOnOrigin, repoName)
 		}
 		out.Repos = append(out.Repos, entry)

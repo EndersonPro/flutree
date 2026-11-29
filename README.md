@@ -730,7 +730,7 @@ Statuses and reasons are the ones described in [list](#list); the workspace stat
 
 `linked` (and `linked_files`, the `pubspec.yaml` paths) tell whether the workspace holds a [`link-remote`](#link-remote) block; the text output adds a `Linked` line. `stale_overrides[{file, package, ref, branch}]` lists block overrides whose `ref` no longer matches the branch checked out in the repository they point to (re-run `link-remote`); the text output adds a `Stale override:` line.
 
-`ready_to_push{repos[{repo, role, branch, unpushed_commits, on_origin: true|false|"unknown", new_branch}], total_unpushed, missing_on_origin[], remote_checked}` says what [`push`](#push) would send. It comes from local refs only (status never fetches); `--remote` asks origin with `git ls-remote` instead.
+`ready_to_push{repos[{repo, role, branch, unpushed_commits, on_origin: true|false|"unknown", new_branch}], total_unpushed, missing_on_origin[], remote_checked}` says what [`push`](#push) would send. It comes from local refs only (status never fetches): `on_origin` is `true` when `refs/remotes/origin/<branch>` exists, `false` when the repository has origin refs but not that branch, and `"unknown"` when it has no origin ref at all; `missing_on_origin` lists only new branches with commits of their own, like `push`. `--remote` asks origin with `git ls-remote` instead.
 
 ```bash
 flutree status feature-login
