@@ -66,7 +66,7 @@ Install and set up flutree (https://github.com/EndersonPro/flutree) for me:
 
 ## Features
 
-- **AI-native (MCP)**: a built-in MCP server (`flutree mcp serve`) with 30 tools, resources and prompts. The agent discovers your repos, plans a workspace, asks you for the missing decisions and creates it only after you confirm.
+- **AI-native (MCP)**: a built-in MCP server (`flutree mcp serve`) with 31 tools, resources and prompts. The agent discovers your repos, plans a workspace, asks you for the missing decisions and creates it only after you confirm.
 - **Interactive create**: a wizard that works from any directory, with a folder navigator, filter-as-you-type lists and a dry plan before anything is written.
 - **Overrides and dependency graph**: a `pubspec_overrides.yaml` in the root worktree and in every package worktree that depends on other selected packages. They keep the overrides already in your `pubspec.yaml` and resolve the whole dependency graph from the selected worktrees.
 - **Remote-linked overrides (opt-in)**: `link-remote` / `unlink-remote` write and remove a marked block of git overrides in every `pubspec.yaml` (real branch per repository, origin URL, `path:` for subfolders, transitive and hub dependencies), and `check-unlinked` stops them from being merged.
@@ -288,7 +288,7 @@ Detection never makes network calls: a client counts as present when its binary 
 
 ### What the agent gets
 
-**Tools (30).** All paths in results are absolute.
+**Tools (31).** All paths in results are absolute.
 
 | Tool | Use it to |
 |------|-----------|
@@ -309,6 +309,7 @@ Detection never makes network calls: a client counts as present when its binary 
 | `link_remote` | Opt-in: write temporary git overrides (ticket branches) into the `pubspec.yaml` of the root (every workspace package) and of each package that needs siblings for its own CI, so CI resolves them. Edits `pubspec.yaml`, so it always asks the user first; `dry_run=true` only reports. Conflicts with manual overrides and unpushed branches come back as questions (`on_conflict`, `on_unpushed`); `root_only_graph`, `package_overrides` and `offline` tune the plan, and an unreachable origin stops it (`could not check branches on origin`). |
 | `unlink_remote` | Remove exactly what `link_remote` wrote (byte-identical restore) and regenerate `pubspec_overrides.yaml`; `pin` replaces a managed override with a pinned tag, branch or sha (a tag or branch is checked on origin; a sha is accepted with a warning; `offline` skips the check); `force` removes a hand-edited block. Asks the user first. |
 | `check_unlinked` | Read-only: report the `pubspec.yaml` files under a path that still hold a flutree managed block (what CI and hooks run through `flutree check-unlinked`). |
+| `sync_workspace` | Bring `origin/<base>` into every repository of a workspace (fast-forward, merge `--no-edit` by default, `strategy=ff-only` or `rebase`). `dry_run=true` plans without changing a worktree; applying needs `confirm=true` or the user's confirmation. Dirty, detached or mid-merge repositories are skipped with a reason, a conflict is aborted and reported (`conflicts[]`) while the others still sync, and the local base branch is never moved. Returns `flutree.sync/v1`. |
 | `clean_worktree` | Clean the managed worktree that contains the server's working directory. |
 | `get_config` | Read `scope.root`, `workspace.generate`, `sdk.manager`, `cleanup.stale_days` or `sync.update_local_base`. With `project` (a root repository path) it also reads the per-project keys and returns the value with its `source`. |
 | `set_config` | Write one of those config keys; with `project` it saves a per-project default in your local config (same validation as `flutree config set --project`). Only when you ask. |
@@ -967,6 +968,28 @@ flutree check-unlinked
 flutree check-unlinked ~/code/my-app --json
 ```
 
+### sync
+
+Brings `origin/<base>` into every repository of a workspace (the root and each package), one repository at a time, with a per-repository report. It fetches only the remote-tracking ref: the local `<base>` branch of your source repositories is never moved.
+
+```
+flutree sync <workspace> [--dry-run] [--yes] [--ff-only | --rebase] [--repo <name>] [--offline] [--json]
+```
+
+- Default: a branch with no commits of its own is fast-forwarded; one with its own commits gets `git merge --no-edit origin/<base>`. `--ff-only` never creates a commit (a diverged branch is skipped). `--rebase` replays your commits on `origin/<base>`. The two flags exclude each other (exit `2`).
+- A repository is **skipped**, with the reason in the report, when it has uncommitted changes, a detached HEAD, a merge/rebase/cherry-pick in progress, no recorded base branch or no origin. flutree never stashes or forces anything.
+- A **conflict** is never left behind: the merge or rebase is aborted, the worktree is verified to be back where it was, the conflicting files are listed (`conflicts[]`) and the other repositories still sync.
+- When a `pubspec.yaml` changed, `pubspec_overrides.yaml` (and the `.code-workspace`) are regenerated; a workspace linked with `link-remote` also gets its managed blocks refreshed.
+- `--dry-run` fetches `origin/<base>` and reports the plan without changing any worktree; `--offline` plans and syncs from the refs already local. Applying needs `--yes` (without a terminal), or an interactive confirmation after the plan.
+- Exit codes: `0` everything synced or up to date, `1` a conflict or a failure, `2` invalid input or no confirmation, `3` a repository was skipped. `--dry-run` exits `0` unless a repository could not be examined.
+- `--json` prints `flutree.sync/v1`: `{schema, workspace, dry_run, offline, strategy, repos[{repo, role, path, branch, base, action: up_to_date|fast_forward|merge|rebase|skipped|conflict|failed, applied, reason?, ahead, behind, conflicts[], pubspec_changed, overrides_regenerated[]}], summary{repos, up_to_date, updated, skipped, conflicts, failed}, overrides_regenerated, overrides_error?, link_refresh?{applied, repos[], error?}, warnings?}`.
+
+```bash
+flutree sync feature-login --dry-run
+flutree sync feature-login --yes
+flutree sync feature-login --rebase --repo core --yes
+```
+
 ### clean
 
 Cleans the current managed worktree (the one containing your current directory).
@@ -1204,6 +1227,7 @@ A remote that cannot be reached while syncing (network, authentication, unknown 
 - `0`: success
 - `1`: operational, precondition, process, git or update failure
 - `2`: input error or user-cancelled flow (including unknown commands)
+- `3`: partial result where the command did part of its work (`sync` skipped a repository; `unlink-remote` refused an edited block)
 
 ## Registry
 

@@ -350,6 +350,26 @@ flutree unlink-remote feature-login --pin core=v1.4.0 --offline
 flutree unlink-remote feature-login --force
 ```
 
+## sync
+
+`flutree sync <workspace> [--dry-run] [--yes] [--ff-only | --rebase] [--repo <name>] [--offline] [--json]`
+
+Brings `origin/<base>` into every repository of a workspace, one at a time. It fetches only `refs/remotes/origin/<base>`; the local `<base>` branch of the source repositories is never moved.
+
+- A branch with no commits of its own is fast-forwarded, one with its own commits gets `git merge --no-edit origin/<base>`. `--ff-only` skips a diverged branch and creates no commit; `--rebase` replays your commits (aborted on conflict); both flags together are an input error (exit `2`).
+- Skipped with a reason, never forced: uncommitted changes (a `pubspec.yaml` that only holds the link-remote managed block does not count), detached HEAD, a merge/rebase/cherry-pick in progress, no recorded base branch, no origin.
+- A conflict is aborted, the worktree is checked to be back where it was, the files are listed in `conflicts[]` and the other repositories still sync.
+- A changed `pubspec.yaml` regenerates `pubspec_overrides.yaml` and the `.code-workspace`; a linked workspace gets its managed blocks refreshed.
+- `--dry-run` fetches `origin/<base>` and changes no worktree; `--offline` uses the refs already local. Without `--dry-run` it needs `--yes` unless a terminal can confirm the plan.
+- Exit: `0` all synced or up to date, `1` conflict or failure, `2` input or no confirmation, `3` a repository was skipped.
+- `--json` prints `flutree.sync/v1` (see the README for the fields). MCP: `sync_workspace`.
+
+```bash
+flutree sync feature-login --dry-run
+flutree sync feature-login --yes
+flutree sync feature-login --ff-only --yes --json
+```
+
 ## check-unlinked
 
 `flutree check-unlinked [path] [--json]`
@@ -412,6 +432,7 @@ Exit code contract:
 - `0` success
 - `1` operational/precondition/process/git/update failure
 - `2` input/cancel errors (invalid args, declined confirmation, missing explicit non-interactive confirmation)
+- `3` partial result: `sync` skipped a repository, `unlink-remote` refused an edited block
 
 Unexpected errors are reported as a concise `[unexpected] Command failed.` message.
 

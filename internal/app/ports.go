@@ -207,3 +207,33 @@ type JoinGitPort interface {
 	// holds no commit of its own; never resets, rebases or forces.
 	FastForwardBranch(repoRoot, branch string) error
 }
+
+// SyncPort is the optional git capability behind `flutree sync`. A git adapter
+// without it cannot sync. No method moves a local branch other than the one
+// checked out in the worktree it is given.
+type SyncPort interface {
+	// FetchOriginBase fetches origin/<base> into its remote-tracking ref only.
+	// It returns domain.ErrSyncNoOrigin (no origin remote),
+	// domain.ErrOriginBaseMissing (origin has no such branch) or a typed
+	// domain.ErrFetchFailed error (origin unreachable).
+	FetchOriginBase(path, base string) error
+	// OriginBaseExists reports whether refs/remotes/origin/<base> exists locally.
+	OriginBaseExists(path, base string) bool
+	// SyncWorktreeState reports the branch and any merge/rebase in progress.
+	SyncWorktreeState(path string) (domain.SyncWorktreeState, error)
+	// AheadBehindOrigin counts HEAD against origin/<base> from local refs.
+	AheadBehindOrigin(path, base string) (ahead, behind int, err error)
+	// PredictSyncConflicts lists the files merging origin/<base> would conflict
+	// in, without touching the worktree.
+	PredictSyncConflicts(path, base string) ([]string, error)
+	// UpstreamChangedFiles lists the files origin/<base> changed since it
+	// diverged from HEAD.
+	UpstreamChangedFiles(path, base string) ([]string, error)
+	// HeadSHA returns the commit HEAD points to.
+	HeadSHA(path string) (string, error)
+	// ChangedFiles lists the files that differ between two commits.
+	ChangedFiles(path, from, to string) ([]string, error)
+	// SyncUpdate applies action (fast_forward, merge or rebase). On a conflict it
+	// aborts, verifies the worktree is restored and returns the files.
+	SyncUpdate(path, base, action string) (conflicts []string, err error)
+}

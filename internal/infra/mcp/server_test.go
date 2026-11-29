@@ -31,6 +31,7 @@ var expectedToolNames = []string{
 	"link_remote",
 	"unlink_remote",
 	"check_unlinked",
+	"sync_workspace",
 	"list_profiles",
 	"get_profile",
 	"import_profile",

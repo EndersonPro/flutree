@@ -22,6 +22,17 @@ Each item states what changed, who is affected and what to do.
   `linked_as` and `warnings`. `--offline` (MCP `offline`) reads local refs. **Who is affected:** nobody:
   the flags are new, plain `create` and `--reuse-existing-branch` behave as before.
 
+### New: sync
+
+- `flutree sync <workspace>` (MCP `sync_workspace`) brings `origin/<base>` into every repository of
+  a workspace, with a per-repository report (`flutree.sync/v1` in `--json`). A branch with no commits
+  of its own is fast-forwarded, one with its own commits gets `git merge --no-edit origin/<base>`;
+  `--ff-only` and `--rebase` are explicit. A dirty, detached, mid-merge or baseless repository is
+  skipped with a reason; a conflict is aborted and reported while the others still sync; the local
+  base branch is never moved. `--dry-run` plans without changing a worktree, `--offline` uses the
+  local refs, and applying needs `--yes` (MCP: confirmation). Exit `0` all synced, `1` conflict or
+  failure, `2` input or no confirmation, `3` a repository was skipped. Nothing existing changes.
+
 ### Changed behavior
 
 - `flutree mcp doctor --fix` without a terminal and without `--yes` now prints the plan and then

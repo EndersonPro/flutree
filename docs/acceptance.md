@@ -48,7 +48,7 @@ test that covers a catalog ID.
 
 These cases cannot be automated until the expected behavior is chosen.
 
-- Every `[NEW]` case: INS-11, ADD-02, RMV-01, RMV-02, STA-06, SYN-01..04, UNL-08, VER-05, PSH-01..04, CMP-07, ROB-10.
+- Every `[NEW]` case: INS-11, ADD-02, RMV-01, RMV-02, STA-06, UNL-08, VER-05, PSH-01..04, CMP-07, ROB-10.
 
 ## Status by ID
 
@@ -182,10 +182,10 @@ These cases cannot be automated until the expected behavior is chosen.
 
 | ID | Tag | Status | Test(s) | Note |
 | --- | --- | --- | --- | --- |
-| SYN-01 | untagged | needs decision |  | [NEW] sync base into workspace is not specified. |
-| SYN-02 | untagged | needs decision |  | [NEW] sync base into workspace is not specified. |
-| SYN-03 | untagged | needs decision |  | [NEW] sync base into workspace is not specified. |
-| SYN-04 | untagged | needs decision |  | [NEW] sync base into workspace is not specified. |
+| SYN-01 | untagged | covered | `TestACC_SYN01_FetchAndMergeOriginBasePerRepoWithAReport` in `integration/acceptance_sync_test.go`<br>`TestACC_SYN_MCPToolPlansFirstAndAppliesOnlyWithConfirm` in `integration/acceptance_sync_test.go` | Decision (L24): fast-forward when the branch has no own commits, else `git merge --no-edit origin/<base>`; `--rebase` and `--ff-only` are explicit. Applying needs `--yes` (or the MCP confirmation); the local base branch is never moved. |
+| SYN-02 | untagged | covered | `TestACC_SYN02_ConflictInOneRepoIsAbortedReportedAndTheRestIsSynced` in `integration/acceptance_sync_test.go` | Merge or rebase aborted, worktree verified clean, conflicting files in `conflicts[]`, the other repositories still sync; exit `1`. |
+| SYN-03 | untagged | covered | `TestACC_SYN03_DirtyDetachedOrBaselessReposAreSkippedWithAReason` in `integration/acceptance_sync_test.go` | Dirty, detached, operation in progress, no base or no origin: skipped with `reason`; decision D4: any skipped repository exits `3`. |
+| SYN-04 | untagged | covered | `TestACC_SYN04_PubspecChangedByTheMergeRegeneratesTheOverrides` in `integration/acceptance_sync_test.go` | `pubspec_changed` and `overrides_regenerated`; a linked workspace also refreshes its managed blocks (`link_refresh`). |
 
 ### 10 link-remote
 
