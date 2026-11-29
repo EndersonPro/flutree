@@ -16,7 +16,7 @@ Delivery strategy: ask-on-risk (no push/PR unless the user asks). Test runner: `
 
 | ID | Specs | Route | Status | Commit |
 | --- | --- | --- | --- | --- |
-| T1 | S2 sections 1–8 (INS, CFG, DSC, CRT, STA) | delegated writer, worktree ../flutree-worktrees/acc-setup (parallel with T2) | in progress | |
+| T1 | S2 sections 1–8 (INS, CFG, DSC, CRT, STA) | delegated writer, worktree ../flutree-worktrees/acc-setup (parallel with T2) | done (no bugs found; STA-05 stale half not committed) | 205fcda |
 | T2 | S2 sections 10–19 (LNK, UNL, CMP, DOC, PRN, MCP) | delegated writer, worktree ../flutree-worktrees/acc-lifecycle (parallel with T1) | in progress | |
 | T3 | S4 docs/acceptance.md index | delegated writer after T1, T2 | pending | |
 
@@ -26,3 +26,4 @@ Route evidence: L2 "Recuerda delegar toda la implementación." (gaps-2-3 L2) sti
 
 - L1 (2026-11-28, user, verbatim): "Haz push y después revisamos estos criterios de aceptación" + the catalog (condensed in the catalog file). Then, to the proposal "automatizar primero los casos 2.3.0 y H que faltan o están a medias ... Después cerramos las cinco contradicciones y especificamos los [NEW]. ¿Te parece ese orden?": "Si".
 - L2 (2026-11-28, parent): two read-only explorers mapped the catalog against feat/gaps-2-3 (a51…, sections 1–10 and 11–21). Scope in S2 is their PARTIAL/UNTESTED/n.v. list for tagged cases. Engram unavailable: mirror pending.
+- L3 (2026-11-28, parent): T1 merged (ff). All cases covered except STA-05 stale block: no such feature exists or is documented (catalog vs docs disagree) → user decision. Notes: CFG-02 follows the documented order flag > project > profile > global > default; CRT-07 'local ahead only' untested; `config show` writes an empty `.flutree_config.json` scaffold on a fresh HOME (possible INV-05 note). Spot check: `go test ./integration/ -run TestACC_` ok.
