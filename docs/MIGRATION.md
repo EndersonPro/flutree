@@ -52,6 +52,37 @@ old behavior may notice.
   `unlink-remote` (or `--pin`) before merging every repository that got a block,
   packages included, and put `check-unlinked` in the CI of every repository.
 
+### Packages that live in subfolders of a repository: `<repo>:<subpath>`
+
+- **What changed:** a git repository with no `pubspec.yaml` at its root but
+  packages exactly one level below it (a hub with `pkg_a/` and `pkg_b/`) used to
+  be rejected ("A repository is considered Flutter when it has pubspec.yaml at
+  repo root"). Now (1) `create --package` / `--repo` and `add-repo --repo` (and
+  the MCP `packages` / `repos`) accept `<repo>:<subpath>`; discovery
+  (`discover_repos`, the wizards) lists such a repository once per package, and
+  `inspect_repo` answers `is_flutter: false` with `packages`. (2) The repository
+  gets ONE worktree and one branch (`packages/<repo>`); each selected package is
+  a workspace member with its own name, the root's `pubspec_overrides.yaml` points
+  it at its own subfolder, and a member that needs overrides gets its own file
+  next to its own `pubspec.yaml`. `pubget` runs once per member, `status` lists
+  them under `members`, and `add-repo` of another package of an attached
+  repository joins the same worktree. (3) `link-remote` / `unlink-remote` treat
+  the repository as one member (one push step, a git override with
+  `path: <subpath>` per package, a managed block in each member that needs one).
+  (4) The registry record of such a repository gains an optional `subpaths`
+  list; `--json` and MCP results gain `added_packages`, `members`,
+  `selector` / `subpath` and `packages` only for these repositories. Nothing
+  was renamed or removed, and records written by older versions load unchanged.
+- **Who is affected:** scripts and agents that read `discover_repos`
+  rows (a repository without a root `pubspec.yaml` now appears once per package,
+  where it used to be absent), that iterate `selected_packages` (it lists member
+  names) or that pass a bare name for such a repository (it is an `input` error
+  that lists the candidates). Repositories with a root `pubspec.yaml` behave
+  exactly as before.
+- **What to do:** select those packages as `<repo>:<subpath>` and give the
+  repository one base (`--package-base hub=main`); read `subpath` / `selector`
+  from discovery instead of building the selector yourself. Nothing else changes.
+
 ### `prune`, `complete` and `doctor` clean up more consistently
 
 - **What changed:** (1) `prune --stale-days 0` is accepted and means "everything is
