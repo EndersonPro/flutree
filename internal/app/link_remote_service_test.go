@@ -1,6 +1,7 @@
 package app
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -168,5 +169,64 @@ func TestLinkGraphDiscoversDependenciesOfNestedPackages(t *testing.T) {
 	want := "inner@packages/inner leaf@packages/leaf sibling@packages/sibling"
 	if strings.Join(got, " ") != want {
 		t.Fatalf("closure = %v, want %s", got, want)
+	}
+}
+
+type fakeProfileMatcher struct{ applied *domain.AppliedProfile }
+
+func (f fakeProfileMatcher) MatchProfile(string) (*domain.AppliedProfile, error) {
+	return f.applied, nil
+}
+
+func TestProfileSuppliesPackageOverridesAndRootRuleUnlessTheCallerGaveThem(t *testing.T) {
+	yes := true
+	matcher := fakeProfileMatcher{&domain.AppliedProfile{Name: "acme", Profile: domain.Profile{
+		LinkRemote: &domain.ProfileLinkRemote{PackageOverrides: domain.PackageOverridesAll, RootOnlyGraph: &yes},
+	}}}
+	svc := NewLinkRemoteService(nil, nil, nil).WithProfiles(matcher)
+
+	input := domain.LinkRemoteInput{}
+	name, defaults, err := svc.applyProfile(&input, "/repo")
+	if err != nil || name != "acme" {
+		t.Fatalf("applyProfile = %q, %v", name, err)
+	}
+	if input.PackageOverrides != domain.PackageOverridesAll || !input.RootOnlyGraph ||
+		defaults["package_overrides"] != "all" || defaults["root_only_graph"] != "true" {
+		t.Errorf("the profile fills what the caller left unset: %+v %v", input, defaults)
+	}
+
+	given := domain.LinkRemoteInput{PackageOverrides: domain.PackageOverridesNone, RootOnlyGraphSet: true}
+	if _, defaults, _ := svc.applyProfile(&given, "/repo"); given.PackageOverrides != domain.PackageOverridesNone || given.RootOnlyGraph || len(defaults) != 0 {
+		t.Errorf("a flag always wins over the profile: %+v %v", given, defaults)
+	}
+}
+
+func TestOriginCheckErrorNamesTheTypedReasonAndStaysAFetchError(t *testing.T) {
+	cases := map[string]string{
+		"fatal: unable to access 'https://h/x.git/': The requested URL returned error: 403": "credentials",
+		"fatal: unable to access 'https://h/x.git/': Could not resolve host: h":             "network",
+		"fatal: '/nowhere' does not appear to be a git repository":                          "origin could not be queried",
+	}
+	for output, kind := range cases {
+		cause := domain.NewFetchError("pkg-a", "origin", "https://user:secret@h/x.git", output, nil)
+		err := originCheckError("pkg-a", cause)
+		appErr, ok := err.(*domain.AppError)
+		if !ok || !strings.HasPrefix(appErr.Message, "could not check branches on origin: ") || !strings.Contains(appErr.Message, kind) {
+			t.Errorf("%q: message = %v, want the reason %q", output, err, kind)
+			continue
+		}
+		if !errors.Is(err, domain.ErrFetchFailed) || appErr.Category != domain.CategoryGit {
+			t.Errorf("%q: it stays the typed fetch error: %+v", output, appErr)
+		}
+		if strings.Contains(appErr.Message+appErr.Hint, "secret") {
+			t.Errorf("credentials must never reach the report: %+v", appErr)
+		}
+		if !strings.Contains(appErr.Hint, "fetch failed") || !strings.Contains(appErr.Hint, "--offline") {
+			t.Errorf("the hint keeps the fetch failure and names --offline: %q", appErr.Hint)
+		}
+	}
+	plain := domain.NewError(domain.CategoryPrecondition, 3, "no origin", "", nil)
+	if originCheckError("x", plain) != error(plain) {
+		t.Error("an error that is not a fetch failure passes through unchanged")
 	}
 }

@@ -32,6 +32,43 @@ const (
 	UnpushedAbort    = "abort"
 )
 
+// Modes of --package-overrides: which sibling packages a package repository
+// gets a git override for. The root is decided by the root rule, not by them.
+const (
+	// PackageOverridesGraph links the siblings in the package's resolved graph
+	// (the default).
+	PackageOverridesGraph = "graph"
+	// PackageOverridesAll links every sibling workspace package.
+	PackageOverridesAll = "all"
+	// PackageOverridesNone links only the root.
+	PackageOverridesNone = "none"
+)
+
+// Reasons an override is written (LinkRemoteEntry.Reason).
+const (
+	// LinkReasonDirect: the package's own pubspec.yaml declares the sibling.
+	LinkReasonDirect = "direct"
+	// LinkReasonLockfile: the sibling is in the package's pubspec.lock.
+	LinkReasonLockfile = "lockfile"
+	// LinkReasonHub: the sibling is reached through another package (a hub or
+	// any other dependency whose pubspec.yaml names it).
+	LinkReasonHub = "hub"
+	// LinkReasonAll: the sibling is linked because of the "all" rule (the root
+	// rule, or --package-overrides all), not because a graph reaches it.
+	LinkReasonAll = "all"
+)
+
+// Root rules reported in LinkRemoteResult.RootRule.
+const (
+	// RootRuleAll: the root overrides every workspace package (the default).
+	RootRuleAll = "all"
+	// RootRuleGraph: the root overrides only what its dependency graph reaches
+	// (--root-only-graph).
+	RootRuleGraph = "graph"
+	// RootRuleHub: --via-hub decides what the root overrides.
+	RootRuleHub = "hub"
+)
+
 // LinkRemoteInput selects the workspace to link and how to settle the decisions
 // link-remote can ask for. An empty policy means "ask" (interactive CLI) or
 // "fail with the decision needed" (everything else).
@@ -50,6 +87,16 @@ type LinkRemoteInput struct {
 	ViaHubSet bool
 	// NonInteractive forbids prompts: an undecided choice becomes an error.
 	NonInteractive bool
+	// RootOnlyGraph makes the root override only the packages its dependency
+	// graph reaches instead of every workspace package. RootOnlyGraphSet marks it
+	// as given by the caller, even when false, so the profile default does not apply.
+	RootOnlyGraph    bool
+	RootOnlyGraphSet bool
+	// PackageOverrides is graph (default), all or none; see the PackageOverrides*
+	// constants. Empty means "the profile's value, else graph".
+	PackageOverrides string
+	// Offline plans without asking origin which branches exist.
+	Offline bool
 }
 
 // LinkRemoteEntry is one git override written into a pubspec.yaml.
@@ -62,6 +109,8 @@ type LinkRemoteEntry struct {
 	Repo string `json:"repo"`
 	// TookOver is true when it replaced a manual entry (kept in the block).
 	TookOver bool `json:"took_over,omitempty"`
+	// Reason says why the sibling is linked: direct, lockfile, hub or all.
+	Reason string `json:"reason,omitempty"`
 }
 
 // LinkRemoteRepo is the outcome for one repository of the workspace.
@@ -143,6 +192,20 @@ type LinkRemoteResult struct {
 	// gave none: any of via_hub, hub, on_conflict and on_unpushed (value as
 	// text). A client uses it to know which decisions are already made.
 	ProfileDefaults map[string]string `json:"profile_defaults,omitempty"`
+	// RootRule is all (the root overrides every workspace package), graph
+	// (--root-only-graph) or hub (--via-hub).
+	RootRule string `json:"root_rule"`
+	// PackageOverrides is the mode applied to the package repositories: graph,
+	// all or none.
+	PackageOverrides string `json:"package_overrides"`
+	// RemoteChecked is false when origin was not asked (--offline): then
+	// branches is empty and unpushed branches cannot be reported.
+	RemoteChecked bool `json:"remote_checked"`
+	// Cycles lists groups of repositories that override each other: all of a
+	// group must be pushed before the CI of any of them can pass.
+	Cycles [][]string `json:"cycles"`
+	// Delivery lists what the plan means for package CI and for merging.
+	Delivery []string `json:"delivery"`
 }
 
 // UnlinkRemoteInput selects the workspace to unlink. Pin maps a package name
