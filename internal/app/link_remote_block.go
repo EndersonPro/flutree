@@ -1,6 +1,8 @@
 package app
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"sort"
 	"strconv"
@@ -24,6 +26,7 @@ import (
 //	      url: <origin URL>
 //	      ref: <branch>
 //	      path: <subfolder>                  (only when not at the repo root)
+//	# flutree:sum <hash> <hash> ...          (a fingerprint of every line above, see blockSumLines)
 //	# flutree:managed-end
 //
 // Removing exactly those lines gives the original file back. When the block was
@@ -279,7 +282,161 @@ func blockLines(workspace, base string, entries []blockEntry, was []wasGroup, in
 	for _, e := range entries {
 		lines = append(lines, entryLines(e, entryIndent, eol)...)
 	}
+	lines = append(lines, blockSumLines(lines, indent, eol)...)
 	return append(lines, pad+domain.ManagedBlockEnd+eol)
+}
+
+// sumsPerLine is how many line hashes one "# flutree:sum" line carries.
+const sumsPerLine = 8
+
+// lineHash is the short fingerprint of one block line, without its terminator.
+func lineHash(line string) string {
+	sum := sha256.Sum256([]byte(lineBody(line)))
+	return hex.EncodeToString(sum[:4])
+}
+
+// blockSumLines fingerprints every line of a block (the begin marker included,
+// the end marker and the sum lines themselves excluded), eight hashes per
+// "# flutree:sum" comment line. unlink-remote recomputes them to tell a block
+// flutree wrote from one somebody edited. A block written before this existed
+// has no sum lines and is not checked.
+func blockSumLines(lines []string, indent int, eol string) []string {
+	pad := strings.Repeat(" ", indent)
+	var out []string
+	for i := 0; i < len(lines); i += sumsPerLine {
+		end := i + sumsPerLine
+		if end > len(lines) {
+			end = len(lines)
+		}
+		var hashes []string
+		for _, line := range lines[i:end] {
+			hashes = append(hashes, lineHash(line))
+		}
+		out = append(out, pad+domain.ManagedBlockSum+" "+strings.Join(hashes, " ")+eol)
+	}
+	return out
+}
+
+// blockEdit is one file's difference between a managed block and what flutree
+// wrote: Changed are lines present now that flutree did not write, Missing the
+// number of lines flutree wrote that are gone.
+type blockEdit struct {
+	Line    int // 1-based line of the begin marker
+	Changed []string
+	Missing int
+}
+
+// managedBlockEdits compares every managed block of workspace in content with
+// its sum lines. It returns nothing for a block without sum lines (written
+// before they existed) and for a block that still holds exactly what flutree
+// wrote. Only whole lines are compared, so line endings do not matter.
+func managedBlockEdits(content, workspace string) []blockEdit {
+	lines := splitLines(content)
+	blocks, err := findManagedBlocks(lines)
+	if err != nil {
+		return nil
+	}
+	var edits []blockEdit
+	for _, b := range blocks {
+		if b.workspace != workspace {
+			continue
+		}
+		var expected, actual []string
+		hasSum := false
+		for n := b.begin; n < b.end; n++ {
+			text := strings.TrimSpace(lineBody(lines[n]))
+			if strings.HasPrefix(text, domain.ManagedBlockSum) {
+				hasSum = true
+				expected = append(expected, strings.Fields(strings.TrimPrefix(text, domain.ManagedBlockSum))...)
+				continue
+			}
+			actual = append(actual, lineBody(lines[n]))
+		}
+		if !hasSum {
+			continue
+		}
+		hashes := make([]string, len(actual))
+		for i, line := range actual {
+			hashes[i] = lineHash(line)
+		}
+		changed, missing := diffHashes(expected, hashes)
+		if len(changed) == 0 && missing == 0 {
+			continue
+		}
+		edit := blockEdit{Line: b.begin + 1, Missing: missing}
+		for _, i := range changed {
+			edit.Changed = append(edit.Changed, actual[i])
+		}
+		edits = append(edits, edit)
+	}
+	return edits
+}
+
+// diffHashes aligns the hashes flutree wrote (want) with the hashes of the
+// lines found (got) by their longest common subsequence and returns the indexes
+// of the found lines that are not in it, and how many written lines are gone.
+func diffHashes(want, got []string) (changed []int, missing int) {
+	n, m := len(want), len(got)
+	lcs := make([][]int, n+1)
+	for i := range lcs {
+		lcs[i] = make([]int, m+1)
+	}
+	for i := n - 1; i >= 0; i-- {
+		for j := m - 1; j >= 0; j-- {
+			if want[i] == got[j] {
+				lcs[i][j] = lcs[i+1][j+1] + 1
+			} else if lcs[i+1][j] >= lcs[i][j+1] {
+				lcs[i][j] = lcs[i+1][j]
+			} else {
+				lcs[i][j] = lcs[i][j+1]
+			}
+		}
+	}
+	i, j := 0, 0
+	for i < n && j < m {
+		switch {
+		case want[i] == got[j]:
+			i++
+			j++
+		case lcs[i+1][j] >= lcs[i][j+1]:
+			missing++
+			i++
+		default:
+			changed = append(changed, j)
+			j++
+		}
+	}
+	missing += n - i
+	for ; j < m; j++ {
+		changed = append(changed, j)
+	}
+	return changed, missing
+}
+
+// blockEntries returns the git overrides the managed blocks of workspace carry
+// in content, in file order.
+func blockEntries(content, workspace string) []blockEntry {
+	lines := splitLines(content)
+	blocks, err := findManagedBlocks(lines)
+	if err != nil {
+		return nil
+	}
+	layout, err := layoutOverrides(content, lines)
+	if err != nil {
+		return nil
+	}
+	var out []blockEntry
+	for _, b := range blocks {
+		if b.workspace != workspace {
+			continue
+		}
+		for _, loc := range layout.entries {
+			if loc.first > b.begin && loc.first < b.end {
+				out = append(out, decodeBlockEntry(loc.name, loc.node))
+			}
+		}
+	}
+	return out
 }
 
 // manualConflicts returns the packages of entries that content already

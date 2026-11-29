@@ -500,9 +500,11 @@ func (s *DoctorService) checkDirty(records []domain.RegistryRecord, states map[s
 // managed block (link-remote): those edits are temporary and must not be merged.
 func (s *DoctorService) checkLinked(records []domain.RegistryRecord) domain.DoctorCheck {
 	byWorkspace := map[string][]string{}
+	worktrees := map[string][]string{}
 	var names []string
 	for _, rec := range records {
 		root, _ := splitPackageRecordName(rec.Name)
+		worktrees[root] = append(worktrees[root], rec.Path)
 		for _, file := range linkedPubspecs("", rec.Path) {
 			if _, seen := byWorkspace[root]; !seen {
 				names = append(names, root)
@@ -518,6 +520,12 @@ func (s *DoctorService) checkLinked(records []domain.RegistryRecord) domain.Doct
 			Status: domain.DoctorWarn, Subject: name, Path: files[0],
 			Message: fmt.Sprintf("linked to remote refs: %d pubspec.yaml file(s) hold a flutree managed block; run 'flutree unlink-remote %s' before merging", len(files), name),
 		})
+		for _, st := range staleOverrides(s.git, name, files, worktrees[name]) {
+			items = append(items, domain.DoctorItem{
+				Status: domain.DoctorWarn, Subject: name, Path: st.File, StaleOverrides: []domain.StaleOverride{st},
+				Message: fmt.Sprintf("stale override of %s: the managed block points at ref '%s' but the repository is on branch '%s'; run 'flutree link-remote %s' again to refresh it", st.Package, st.Ref, st.Branch, name),
+			})
+		}
 	}
 	return domain.DoctorCheck{ID: domain.DoctorCheckLinked, Title: "Linked workspaces (link-remote)", Status: domain.DoctorWarn, Items: items}
 }

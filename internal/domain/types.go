@@ -333,6 +333,10 @@ type WorkspaceStatus struct {
 	// managed block (link-remote); LinkedFiles lists those files.
 	Linked      bool     `json:"linked"`
 	LinkedFiles []string `json:"linked_files"`
+	// StaleOverrides lists the managed-block overrides whose ref no longer
+	// matches the real current branch of the repository they point to; empty
+	// when none is stale. Re-run link-remote to refresh them.
+	StaleOverrides []StaleOverride `json:"stale_overrides"`
 }
 
 type RegistryRecord struct {
@@ -902,6 +906,9 @@ type DoctorItem struct {
 	// same distance: every candidate is listed with its own merged state.
 	BaseAmbiguous  bool            `json:"base_ambiguous,omitempty"`
 	BaseCandidates []BaseCandidate `json:"base_candidates,omitempty"`
+	// StaleOverrides is set on a linked_overrides item that reports a stale
+	// managed-block override (its ref no longer matches the repository branch).
+	StaleOverrides []StaleOverride `json:"stale_overrides,omitempty"`
 }
 
 // DoctorCheck groups the findings of one check; Status is the worst of its items.

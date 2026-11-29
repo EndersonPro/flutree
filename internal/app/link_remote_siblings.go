@@ -452,6 +452,13 @@ func (r *siblingResolver) clonedPubspecs(url, sub string) []string {
 // typed report "could not check branches on origin: <reason>". It stays a fetch
 // failure (errors.Is(err, domain.ErrFetchFailed)); anything else passes through.
 func originCheckError(repo string, err error) error {
+	return originLookupError("branches", repo, err,
+		"Nothing was planned or changed. Fix the network or the credentials and run again, or pass --offline to plan without checking origin.")
+}
+
+// originLookupError is originCheckError for any look-up on origin: what names
+// it ("branches", "tag 'v1' of pkg_a"), outcome the closing sentence of the hint.
+func originLookupError(what, repo string, err error, outcome string) error {
 	if !errors.Is(err, domain.ErrFetchFailed) {
 		return err
 	}
@@ -477,7 +484,7 @@ func originCheckError(repo string, err error) error {
 	if detail != "" {
 		hint += " git said: " + domain.RedactURLCredentials(detail) + "."
 	}
-	hint += " Nothing was planned or changed. Fix the network or the credentials and run again, or pass --offline to plan without checking origin."
+	hint += " " + outcome
 	return domain.NewError(domain.CategoryGit, 1,
-		"could not check branches on origin: "+reason+" ("+repo+")", hint, err)
+		"could not check "+what+" on origin: "+reason+" ("+repo+")", hint, err)
 }

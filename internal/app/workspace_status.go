@@ -212,6 +212,7 @@ func (s *InspectService) WorkspaceStatus(name string) (domain.WorkspaceStatus, e
 	}
 	status.LinkedFiles = linkedPubspecs("", worktrees...)
 	status.Linked = len(status.LinkedFiles) > 0
+	status.StaleOverrides = staleOverrides(s.git, root.Name, status.LinkedFiles, worktrees)
 	return status, nil
 }
 

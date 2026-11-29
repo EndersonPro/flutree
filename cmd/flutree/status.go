@@ -1,6 +1,8 @@
 package main
 
 import (
+	"fmt"
+
 	"github.com/EndersonPro/flutree/internal/app"
 	infraGit "github.com/EndersonPro/flutree/internal/infra/git"
 	"github.com/EndersonPro/flutree/internal/infra/registry"
@@ -19,7 +21,8 @@ func newStatusCmd() *cobra.Command {
 			"source_repo_missing, gitdir_missing or not_registered_in_source) or completed; the workspace takes the " +
 			"worst status of its worktrees.\n\n" +
 			"When origin/<base> exists, ahead/behind are measured against it and a warning says how far the local " +
-			"<base> is behind. Nothing is fetched: refs are used as they are.",
+			"<base> is behind. Nothing is fetched: refs are used as they are.\n\n" +
+			"When the workspace is linked (link-remote), each managed-block override is compared with the branch actually checked out in the repository it points to: a mismatch is listed as a stale override (JSON: stale_overrides[{file, package, ref, branch}], always present, empty when none) and 'flutree link-remote <workspace>' refreshes it. Read-only.",
 		Args: requireName("Missing workspace name.", "Usage: flutree status <workspace> [--json]"),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			service := app.NewInspectService(&infraGit.Gateway{}, &infraSDK.Gateway{}, registry.NewDefault())
@@ -32,6 +35,10 @@ func newStatusCmd() *cobra.Command {
 				return nil
 			}
 			ui.RenderWorkspaceStatus(status)
+			for _, st := range status.StaleOverrides {
+				fmt.Fprintf(cmd.OutOrStdout(), "Stale override: %s in %s points at ref '%s' but the repository is on branch '%s'; run 'flutree link-remote %s' again to refresh it\n",
+					st.Package, st.File, st.Ref, st.Branch, status.Name)
+			}
 			return nil
 		},
 	}

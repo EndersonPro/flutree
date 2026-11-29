@@ -502,6 +502,7 @@ func TestACC_LNK24_DryRunJSONWritesNothingAndReportsThePlan(t *testing.T) {
 func TestACC_UNL04_PinWritesTheTagOverrideOutsideTheBlock(t *testing.T) {
 	s := newAccLinkScenario(t)
 	s.pushAll(t)
+	accUnlTag(t, s, "pkg-a", "v1.2.3")
 	s.link(t)
 
 	res := s.run(t, "unlink-remote", s.name, "--pin", "pkg_a=v1.2.3", "--json")
@@ -1218,5 +1219,224 @@ func TestACC_MCP02_LinkRemoteNoDetectionSourceStopsAndAsksForPackageOverrides(t 
 	out := toolJSON(t, s.root, s.env, "link_remote", map[string]any{"name": s.name, "package_overrides": "none", "confirm": true})
 	if out["applied"] != true || out["package_overrides"] != "none" {
 		t.Fatalf("the answer lets the tool proceed: %v", out)
+	}
+}
+
+// ── UNL-03 / UNL-04 (decisions L7, L8) ───────────────────────────────────────
+
+// accUnlEdit rewrites the first occurrence of old with new in the pubspec.yaml
+// of a repository of the scenario.
+func accUnlEdit(t *testing.T, s *linkScenario, repo, old, replacement string) {
+	t.Helper()
+	path := filepath.Join(s.wt[repo], "pubspec.yaml")
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), old) {
+		t.Fatalf("%s lacks %q:\n%s", repo, old, b)
+	}
+	writeFile(t, path, strings.Replace(string(b), old, replacement, 1))
+}
+
+// accUnlTag creates tag in the worktree of repo and pushes it to its origin.
+func accUnlTag(t *testing.T, s *linkScenario, repo, tag string) {
+	t.Helper()
+	runGit(t, s.wt[repo], "tag", tag)
+	runGit(t, s.wt[repo], "push", "origin", tag)
+}
+
+// An unedited block unlinks exactly as before the decision: every file returns
+// to its pre-link bytes (also with CRLF) and no --force is needed.
+func TestACC_UNL03_UneditedBlockUnlinksByteIdentically(t *testing.T) {
+	s := newAccLinkScenario(t)
+	s.pushAll(t)
+	s.link(t)
+	res := s.run(t, "unlink-remote", s.name, "--json")
+	res.requireCode(t, 0)
+	s.requirePubspecsUnchanged(t, "unedited block")
+
+	// CRLF files: the block is written with CRLF and goes away byte for byte.
+	crlf := newAccLinkScenario(t)
+	crlf.pushAll(t)
+	root := filepath.Join(crlf.wt["root-app"], "pubspec.yaml")
+	writeFile(t, root, accLifeCRLF(crlf.pubspec["root-app"]))
+	crlf.link(t)
+	crlf.run(t, "unlink-remote", crlf.name).requireCode(t, 0)
+	if got := crlf.read(t, "root-app", "pubspec.yaml"); got != accLifeCRLF(crlf.pubspec["root-app"]) {
+		t.Errorf("a CRLF file must come back byte-identical:\n%q", got)
+	}
+}
+
+// Edits inside a block are detected: unlink-remote lists the changed lines per
+// file, exits non-zero and touches nothing in any repository. --force (and the
+// MCP argument force) removes the block anyway. A block written before the
+// check existed (no checksum) still unlinks as it always did.
+func TestACC_UNL03_EditedBlockIsRefusedUnlessForced(t *testing.T) {
+	s := newAccLinkScenario(t)
+	s.pushAll(t)
+	s.link(t)
+	accUnlEdit(t, s, "root-app", "ref: "+s.branch, "ref: hacked-by-hand")
+	accUnlEdit(t, s, "pkg-hub", "# Temporary: remove before merging into main", "# Temporary: remove before merging into main\n  # my own note")
+	before := accLifeSnapshot(t, s)
+
+	res := s.run(t, "unlink-remote", s.name)
+	if res.code == 0 {
+		t.Fatalf("an edited block must stop unlink-remote:\n%s", res.stdout)
+	}
+	for _, want := range []string{"root-app", "pkg-hub", "ref: hacked-by-hand", "# my own note", "--force"} {
+		if !strings.Contains(res.stderr, want) {
+			t.Errorf("the refusal must list the changed lines and the way out; lacks %q:\n%s", want, res.stderr)
+		}
+	}
+	if strings.Contains(res.stderr, "pkg-a") && strings.Contains(res.stderr, "pkg-a/pubspec.yaml") {
+		t.Errorf("a repository without edits is not listed:\n%s", res.stderr)
+	}
+	accLifeRequireSameSnapshot(t, "refused unlink", before, accLifeSnapshot(t, s))
+
+	// The MCP tool refuses the same way, and force=true removes everything.
+	c := startMCPClient(t, s.root, s.env, false, nil)
+	isErr, out := c.callTool("unlink_remote", map[string]any{"name": s.name, "confirm": true})
+	if !isErr {
+		t.Fatalf("MCP unlink_remote must refuse an edited block: %v", out)
+	}
+	accLifeRequireSameSnapshot(t, "refused MCP unlink", before, accLifeSnapshot(t, s))
+
+	_, out = c.callTool("unlink_remote", map[string]any{"name": s.name, "confirm": true, "force": true})
+	if out["unlinked"] != true {
+		t.Fatalf("force=true removes the block anyway: %v", out)
+	}
+	for _, repo := range []string{"root-app", "pkg-hub"} {
+		if got := s.read(t, repo, "pubspec.yaml"); strings.Contains(got, "flutree:") {
+			t.Errorf("%s: no block may remain after --force:\n%s", repo, got)
+		}
+	}
+	s.run(t, "check-unlinked", s.wt["root-app"]).requireCode(t, 0)
+}
+
+func TestACC_UNL03_ForceFlagRemovesAnEditedBlockAndOldBlocksStillUnlink(t *testing.T) {
+	s := newAccLinkScenario(t)
+	s.pushAll(t)
+	s.link(t)
+	accUnlEdit(t, s, "root-app", "ref: "+s.branch, "ref: hacked-by-hand")
+	s.run(t, "unlink-remote", s.name, "--force").requireCode(t, 0)
+	if got := s.read(t, "root-app", "pubspec.yaml"); got != s.pubspec["root-app"] {
+		t.Errorf("--force removes the block and gives the file back:\n%s", got)
+	}
+
+	// An old block has no checksum line: it is not checked and unlinks as before.
+	old := newAccLinkScenario(t)
+	old.pushAll(t)
+	old.link(t)
+	for _, repo := range old.repos {
+		path := filepath.Join(old.wt[repo], "pubspec.yaml")
+		b, _ := os.ReadFile(path)
+		var kept []string
+		for _, line := range strings.SplitAfter(string(b), "\n") {
+			if !strings.Contains(line, "# flutree:sum") {
+				kept = append(kept, line)
+			}
+		}
+		writeFile(t, path, strings.Join(kept, ""))
+	}
+	accUnlEdit(t, old, "root-app", "ref: "+old.branch, "ref: whatever")
+	old.run(t, "unlink-remote", old.name).requireCode(t, 0)
+	old.requirePubspecsUnchanged(t, "old block")
+}
+
+// A pinned tag is looked up on the origin of the package (git ls-remote): a
+// missing tag fails and writes nothing; an unreachable origin is a typed error
+// and writes nothing; --offline (MCP offline) skips the check with a warning
+// and remote_checked=false; the default reports remote_checked=true.
+func TestACC_UNL04_PinChecksTheTagOnOrigin(t *testing.T) {
+	s := newAccLinkScenario(t)
+	s.pushAll(t)
+	s.link(t)
+	before := accLifeSnapshot(t, s)
+
+	res := s.run(t, "unlink-remote", s.name, "--pin", "pkg_a=v9.9.9", "--json")
+	if res.code == 0 {
+		t.Fatalf("a tag that origin does not have must fail:\n%s", res.stdout)
+	}
+	if !strings.Contains(res.stderr, "v9.9.9") || !strings.Contains(res.stderr, "pkg_a") || !strings.Contains(res.stderr, "origin") {
+		t.Errorf("the error names the package, the tag and origin:\n%s", res.stderr)
+	}
+	accLifeRequireSameSnapshot(t, "missing tag", before, accLifeSnapshot(t, s))
+
+	accUnlTag(t, s, "pkg-a", "v1.2.3")
+	before = accLifeSnapshot(t, s)
+	res = s.run(t, "unlink-remote", s.name, "--pin", "pkg_a=v1.2.3", "--json")
+	res.requireCode(t, 0)
+	var doc map[string]any
+	decodeJSONInto(t, res.stdout, &doc)
+	if doc["remote_checked"] != true {
+		t.Errorf("remote_checked = %v, want true", doc["remote_checked"])
+	}
+	if !strings.Contains(s.read(t, "root-app", "pubspec.yaml"), "ref: v1.2.3") {
+		t.Errorf("the pin was written:\n%s", s.read(t, "root-app", "pubspec.yaml"))
+	}
+	_ = before
+}
+
+func TestACC_UNL04_UnreachableOriginIsATypedErrorAndOfflineSkipsTheCheck(t *testing.T) {
+	s := newAccLinkScenario(t)
+	s.pushAll(t)
+	s.link(t)
+	runGit(t, s.wt["pkg-a"], "remote", "set-url", "origin", accLifeClosedPortURL(t))
+	before := accLifeSnapshot(t, s)
+
+	res := s.run(t, "unlink-remote", s.name, "--pin", "pkg_a=v1.2.3")
+	if res.code == 0 {
+		t.Fatalf("an origin that cannot be asked must stop the pin:\n%s", res.stdout)
+	}
+	for _, want := range []string{"could not check", "on origin: network: origin is unreachable", "pkg-a"} {
+		if !strings.Contains(res.stderr, want) {
+			t.Errorf("the typed error lacks %q:\n%s", want, res.stderr)
+		}
+	}
+	if strings.Contains(res.stderr, "not found") {
+		t.Errorf("an unreachable origin must never read as a missing tag:\n%s", res.stderr)
+	}
+	accLifeRequireSameSnapshot(t, "unreachable origin", before, accLifeSnapshot(t, s))
+
+	c := startMCPClient(t, s.root, s.env, false, nil)
+	isErr, _ := c.callTool("unlink_remote", map[string]any{"name": s.name, "confirm": true, "pin": map[string]any{"pkg_a": "v1.2.3"}})
+	if !isErr {
+		t.Fatal("MCP unlink_remote must fail when origin cannot be asked")
+	}
+	accLifeRequireSameSnapshot(t, "unreachable origin (MCP)", before, accLifeSnapshot(t, s))
+
+	res = s.run(t, "unlink-remote", s.name, "--pin", "pkg_a=v1.2.3", "--offline", "--json")
+	res.requireCode(t, 0)
+	var doc struct {
+		RemoteChecked *bool    `json:"remote_checked"`
+		Warnings      []string `json:"warnings"`
+	}
+	decodeJSONInto(t, res.stdout, &doc)
+	if doc.RemoteChecked == nil || *doc.RemoteChecked {
+		t.Errorf("--offline reports remote_checked=false: %s", res.stdout)
+	}
+	if len(doc.Warnings) == 0 || !strings.Contains(strings.Join(doc.Warnings, " "), "not checked") {
+		t.Errorf("--offline warns that the tag was not checked: %v", doc.Warnings)
+	}
+	if !strings.Contains(s.read(t, "root-app", "pubspec.yaml"), "ref: v1.2.3") {
+		t.Errorf("the pin was written:\n%s", s.read(t, "root-app", "pubspec.yaml"))
+	}
+}
+
+func TestACC_UNL04_McpPinChecksTheTagAndOfflineSkipsIt(t *testing.T) {
+	s := newAccLinkScenario(t)
+	s.pushAll(t)
+	s.link(t)
+	before := accLifeSnapshot(t, s)
+	c := startMCPClient(t, s.root, s.env, false, nil)
+	isErr, _ := c.callTool("unlink_remote", map[string]any{"name": s.name, "confirm": true, "pin": map[string]any{"pkg_a": "v9.9.9"}})
+	if !isErr {
+		t.Fatal("a tag missing on origin must fail through MCP")
+	}
+	accLifeRequireSameSnapshot(t, "missing tag (MCP)", before, accLifeSnapshot(t, s))
+	isErr, out := c.callTool("unlink_remote", map[string]any{"name": s.name, "confirm": true, "offline": true, "pin": map[string]any{"pkg_a": "v9.9.9"}})
+	if isErr || out["remote_checked"] != false {
+		t.Fatalf("offline=true skips the check: %v", out)
 	}
 }

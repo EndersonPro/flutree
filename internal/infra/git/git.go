@@ -135,12 +135,17 @@ func (g *Gateway) fetchOrigin(repoRoot, branch string) (bool, error) {
 // absent; a typed fetch error means origin could not be queried; errNoOrigin
 // means there is no origin remote.
 func (g *Gateway) lsRemoteHead(repoRoot, branch string) (found bool, remoteURL string, err error) {
+	return g.lsRemoteRef(repoRoot, "heads", branch)
+}
+
+// lsRemoteRef is lsRemoteHead for refs/<kind>/<name>, kind being heads or tags.
+func (g *Gateway) lsRemoteRef(repoRoot, kind, name string) (found bool, remoteURL string, err error) {
 	remoteURL, err = g.run(repoRoot, "remote", "get-url", "origin")
 	if err != nil {
 		return false, "", errNoOrigin
 	}
 	remoteURL = strings.TrimSpace(remoteURL)
-	out, code, runErr := g.runExit(repoRoot, "ls-remote", "--exit-code", "--heads", "origin", "refs/heads/"+branch)
+	out, code, runErr := g.runExit(repoRoot, "ls-remote", "--exit-code", "--"+kind, "origin", "refs/"+kind+"/"+name)
 	switch code {
 	case 0:
 		return true, remoteURL, nil
@@ -166,6 +171,23 @@ func (g *Gateway) RemoteHeadExists(repoRoot, branch string) (bool, error) {
 		return false, domain.NewError(domain.CategoryPrecondition, 3,
 			"Repository '"+filepath.Base(repoRoot)+"' has no 'origin' remote.",
 			"link-remote writes the origin URL of every repository; add one with 'git remote add origin <url>'.", err)
+	}
+	return found, err
+}
+
+// RemoteTagExists reports whether tag is a tag of origin using
+// `git ls-remote --tags` only (nothing is fetched). Errors are typed like
+// RemoteHeadExists: an unreachable origin is domain.ErrFetchFailed.
+func (g *Gateway) RemoteTagExists(repoRoot, tag string) (bool, error) {
+	tag = strings.TrimSpace(tag)
+	if tag == "" {
+		return false, domain.NewError(domain.CategoryInput, 2, "Tag cannot be empty.", "", nil)
+	}
+	found, _, err := g.lsRemoteRef(repoRoot, "tags", tag)
+	if errors.Is(err, errNoOrigin) {
+		return false, domain.NewError(domain.CategoryPrecondition, 3,
+			"Repository '"+filepath.Base(repoRoot)+"' has no 'origin' remote.",
+			"Add one with 'git remote add origin <url>', or pass --offline to skip the check.", err)
 	}
 	return found, err
 }

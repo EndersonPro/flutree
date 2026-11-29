@@ -49,11 +49,8 @@ test that covers a catalog ID.
 These cases cannot be automated until the expected behavior is chosen.
 
 - CMP-02: whether `complete --delete-merged-branches` deletes squash-merged branches (needs `-D`) or only branches `git branch -d` accepts.
-- UNL-03: edits inside the managed block: warn and refuse unless forced, or remove the block as today.
-- UNL-04: whether `--pin pkg=tag` checks the tag on origin, and how a network failure is typed.
 - INS-05: `mcp install --repair` without a terminal and without a confirmation flag: require `--yes` or print that it applied.
 - PRN-09: wording and exit code when `prune` removes some entries and fails on others.
-- STA-05: the "stale block" report (block ref no longer matches the branch) does not exist; catalog and docs disagree.
 - MCP-02: `link_remote` decisions (conflicts, unpushed branches, no detection source) use `decision_required` instead of elicitation.
 - CMP-03: `complete` refuses only dirty worktrees and does not list unpushed work or what would be lost.
 - CMP-06: tie between candidate bases for `complete` (it does not infer bases).
@@ -182,7 +179,7 @@ These cases cannot be automated until the expected behavior is chosen.
 | STA-02 | [2.3.0] | covered | `TestStateBrokenWhenTheSourceClonesAreDeleted` in `integration/state_e2e_test.go`<br>`TestStateBrokenWhenTheGitdirIsMissing` in `integration/state_e2e_test.go`<br>`TestStateBrokenWhenTheWorktreeIsNotRegisteredInTheSource` in `integration/state_e2e_test.go` |  |
 | STA-03 | [2.3.0] | covered | `TestStateAheadBehindIsMeasuredAgainstOriginWhenTheLocalBaseIsStale` in `integration/state_e2e_test.go` |  |
 | STA-04 | [2.3.0] | covered | `TestE2EMCPWorkspaceStatusReportsDirtyWorktrees` in `integration/mcp_server_e2e_test.go` |  |
-| STA-05 | [2.3.0] | partial | `TestACC_STA05_StatusListsEveryLinkedRepository` in `integration/acceptance_setup_test.go`<br>`TestStatusAndDoctorShowWhetherAWorkspaceIsLinked` in `integration/link_remote_e2e_test.go` | Linked half covered; the stale block (ref no longer matches branch) does not exist: catalog and docs disagree. |
+| STA-05 | [2.3.0] | covered | `TestACC_STA05_StatusListsEveryLinkedRepository` in `integration/acceptance_setup_test.go`<br>`TestACC_STA05_StatusAndDoctorMarkAStaleBlockOverride` in `integration/acceptance_setup_test.go`<br>`TestStatusAndDoctorShowWhetherAWorkspaceIsLinked` in `integration/link_remote_e2e_test.go` | Decision: a block override whose ref differs from the real branch of its repository is a stale override (`stale_overrides`, text, JSON, MCP, doctor item); read-only. |
 | STA-06 | [NEW] | needs decision |  | [NEW] |
 | STA-07 | untagged | untested |  |  |
 | STA-08 | untagged | untested |  |  |
@@ -236,8 +233,8 @@ These cases cannot be automated until the expected behavior is chosen.
 | --- | --- | --- | --- | --- |
 | UNL-01 | [2.3.0] | covered | `TestLinkRemoteRoundTripIsByteIdenticalInEveryRepositoryAndThroughASymlinkedHome` in `integration/link_remote_hub_e2e_test.go` |  |
 | UNL-02 | untagged | partial | `TestManagedBlockKeepsEverythingOutsideTheBlock` in `internal/app/link_remote_block_test.go` | Unit level only; no end-to-end unlink after outside edits. |
-| UNL-03 | untagged | needs decision |  | Edits inside the block: warn and refuse unless forced is not defined; current behavior removes the block. |
-| UNL-04 | [2.3.0] | partial | `TestACC_UNL04_PinWritesTheTagOverrideOutsideTheBlock` in `integration/acceptance_lifecycle_test.go`<br>`TestUnlinkRemotePinReplacesTheManagedEntryOutsideTheBlock` in `integration/link_remote_e2e_test.go` | Existing pin behavior covered; tag check on origin needs a decision. |
+| UNL-03 | untagged | covered | `TestACC_UNL03_UneditedBlockUnlinksByteIdentically` in `integration/acceptance_lifecycle_test.go`<br>`TestACC_UNL03_EditedBlockIsRefusedUnlessForced` in `integration/acceptance_lifecycle_test.go`<br>`TestACC_UNL03_ForceFlagRemovesAnEditedBlockAndOldBlocksStillUnlink` in `integration/acceptance_lifecycle_test.go`<br>`TestManagedBlockEditsDetectsChangedAddedAndRemovedLines` in `internal/app/link_remote_block_test.go` | Decision: refuse unless `--force` (MCP `force`); lists changed lines per file and touches nothing. Detected with `# flutree:sum` fingerprint lines in the block; blocks without them are not checked. |
+| UNL-04 | [2.3.0] | covered | `TestACC_UNL04_PinWritesTheTagOverrideOutsideTheBlock` in `integration/acceptance_lifecycle_test.go`<br>`TestACC_UNL04_PinChecksTheTagOnOrigin` in `integration/acceptance_lifecycle_test.go`<br>`TestACC_UNL04_UnreachableOriginIsATypedErrorAndOfflineSkipsTheCheck` in `integration/acceptance_lifecycle_test.go`<br>`TestACC_UNL04_McpPinChecksTheTagAndOfflineSkipsIt` in `integration/acceptance_lifecycle_test.go`<br>`TestUnlinkRemotePinReplacesTheManagedEntryOutsideTheBlock` in `integration/link_remote_e2e_test.go` | Decision: the tag is checked on the package origin; a network failure is the typed `could not check tag ... on origin`; `--offline` skips it (`remote_checked: false`). |
 | UNL-05 | untagged | untested |  |  |
 | UNL-06 | untagged | untested |  |  |
 | UNL-07 | untagged | untested |  |  |
@@ -303,7 +300,7 @@ These cases cannot be automated until the expected behavior is chosen.
 | ID | Tag | Status | Test(s) | Note |
 | --- | --- | --- | --- | --- |
 | DOC-01 | [2.3.0] | covered | `TestDoctorHealthyWorkspaceReportIsStableAndReadOnly` in `integration/doctor_e2e_test.go` |  |
-| DOC-02 | [2.3.0] | covered | `TestDoctorReportsBrokenWorktrees` in `integration/doctor_e2e_test.go`<br>`TestDoctorReportsRegistryEntriesWithoutAFolder` in `integration/doctor_e2e_test.go`<br>`TestDoctorReportsOrphanWorktreeFolders` in `integration/doctor_e2e_test.go`<br>`TestDoctorReportsPrunableWorktreeEntriesPerSourceRepo` in `integration/doctor_e2e_test.go`<br>`TestDoctorReportsBranchesMergedIntoOrigin` in `integration/doctor_e2e_test.go`<br>`TestDoctorReportsDirtyWorktrees` in `integration/doctor_e2e_test.go`<br>`TestStablePathDoctorWarnsOnVersionedEntry` in `integration/mcp_stable_path_e2e_test.go` | Stale-block severity not covered (see STA-05). |
+| DOC-02 | [2.3.0] | covered | `TestDoctorReportsBrokenWorktrees` in `integration/doctor_e2e_test.go`<br>`TestDoctorReportsRegistryEntriesWithoutAFolder` in `integration/doctor_e2e_test.go`<br>`TestDoctorReportsOrphanWorktreeFolders` in `integration/doctor_e2e_test.go`<br>`TestDoctorReportsPrunableWorktreeEntriesPerSourceRepo` in `integration/doctor_e2e_test.go`<br>`TestDoctorReportsBranchesMergedIntoOrigin` in `integration/doctor_e2e_test.go`<br>`TestDoctorReportsDirtyWorktrees` in `integration/doctor_e2e_test.go`<br>`TestStablePathDoctorWarnsOnVersionedEntry` in `integration/mcp_stable_path_e2e_test.go` | Stale-block severity: see STA-05. |
 | DOC-03 | [2.3.0] | covered | `TestDoctorFixYesAppliesOnlySafeActions` in `integration/doctor_e2e_test.go`<br>`TestDoctorFixWithoutYesRefusesWhenThereIsNoTerminal` in `integration/doctor_e2e_test.go` |  |
 | DOC-04 | [2.3.0] | covered | `TestACC_DOC04_DoctorMarksInferredBases` in `integration/acceptance_lifecycle_test.go`<br>`TestPruneAndDoctorInferTheBaseOfARecordWithoutBase` in `integration/prune_g3_e2e_test.go` | Doctor items also carry base_source. |
 | DOC-05 | untagged | partial | `TestDoctorHealthyWorkspaceReportIsStableAndReadOnly` in `integration/doctor_e2e_test.go` | Schema stability asserted on the healthy report only. |

@@ -16,6 +16,11 @@ const (
 	// ManagedBlockWas prefixes, inside a block, a line of a manual override
 	// that link-remote took over; unlink-remote gives those lines back.
 	ManagedBlockWas = "# flutree:was "
+	// ManagedBlockSum prefixes the checksum lines of a block: one short hash per
+	// other line of the block, so unlink-remote can tell whether the block still
+	// holds exactly what flutree wrote. Blocks written before it existed have
+	// none and are never checked.
+	ManagedBlockSum = "# flutree:sum"
 )
 
 // Conflict policies for a manual override of a package that link-remote also
@@ -213,6 +218,11 @@ type LinkRemoteResult struct {
 type UnlinkRemoteInput struct {
 	Name string
 	Pin  map[string]string
+	// Force removes a managed block even when its content differs from what
+	// link-remote wrote (edited by hand); the edits are lost.
+	Force bool
+	// Offline skips the check that every pinned tag exists on its origin.
+	Offline bool
 }
 
 // UnlinkRemoteFile is one pubspec.yaml unlink-remote handled.
@@ -235,6 +245,19 @@ type UnlinkRemoteResult struct {
 	Files     []UnlinkRemoteFile `json:"files"`
 	Overrides []string           `json:"overrides"`
 	Warnings  []string           `json:"warnings,omitempty"`
+	// RemoteChecked is false when origin was not asked (--offline): a pinned tag
+	// was then not looked up. It is true otherwise, also without pins.
+	RemoteChecked bool `json:"remote_checked"`
+}
+
+// StaleOverride is a managed-block override whose ref no longer matches the
+// branch checked out in the repository it points to (the branch was renamed or
+// switched after link-remote ran). Re-running link-remote refreshes it.
+type StaleOverride struct {
+	File    string `json:"file"`
+	Package string `json:"package"`
+	Ref     string `json:"ref"`
+	Branch  string `json:"branch"`
 }
 
 // LinkedFile is a pubspec.yaml that holds a flutree managed block.
