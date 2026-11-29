@@ -33,12 +33,17 @@ type accSynRepo struct {
 }
 
 type accSynResult struct {
-	Schema    string       `json:"schema"`
-	Workspace string       `json:"workspace"`
-	DryRun    bool         `json:"dry_run"`
-	Strategy  string       `json:"strategy"`
-	Repos     []accSynRepo `json:"repos"`
-	Summary   struct {
+	Schema      string       `json:"schema"`
+	Workspace   string       `json:"workspace"`
+	DryRun      bool         `json:"dry_run"`
+	Strategy    string       `json:"strategy"`
+	Repos       []accSynRepo `json:"repos"`
+	LinkRefresh *struct {
+		Applied bool     `json:"applied"`
+		Repos   []string `json:"repos"`
+		Error   string   `json:"error"`
+	} `json:"link_refresh"`
+	Summary struct {
 		Repos     int `json:"repos"`
 		UpToDate  int `json:"up_to_date"`
 		Updated   int `json:"updated"`
@@ -468,6 +473,92 @@ func TestACC_SYN04_PubspecChangedByTheMergeRegeneratesTheOverrides(t *testing.T)
 			t.Errorf("a dry run must not regenerate the overrides:\n%s", got)
 		}
 	})
+}
+
+// ------------------------------------------------- SYN linked workspaces
+
+// accSynLinked is a linked workspace (link-remote ran, so root-app's
+// pubspec.yaml holds an uncommitted managed block) with every branch on origin.
+func accSynLinked(t *testing.T) *linkScenario {
+	t.Helper()
+	s := newAccLinkScenario(t)
+	s.pushAll(t)
+	s.link(t)
+	if !strings.Contains(s.read(t, "root-app", "pubspec.yaml"), "flutree:managed-begin") {
+		t.Fatal("precondition: root-app must hold a managed block")
+	}
+	return s
+}
+
+// accSynLinkedAdvance pushes one commit to origin/main of repo from a throwaway
+// clone, as a teammate would; edit changes the clone before the commit.
+func accSynLinkedAdvance(t *testing.T, s *linkScenario, repo string, edit func(clone string)) {
+	t.Helper()
+	clone := filepath.Join(t.TempDir(), "mate")
+	runGit(t, filepath.Dir(clone), "clone", "-q", "-b", "main", s.origin[repo], clone)
+	runGit(t, clone, "config", "user.email", "mate@example.com")
+	runGit(t, clone, "config", "user.name", "Mate")
+	edit(clone)
+	runGit(t, clone, "add", "-A")
+	runGit(t, clone, "commit", "-q", "-m", "upstream")
+	runGit(t, clone, "push", "-q", "origin", "main")
+}
+
+func accSynReplaceInFile(t *testing.T, file, old, repl string) {
+	t.Helper()
+	raw, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), old) {
+		t.Fatalf("%s has no %q", file, old)
+	}
+	writeFile(t, file, strings.Replace(string(raw), old, repl, 1))
+}
+
+func accSynLinkedRun(t *testing.T, s *linkScenario, wantCode int, args ...string) accSynResult {
+	t.Helper()
+	res := s.run(t, append([]string{"sync", s.name, "--yes", "--json"}, args...)...)
+	res.requireCode(t, wantCode)
+	var out accSynResult
+	decodeJSONInto(t, res.stdout, &out)
+	return out
+}
+
+// Review finding: --offline reaches the link refresh too. With origin
+// unreachable, git must never be asked to ls-remote or fetch, and the sync
+// still succeeds.
+func TestACC_SYN_OfflineSyncKeepsOfflineWhenRelinking(t *testing.T) {
+	s := accSynLinked(t)
+	accSynLinkedAdvance(t, s, "pkg-a", func(clone string) {
+		writeFile(t, filepath.Join(clone, "pubspec.yaml"), "name: pkg_a\n# upstream\n"+linkSDK)
+	})
+	runGit(t, s.wt["pkg-a"], "fetch", "-q", "origin")
+
+	// Origin is unreachable: a git wrapper on PATH logs and fails every
+	// ls-remote and fetch.
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	log := filepath.Join(t.TempDir(), "network.log")
+	writeFile(t, filepath.Join(bin, "git"), "#!/bin/sh\ncase \"$*\" in *ls-remote*|*\" fetch \"*) echo \"$@\" >> '"+log+"'; echo 'fatal: unable to access origin' >&2; exit 128;; esac\nexec '"+realGit+"' \"$@\"\n")
+	if err := osChmodExec(filepath.Join(bin, "git")); err != nil {
+		t.Fatal(err)
+	}
+	s.env = append(s.env, "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	out := accSynLinkedRun(t, s, 0, "--offline")
+	if repo := out.repo(t, "pkg-a"); !repo.Applied || !repo.PubspecChanged {
+		t.Errorf("pkg-a = %+v, want the offline sync applied with its pubspec changed", repo)
+	}
+	if out.LinkRefresh == nil || !out.LinkRefresh.Applied || out.LinkRefresh.Error != "" {
+		t.Errorf("link_refresh = %+v, want applied without an error", out.LinkRefresh)
+	}
+	if raw, _ := os.ReadFile(log); strings.TrimSpace(string(raw)) != "" {
+		t.Errorf("--offline must not contact origin, git ran:\n%s", raw)
+	}
 }
 
 // ------------------------------------------------------------------ MCP

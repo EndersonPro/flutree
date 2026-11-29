@@ -310,7 +310,7 @@ func (s *SyncService) refreshAfterPubspecChange(result *domain.SyncResult, root 
 	}
 	refresh := &domain.SyncLinkRefresh{Repos: []string{}}
 	linkResult, err := s.linker.Run(domain.LinkRemoteInput{
-		Name: root.Name, OnConflict: domain.ConflictKeep, OnUnpushed: domain.UnpushedContinue, NonInteractive: true,
+		Name: root.Name, OnConflict: domain.ConflictKeep, OnUnpushed: domain.UnpushedContinue, NonInteractive: true, Offline: result.Offline,
 	})
 	if err != nil {
 		refresh.Error = describeSyncError(err)
