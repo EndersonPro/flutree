@@ -12,8 +12,18 @@ Each item states what changed, who is affected and what to do.
 
 ### Deprecated
 
-None. Every release lists its deprecations here (see "Release cadence for
-breaking changes" in `CONTRIBUTING.md`).
+Every release lists its deprecations here (see "Release cadence for breaking
+changes" in `CONTRIBUTING.md`).
+
+- `flutree mcp doctor --force` is deprecated and has no effect: `--fix` edits
+  the `command` value in place and keeps comments, so nothing needs forcing. The
+  flag is still accepted and prints a warning on stderr (never on `--json`
+  stdout). Replacement: none, just drop the flag. Removal: next major version.
+- `flutree mcp install --repair --force` is deprecated in that combination for
+  the same reason: it prints a warning on stderr and the repair is unchanged.
+  Replacement: none, drop `--force`. `flutree mcp install --force` without
+  `--repair` is not deprecated and still overwrites existing entries. Removal of
+  the combination: next major version.
 
 No flag, command, JSON field or MCP argument was removed or renamed. The items
 below change what existing commands report or do, so scripts that depended on the

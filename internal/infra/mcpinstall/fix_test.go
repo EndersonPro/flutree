@@ -51,7 +51,7 @@ func TestPlanAndApplyFix(t *testing.T) {
 	if err != nil || len(plan) != 1 || plan[0].Reason != mcpinstall.FixVersioned {
 		t.Fatalf("plan = %+v, err %v", plan, err)
 	}
-	res := inst.ApplyFix(opts, plan, false)
+	res := inst.ApplyFix(opts, plan)
 	if res[0].Status != mcpinstall.OutcomeConfigured {
 		t.Fatalf("apply = %+v", res)
 	}

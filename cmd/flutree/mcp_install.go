@@ -118,7 +118,7 @@ func newMCPInstallCmd() *cobra.Command {
 			"--repair does not install anything new: it rewrites every existing flutree entry whose command is missing or pinned to a version directory " +
 			"(Homebrew Cellar/<version>, scoop apps/flutree/<version>, ...) to the stable path of the running binary. " +
 			"It shows a diff per file, copies each file it changes to <file>.flutree-bak-<timestamp> (the backup path is reported), " +
-			"edits only the command value in place (key order, indentation, line endings and comments of the file are kept byte for byte; --force is not needed for comments). " +
+			"edits only the command value in place (key order, indentation, line endings and comments of the file are kept byte for byte; --force has no effect with --repair and is deprecated in that combination). " +
 			"A config it cannot read (malformed JSON) is reported as an error and never rewritten. " +
 			"Run it after upgrading flutree if an AI client can no longer start the MCP server. --dry-run shows the diffs without writing.",
 		Args: cobra.NoArgs,
@@ -129,7 +129,10 @@ func newMCPInstallCmd() *cobra.Command {
 				return err
 			}
 			if repair {
-				return runMCPRepair(cmd, installer, opts, force)
+				if force {
+					fmt.Fprintln(cmd.ErrOrStderr(), "Warning: --force has no effect with --repair and is deprecated in that combination; the repair edits the command in place and keeps comments. Drop the flag (it will be removed for --repair in the next major version).")
+				}
+				return runMCPRepair(cmd, installer, opts)
 			}
 			opts.Force = force
 			results, err := installer.Install(opts)
@@ -144,7 +147,7 @@ func newMCPInstallCmd() *cobra.Command {
 	}
 	cmd.Flags().StringVar(&clientFlag, "client", "", "Comma-separated list of clients to target ("+clientsHelp+")")
 	cmd.Flags().StringVar(&scope, "scope", "user", "Config scope: user (default) or project (current directory)")
-	cmd.Flags().BoolVar(&force, "force", false, "Overwrite existing entries (with --repair it has no effect: repair edits in place and keeps comments)")
+	cmd.Flags().BoolVar(&force, "force", false, "Overwrite existing entries (deprecated and without effect together with --repair, which edits in place and keeps comments)")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Show the target file and entry per client without writing")
 	cmd.Flags().BoolVar(&repair, "repair", false, "Rewrite existing flutree entries with a missing or version-pinned command to the stable path (diff per file, backup of each changed file)")
 	return cmd
@@ -160,7 +163,7 @@ type repairReport struct {
 
 // runMCPRepair plans the rewrites of broken or version-pinned entries, shows a
 // diff per file and, unless --dry-run, applies them with a backup per file.
-func runMCPRepair(cmd *cobra.Command, installer *mcpinstall.Installer, opts mcpinstall.Options, force bool) error {
+func runMCPRepair(cmd *cobra.Command, installer *mcpinstall.Installer, opts mcpinstall.Options) error {
 	stable, err := mcpinstall.ResolveStablePath()
 	if err != nil {
 		return domain.NewError(domain.CategoryUnexpected, 1, err.Error(), "", err)
@@ -175,7 +178,7 @@ func runMCPRepair(cmd *cobra.Command, installer *mcpinstall.Installer, opts mcpi
 	}
 	fixes := plan
 	if !opts.DryRun && len(plan) > 0 {
-		fixes = installer.ApplyFix(opts, plan, force)
+		fixes = installer.ApplyFix(opts, plan)
 	}
 	fixes = append(fixes, unreadable...)
 	failed := false

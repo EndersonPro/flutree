@@ -133,13 +133,12 @@ func (inst *Installer) UnreadableConfigs(opts Options) ([]FixItem, error) {
 
 // ApplyFix rewrites only the command of each planned entry (SetCommand) in the
 // original bytes of the config: args, every other field, every other server,
-// key order, indentation, line endings and comments are kept. force is kept
-// for compatibility and no longer needed, because nothing is stripped. A
-// config whose entry layout cannot be edited in place and that has comments
+// key order, indentation, line endings and comments are kept (nothing is
+// stripped, so there is no force option). A config whose entry layout cannot be edited in place and that has comments
 // is refused with a message. Each file is copied to
 // <file>.flutree-bak-<timestamp> before its first rewrite and the backup path
 // is reported in the item.
-func (inst *Installer) ApplyFix(opts Options, items []FixItem, _ bool) []FixItem {
+func (inst *Installer) ApplyFix(opts Options, items []FixItem) []FixItem {
 	out := make([]FixItem, len(items))
 	backups := map[string]string{}
 	now := time.Now()

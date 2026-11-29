@@ -39,7 +39,7 @@ func TestApplyFix_BacksUpAndReportsPath(t *testing.T) {
 	if len(plan) != 1 || !strings.Contains(plan[0].Diff, "-  command: /opt/homebrew/Cellar/flutree/1.0.0/bin/flutree") || !strings.Contains(plan[0].Diff, "+  command: "+stable) {
 		t.Fatalf("plan must carry the diff: %+v", plan)
 	}
-	res := inst.ApplyFix(opts, plan, false)
+	res := inst.ApplyFix(opts, plan)
 	if !strings.HasPrefix(res[0].Backup, p+mcpinstall.BackupInfix) {
 		t.Fatalf("backup path not reported: %+v", res[0])
 	}
@@ -70,7 +70,7 @@ func TestApplyFix_NoBackupWhenRefused(t *testing.T) {
 	if len(plan) != 1 {
 		t.Fatalf("expected a plan: %+v", plan)
 	}
-	res := inst.ApplyFix(opts, plan, false)
+	res := inst.ApplyFix(opts, plan)
 	if res[0].Status != mcpinstall.OutcomeError || res[0].Backup != "" {
 		t.Fatalf("a config that cannot be edited in place should be refused without backup: %+v", res)
 	}
