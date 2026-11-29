@@ -178,7 +178,7 @@ func describeCompletion(name string, force, deleteMerged bool, status *domain.Wo
 
 func branchesNote(deleteMerged bool) string {
 	if deleteMerged {
-		return " except the ones merged into origin/<base>, which are deleted with git branch -d"
+		return " except the ones merged into origin/<base>, which are deleted (git branch -d, or -D when a squash or rebase merge is proven)"
 	}
 	return ""
 }

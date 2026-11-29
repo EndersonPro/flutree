@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/EndersonPro/flutree/internal/domain"
@@ -13,6 +14,16 @@ type CompleteService struct {
 	git      GitPort
 	registry RegistryPort
 	prompt   PromptPort
+	// defaultBase reads the configured default base of a repository, used to
+	// infer the base of a record without base_branch (like prune does).
+	defaultBase DefaultBaseSource
+}
+
+// WithDefaultBase sets where the configured default base of a repository is
+// read when --delete-merged-branches has to infer a base.
+func (s *CompleteService) WithDefaultBase(source DefaultBaseSource) *CompleteService {
+	s.defaultBase = source
+	return s
 }
 
 func NewCompleteService(git GitPort, registry RegistryPort, prompt PromptPort) *CompleteService {
@@ -43,7 +54,9 @@ func (s *CompleteService) Run(input domain.CompleteInput) (domain.CompleteResult
 	}
 	missingPathDetected := false
 
-	for _, target := range targets {
+	var atRisk []domain.WorktreeAtRisk
+	var firstDirty *domain.RegistryRecord
+	for i, target := range targets {
 		if _, statErr := os.Stat(target.Path); statErr != nil {
 			if os.IsNotExist(statErr) {
 				missingPathDetected = true
@@ -55,14 +68,22 @@ func (s *CompleteService) Run(input domain.CompleteInput) (domain.CompleteResult
 		if err != nil {
 			return domain.CompleteResult{}, err
 		}
-		if dirty && !input.Force {
-			return domain.CompleteResult{}, domain.NewError(
-				domain.CategoryPrecondition, 3,
-				"Worktree '"+target.Name+"' has uncommitted changes.",
-				"Commit/stash changes, or use --force if you intentionally want removal.",
-				nil,
-			)
+		if report, risky := s.worktreeAtRisk(target, dirty); risky {
+			atRisk = append(atRisk, report)
 		}
+		if dirty && firstDirty == nil {
+			firstDirty = &targets[i]
+		}
+	}
+	if firstDirty != nil && !input.Force {
+		err := domain.NewError(
+			domain.CategoryPrecondition, 3,
+			"Worktree '"+firstDirty.Name+"' has uncommitted changes.",
+			"Commit/stash changes, or use --force if you intentionally want removal."+describeAtRisk(atRisk),
+			nil,
+		)
+		err.Details = map[string]any{"at_risk": atRisk}
+		return domain.CompleteResult{}, err
 	}
 
 	confirmMessage := "Remove worktree '" + rec.Name + "' at '" + rec.Path + "'?"
@@ -130,6 +151,7 @@ func (s *CompleteService) Run(input domain.CompleteInput) (domain.CompleteResult
 		RemovedBranch: false,
 		NextStep:      "",
 		StaleCleaned:  missingPathDetected,
+		AtRisk:        atRisk,
 	}
 	if input.DeleteMergedBranches {
 		result.Branches = s.deleteMergedBranches(targets)
@@ -143,13 +165,20 @@ func (s *CompleteService) Run(input domain.CompleteInput) (domain.CompleteResult
 }
 
 // deleteMergedBranches runs after the worktrees are gone. For each repository
-// and workspace branch it deletes the branch with `git branch -d` only when it
-// is merged into origin/<base> (the local base without an origin ref), and
-// reports every branch as deleted or kept with the reason. It never uses -D
-// and never fails the completion: the worktrees are already removed.
+// and workspace branch it decides with the merge detector prune and doctor use
+// (a record without base_branch gets an inferred base, like prune's):
+//   - merged into origin/<base> (ancestor): deleted with `git branch -d`;
+//   - its content is already in origin/<base> (squash or rebase merge): deleted
+//     with `git branch -D`, only because the detector proved it;
+//   - anything else, a tie between bases, or a branch with commits on no origin
+//     ref: kept, with the reason.
+//
+// It reports every branch as deleted or kept and never fails the completion:
+// the worktrees are already removed.
 func (s *CompleteService) deleteMergedBranches(targets []domain.RegistryRecord) []domain.BranchOutcome {
 	var out []domain.BranchOutcome
 	seen := map[string]struct{}{}
+	bases := baseResolver{git: s.git, defaultBase: s.defaultBase}
 	for _, t := range targets {
 		key := t.RepoRoot + "\x00" + t.Branch
 		if _, dup := seen[key]; dup {
@@ -157,28 +186,38 @@ func (s *CompleteService) deleteMergedBranches(targets []domain.RegistryRecord) 
 		}
 		seen[key] = struct{}{}
 		outcome := domain.BranchOutcome{RepoRoot: t.RepoRoot, Branch: t.Branch, Status: domain.BranchKept}
-		switch {
-		case strings.TrimSpace(t.Branch) == "" || strings.TrimSpace(t.RepoRoot) == "":
+		if strings.TrimSpace(t.Branch) == "" || strings.TrimSpace(t.RepoRoot) == "" {
 			outcome.Reason = "no branch or repository recorded"
-		case strings.TrimSpace(t.BaseBranch) == "":
-			outcome.Reason = "no base branch recorded, so it cannot be checked for merge"
-		default:
-			s.deleteOne(&outcome, t)
+		} else {
+			s.deleteOne(&outcome, t, bases.resolve(t))
 		}
 		out = append(out, outcome)
 	}
 	return out
 }
 
-func (s *CompleteService) deleteOne(outcome *domain.BranchOutcome, t domain.RegistryRecord) {
-	merged, comparedTo, err := s.git.BranchMergedInto(t.RepoRoot, t.Branch, t.BaseBranch)
-	outcome.ComparedTo = comparedTo
-	if err != nil {
-		outcome.Reason = "could not check whether it is merged: " + errorDetail(err)
+func (s *CompleteService) deleteOne(outcome *domain.BranchOutcome, t domain.RegistryRecord, inferred baseInference) {
+	if inferred.Base == "" {
+		outcome.Reason = "no base branch recorded and none could be inferred, so it cannot be checked for merge"
 		return
 	}
-	if !merged {
-		outcome.Reason = "not merged into " + comparedTo
+	if inferred.Inferred {
+		outcome.BaseBranch, outcome.BaseInferred, outcome.BaseSource = inferred.Base, true, inferred.Source
+	}
+	if inferred.Ambiguous {
+		outcome.BaseAmbiguous = true
+		outcome.BaseCandidates = evaluateBaseCandidates(s.git, t.RepoRoot, t.Branch, inferred.Candidates)
+		outcome.Reason = describeAmbiguousBase(outcome.BaseCandidates)
+		return
+	}
+	verdict := detectMerge(s.git, t.RepoRoot, t.Branch, inferred.Base)
+	outcome.ComparedTo = verdict.ComparedTo
+	if verdict.Err != nil {
+		outcome.Reason = "could not check whether it is merged: " + errorDetail(verdict.Err)
+		return
+	}
+	if !verdict.Merged {
+		outcome.Reason = "not merged into " + verdict.ComparedTo
 		return
 	}
 	if entries, listErr := s.git.ListWorktrees(t.RepoRoot); listErr == nil {
@@ -189,11 +228,106 @@ func (s *CompleteService) deleteOne(outcome *domain.BranchOutcome, t domain.Regi
 			}
 		}
 	}
-	if err := s.git.DeleteMergedBranch(t.RepoRoot, t.Branch); err != nil {
+	if port, ok := s.git.(UnpushedPort); ok {
+		if commits, known, err := port.UnpushedCommits(t.RepoRoot, t.Branch); err == nil && known && len(commits) > 0 {
+			outcome.UnpushedCommits = len(commits)
+			outcome.Reason = plural(len(commits), "commit") + " on no origin ref (unpushed), so the branch is kept"
+			return
+		}
+	}
+	if err := s.git.DeleteMergedBranch(t.RepoRoot, t.Branch); err == nil {
+		outcome.Status, outcome.MergeMethod = domain.BranchDeleted, verdict.Method
+		return
+	} else if verdict.Method != MergeMethodSquash || !strings.HasPrefix(verdict.ComparedTo, "origin/") {
+		outcome.Reason = refusalReason(verdict, err)
+		return
+	}
+	// git branch -d refuses a squash or rebase merge. The detector proved the
+	// content is in origin/<base>, so -D loses nothing.
+	if err := s.git.DeleteBranch(t.RepoRoot, t.Branch); err != nil {
 		outcome.Reason = "git refused to delete it: " + errorDetail(err)
 		return
 	}
-	outcome.Status = domain.BranchDeleted
+	outcome.Status, outcome.MergeMethod = domain.BranchDeleted, verdict.Method
+}
+
+// refusalReason explains a branch git branch -d refused and that is not
+// proven to be in origin/<base>, so it is never force-deleted.
+func refusalReason(verdict mergeVerdict, err error) string {
+	switch {
+	case verdict.Method == MergeMethodForgePR:
+		return "a merged pull request was reported, but its content is not proven to be in " + verdict.ComparedTo + ", so it is not force-deleted"
+	case verdict.Method == MergeMethodSquash:
+		return "its content is in " + verdict.ComparedTo + ", but that is not the remote base, so it is not force-deleted"
+	}
+	return "git refused to delete it: " + errorDetail(err)
+}
+
+func plural(n int, noun string) string {
+	if n == 1 {
+		return "1 " + noun
+	}
+	return strconv.Itoa(n) + " " + noun + "s"
+}
+
+// atRiskListLimit caps the dirty files and unpushed commits listed per worktree.
+const (
+	atRiskFileLimit   = 50
+	atRiskCommitLimit = 20
+)
+
+// worktreeAtRisk reports the uncommitted files and the unpushed commits of one
+// worktree that still exists. risky is false when there is nothing to report.
+func (s *CompleteService) worktreeAtRisk(target domain.RegistryRecord, dirty bool) (domain.WorktreeAtRisk, bool) {
+	report := domain.WorktreeAtRisk{Name: target.Name, RepoRoot: target.RepoRoot, Branch: target.Branch}
+	if dirty {
+		if port, ok := s.git.(WorktreeStatusPort); ok {
+			if entries, err := port.StatusEntries(target.Path); err == nil {
+				report.DirtyCount = len(entries)
+				for _, e := range entries {
+					if len(report.DirtyFiles) < atRiskFileLimit {
+						report.DirtyFiles = append(report.DirtyFiles, e.Path)
+					}
+				}
+			}
+		}
+		if report.DirtyCount == 0 {
+			if n, err := s.git.DirtyFileCount(target.Path); err == nil {
+				report.DirtyCount = n
+			}
+		}
+	}
+	if port, ok := s.git.(UnpushedPort); ok {
+		if commits, known, err := port.UnpushedCommits(target.RepoRoot, target.Branch); err == nil && known {
+			report.UnpushedCommits = len(commits)
+			if len(commits) > atRiskCommitLimit {
+				commits = commits[:atRiskCommitLimit]
+			}
+			report.Unpushed = commits
+		}
+	}
+	return report, report.DirtyCount > 0 || report.UnpushedCommits > 0 || dirty
+}
+
+// describeAtRisk renders the at-risk worktrees for the text refusal.
+func describeAtRisk(list []domain.WorktreeAtRisk) string {
+	var b strings.Builder
+	for _, r := range list {
+		b.WriteString("\n  " + r.Name + " (" + r.Branch + "):")
+		if r.DirtyCount > 0 {
+			b.WriteString("\n    " + plural(r.DirtyCount, "uncommitted file") + ": " + strings.Join(r.DirtyFiles, ", "))
+			if r.DirtyCount > len(r.DirtyFiles) {
+				b.WriteString(", ...")
+			}
+		}
+		if r.UnpushedCommits > 0 {
+			b.WriteString("\n    " + plural(r.UnpushedCommits, "unpushed commit") + " (kept on the branch, they do not block):")
+			for _, c := range r.Unpushed {
+				b.WriteString("\n      " + c.Sha + " " + c.Subject)
+			}
+		}
+	}
+	return b.String()
 }
 
 // errorDetail is the most specific text of an error: the hint of an AppError

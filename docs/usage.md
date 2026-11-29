@@ -94,7 +94,9 @@ Project config (per root repository, local)
 - `--all` also includes unmanaged Git worktrees discovered from `git worktree list --porcelain` for discovered managed repos.
 
 `flutree complete NAME [OPTIONS]`
-- `--delete-merged-branches` deletes, after the worktrees are removed, each workspace branch merged into `origin/<base>` (`git branch -d`, never `-D`) and reports the ones kept and why.
+- `--delete-merged-branches` deletes, after the worktrees are removed, each workspace branch whose merge into `origin/<base>` is proven: `git branch -d` when it is merged, `git branch -D` only when the merge detector prune and doctor use proves a squash or rebase merge (`merge_method`). It reports the ones kept and why; unproven branches, branches with unpushed commits and branches whose base is a tie are kept.
+- A record without a recorded base gets an inferred one (configured default base, then `origin/HEAD`, then the closest of `develop`, `main`, `master`): the branch outcome shows `base_inferred` and `base_source`; on a tie `base_candidates` lists the bases and the branch is kept.
+- A refused dirty worktree lists, per repository, the uncommitted files and the unpushed commits (`details.at_risk` in the `--json` error). Unpushed commits warn but never block: the branch is kept, and `at_risk` in the `--json` result lists them.
 - Remove-only MVP completion flow.
 - Removes the worktree and keeps the local branch.
 - If a tracked worktree path is already missing, it cleans the stale registry entry and reports success.

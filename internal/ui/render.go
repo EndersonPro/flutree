@@ -251,10 +251,31 @@ func RenderCompleteSuccess(result domain.CompleteResult) {
 				b.WriteString("\n")
 			}
 			status := br.Status
+			if br.MergeMethod != "" && br.MergeMethod != "ancestor" {
+				status += " [merged via " + br.MergeMethod + "]"
+			}
+			if br.BaseInferred {
+				status += " [base " + br.BaseBranch + ", inferred]"
+			}
 			if br.Reason != "" {
 				status += " (" + br.Reason + ")"
 			}
 			b.WriteString(KeyValue("Branch", br.Branch+": "+status))
+		}
+	}
+
+	for _, r := range result.AtRisk {
+		if r.DirtyCount > 0 {
+			b.WriteString("\n")
+			b.WriteString(KeyValue("Removed uncommitted", r.Name+": "+strings.Join(r.DirtyFiles, ", ")))
+		}
+		if r.UnpushedCommits > 0 {
+			subjects := make([]string, 0, len(r.Unpushed))
+			for _, c := range r.Unpushed {
+				subjects = append(subjects, c.Sha+" "+c.Subject)
+			}
+			b.WriteString("\n")
+			b.WriteString(KeyValue("Unpushed", r.Branch+": "+strings.Join(subjects, "; ")+" (kept on the branch)"))
 		}
 	}
 

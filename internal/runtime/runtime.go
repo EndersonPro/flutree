@@ -18,6 +18,7 @@ type ErrorInfo struct {
 	Code     int    `json:"code"`
 	Message  string `json:"message"`
 	Hint     string `json:"hint,omitempty"`
+	Details  any    `json:"details,omitempty"`
 }
 
 func ExitOnError(err error) {
@@ -56,6 +57,7 @@ func ExitOnErrorJSON(err error, jsonFlag bool) {
 					Code:     exitCode,
 					Message:  appErr.Message,
 					Hint:     appErr.Hint,
+					Details:  appErr.Details,
 				},
 			}
 			data, _ := json.MarshalIndent(jsonErr, "", "  ")
