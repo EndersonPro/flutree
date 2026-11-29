@@ -201,3 +201,198 @@ func TestACC_UNL03_TamperedChecksumLineIsReportedAsSuch(t *testing.T) {
 		t.Errorf("exactly the one edited line is listed, got %d:\n%s", n, res.stderr)
 	}
 }
+
+// ── CMP-02 / CMP-06: complete --delete-merged-branches never deletes unproven work ──
+
+// accRegKept requires that complete kept the branch, and returns its outcome.
+func accRegKept(t *testing.T, home string, w pruneWS) map[string]any {
+	t.Helper()
+	out := completeJSON(t, home, w.name, "--delete-merged-branches")
+	b := branchOutcome(t, out, w.branch)
+	if !w.branchExists(t) || b == nil || b["status"] != "kept" {
+		t.Fatalf("the branch must be kept: exists=%v outcome=%v", w.branchExists(t), b)
+	}
+	return b
+}
+
+// accRegCommit adds one commit to the workspace branch.
+func accRegCommit(t *testing.T, w pruneWS, file string) {
+	t.Helper()
+	writeFile(t, filepath.Join(w.wt, file), file+"\n")
+	runGit(t, w.wt, "add", "-A")
+	runGit(t, w.wt, "commit", "-q", "-m", "add "+file)
+}
+
+func TestACC_CMP02_SquashThenAnUnpushedCommitIsKept(t *testing.T) {
+	home := t.TempDir()
+	w := newPruneWS(t, home, "reg-unpushed")
+	accCmpPushedWork(t, w)
+	w.squashMerge(t)
+	accRegCommit(t, w, "after-squash.txt")
+	if b := accRegKept(t, home, w); b["merge_method"] != nil && b["merge_method"] != "" {
+		t.Errorf("a kept branch reports no merge method: %v", b)
+	}
+}
+
+func TestACC_CMP02_SquashThenAPushedCommitIsKept(t *testing.T) {
+	home := t.TempDir()
+	w := newPruneWS(t, home, "reg-pushed")
+	accCmpPushedWork(t, w)
+	w.squashMerge(t)
+	accRegCommit(t, w, "after-squash.txt")
+	runGit(t, w.wt, "push", "-q", "origin", w.branch)
+	accRegKept(t, home, w)
+}
+
+func TestACC_CMP02_SquashIntoADifferentBaseThanRecordedIsKept(t *testing.T) {
+	home := t.TempDir()
+	w := newPruneWS(t, home, "reg-otherbase")
+	accCmpPushedWork(t, w)
+	// The work lands in develop, not in the recorded base (main).
+	runGit(t, w.repo, "branch", "develop", "main")
+	runGit(t, w.repo, "checkout", "-q", "develop")
+	runGit(t, w.repo, "merge", "--squash", w.branch)
+	runGit(t, w.repo, "commit", "-q", "-m", "squash into develop")
+	runGit(t, w.repo, "push", "-q", "origin", "develop")
+	runGit(t, w.repo, "checkout", "-q", "main")
+	accRegKept(t, home, w)
+}
+
+func TestACC_CMP02_StaleOriginBaseKeepsTheBranch(t *testing.T) {
+	home := t.TempDir()
+	w := newPruneWS(t, home, "reg-stale")
+	accCmpPushedWork(t, w)
+	// Squash-merged locally only: origin/main does not hold the content.
+	runGit(t, w.repo, "merge", "--squash", w.branch)
+	runGit(t, w.repo, "commit", "-q", "-m", "squash "+w.branch)
+	b := accRegKept(t, home, w)
+	if reason, _ := b["reason"].(string); !strings.Contains(reason, "not merged") {
+		t.Errorf("the reason says it is not merged into origin/main: %v", b)
+	}
+}
+
+// Two bases at different commits, each one commit past the fork point, tie; the
+// branch is merged into neither, so it is kept and both candidates are listed.
+func TestACC_CMP06_TieBetweenBasesAtDifferentCommitsKeepsTheBranch(t *testing.T) {
+	home := t.TempDir()
+	w := newPruneWS(t, home, "reg-tie")
+	accCmpPushedWork(t, w)
+	if strings.TrimSpace(runGit(t, w.repo, "branch", "--list", "master")) != "" {
+		runGit(t, w.repo, "branch", "-D", "master")
+	}
+	// The branch was cut from the commit both bases start from.
+	fork := strings.TrimSpace(runGit(t, w.repo, "rev-parse", "main"))
+	runGit(t, w.repo, "branch", "develop", fork)
+	for _, base := range []string{"develop", "main"} {
+		runGit(t, w.repo, "checkout", "-q", base)
+		writeFile(t, filepath.Join(w.repo, base+"-only.txt"), base+"\n")
+		runGit(t, w.repo, "add", "-A")
+		runGit(t, w.repo, "commit", "-q", "-m", base+" only")
+		runGit(t, w.repo, "push", "-q", "origin", base)
+	}
+	runGit(t, w.repo, "checkout", "-q", "main")
+	removeRecordedBase(t, home, w.name)
+
+	b := accRegKept(t, home, w)
+	if b["base_ambiguous"] != true || len(asSlice(t, b["base_candidates"])) != 2 {
+		t.Errorf("both tied bases are reported: %v", b)
+	}
+	for _, c := range asSlice(t, b["base_candidates"]) {
+		if asMap(t, c)["merged"] == true {
+			t.Errorf("the branch is merged into neither base: %v", b["base_candidates"])
+		}
+	}
+}
+
+// ── UNL-03 ───────────────────────────────────────────────────────────────────
+
+// CRLF only inside the block (the file around it is LF): the block still counts
+// as unedited and unlinks to the exact original bytes.
+func TestACC_UNL03_CRLFOnlyInsideTheBlockIsNotAnEdit(t *testing.T) {
+	s := newAccLinkScenario(t)
+	s.pushAll(t)
+	s.link(t)
+	path := filepath.Join(s.wt["root-app"], "pubspec.yaml")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	inside := false
+	for _, line := range strings.SplitAfter(string(raw), "\n") {
+		if strings.Contains(line, "# flutree:managed-begin") {
+			inside = true
+		}
+		if inside {
+			line = strings.TrimSuffix(line, "\n") + "\r\n"
+			if strings.HasSuffix(strings.TrimSpace(line), "\r") || !strings.HasSuffix(line, "\r\n") {
+				t.Fatalf("bad line %q", line)
+			}
+		}
+		if strings.Contains(line, "# flutree:managed-end") {
+			inside = false
+		}
+		out = append(out, line)
+	}
+	writeFile(t, path, strings.TrimSuffix(strings.Join(out, ""), "\r\n")+"\n")
+	if !strings.Contains(s.read(t, "root-app", "pubspec.yaml"), "\r\n") {
+		t.Fatal("the fixture must hold CRLF inside the block")
+	}
+	s.run(t, "unlink-remote", s.name).requireCode(t, 0)
+	if got := s.read(t, "root-app", "pubspec.yaml"); got != s.pubspec["root-app"] {
+		t.Errorf("the file must come back byte-identical:\n%q\nwant:\n%q", got, s.pubspec["root-app"])
+	}
+}
+
+// A block written before the checksum existed (no sum lines) is never checked:
+// an edited one still unlinks, as it always did.
+func TestACC_UNL03_EditedLegacyBlockWithoutSumLinesUnlinks(t *testing.T) {
+	s := newAccLinkScenario(t)
+	s.pushAll(t)
+	s.link(t)
+	for _, repo := range s.repos {
+		path := filepath.Join(s.wt[repo], "pubspec.yaml")
+		b, _ := os.ReadFile(path)
+		var kept []string
+		for _, line := range strings.SplitAfter(string(b), "\n") {
+			if !strings.Contains(line, "# flutree:sum") {
+				kept = append(kept, line)
+			}
+		}
+		writeFile(t, path, strings.Join(kept, ""))
+	}
+	accUnlEdit(t, s, "root-app", "ref: "+s.branch, "ref: edited-legacy")
+	s.run(t, "unlink-remote", s.name).requireCode(t, 0)
+	if got := s.read(t, "root-app", "pubspec.yaml"); strings.Contains(got, "flutree:") {
+		t.Errorf("a legacy block unlinks even when edited:\n%s", got)
+	}
+}
+
+// ── STA-05 ───────────────────────────────────────────────────────────────────
+
+// Renaming the branch of a package repository (not the root) makes the
+// overrides that point at it stale.
+func TestACC_STA05_RenamingThePackageBranchMarksItsOverridesStale(t *testing.T) {
+	s := newAccLinkScenario(t)
+	s.pushAll(t)
+	s.link(t)
+	runGit(t, s.wt["pkg-a"], "branch", "-m", "feature/renamed-pkg")
+	res := s.run(t, "status", s.name, "--json")
+	res.requireCode(t, 0)
+	var doc struct {
+		Stale []struct {
+			Package string `json:"package"`
+			Ref     string `json:"ref"`
+			Branch  string `json:"branch"`
+		} `json:"stale_overrides"`
+	}
+	decodeJSONInto(t, res.stdout, &doc)
+	if len(doc.Stale) == 0 {
+		t.Fatalf("a renamed package branch is stale: %s", res.stdout)
+	}
+	for _, st := range doc.Stale {
+		if st.Package != "pkg_a" || st.Ref != s.branch || st.Branch != "feature/renamed-pkg" {
+			t.Errorf("unexpected stale entry %+v", st)
+		}
+	}
+}
