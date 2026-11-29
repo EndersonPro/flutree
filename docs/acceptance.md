@@ -48,7 +48,7 @@ test that covers a catalog ID.
 
 These cases cannot be automated until the expected behavior is chosen.
 
-- Every `[NEW]` case: INS-11, JON-01..06, ADD-02, RMV-01, RMV-02, STA-06, SYN-01..04, UNL-08, VER-05, PSH-01..04, CMP-07, ROB-10.
+- Every `[NEW]` case: INS-11, ADD-02, RMV-01, RMV-02, STA-06, SYN-01..04, UNL-08, VER-05, PSH-01..04, CMP-07, ROB-10.
 
 ## Status by ID
 
@@ -138,12 +138,12 @@ These cases cannot be automated until the expected behavior is chosen.
 
 | ID | Tag | Status | Test(s) | Note |
 | --- | --- | --- | --- | --- |
-| JON-01 | untagged | needs decision |  | [NEW] join or restore an existing ticket is not specified. |
-| JON-02 | untagged | needs decision |  | [NEW] join or restore an existing ticket is not specified. |
-| JON-03 | untagged | needs decision |  | [NEW] join or restore an existing ticket is not specified. |
-| JON-04 | untagged | needs decision |  | [NEW] join or restore an existing ticket is not specified. |
-| JON-05 | untagged | needs decision |  | [NEW] join or restore an existing ticket is not specified. |
-| JON-06 | untagged | needs decision |  | [NEW] join or restore an existing ticket is not specified. |
+| JON-01 | untagged | covered | `TestACC_JON01_CreateFromExistingTracksOriginBranchesWithoutNewBranches` in `integration/acceptance_join_test.go`<br>`TestE2EMCPFromExistingPlansAndJoinsAnExistingTicket` in `integration/mcp_server_e2e_test.go` | `create --from-existing` (MCP `from_existing`). |
+| JON-02 | untagged | covered | `TestACC_JON02_PlanShowsExistingVersusNewPerRepoAndAsksBeforeCreating` in `integration/acceptance_join_test.go` | `create --from-existing` (MCP `from_existing`). |
+| JON-03 | untagged | covered | `TestACC_JON03_DivergedLocalBranchIsRefusedWithAheadAndBehind` in `integration/acceptance_join_test.go`<br>`TestE2EMCPFromExistingDivergedIsAPreconditionErrorWithDetails` in `integration/mcp_server_e2e_test.go` | `create --from-existing` (MCP `from_existing`). |
+| JON-04 | untagged | covered | `TestACC_JON04_CaseInsensitiveMatchUsesAndReportsTheRealBranchNames` in `integration/acceptance_join_test.go`<br>`TestACC_JON04_TwoNamesDifferingOnlyByCaseAreAnError` in `integration/acceptance_join_test.go` | `create --from-existing` (MCP `from_existing`). |
+| JON-05 | untagged | covered | `TestACC_JON05_RecreatingAfterCompleteLosesNoLocalWork` in `integration/acceptance_join_test.go`<br>`TestACC_JON05_BehindLocalBranchFastForwardsAndNeverResets` in `integration/acceptance_join_test.go` | `create --from-existing` (MCP `from_existing`). |
+| JON-06 | untagged | covered | `TestACC_JON06_PushedManagedBlockMarksTheNewWorkspaceLinked` in `integration/acceptance_join_test.go` | `create --from-existing` (MCP `from_existing`). |
 
 ### 6 Add and remove repositories
 
@@ -331,7 +331,7 @@ These cases cannot be automated until the expected behavior is chosen.
 | E2E-01 | untagged | partial | `TestE2EWorkspaceLifecycleCreateListAddRepoComplete` in `integration/workflow_e2e_test.go` | create, list, add-repo and complete; commit, delete-merged-branches and prune not chained. |
 | E2E-02 | untagged | untested |  | No journey test yet; pieces are covered by the per-command rows. |
 | E2E-03 | untagged | untested |  | Depends on UNL-08 ([NEW]). |
-| E2E-04 | untagged | untested |  | Depends on JON-01 ([NEW]). |
+| E2E-04 | untagged | untested |  | JON-01 is covered; the second-machine finish is not automated yet. |
 | E2E-05 | untagged | untested |  | No journey test yet; pieces are covered by the per-command rows. |
 | E2E-06 | untagged | untested |  | Depends on ADD-02 and RMV-01 ([NEW]). |
 | E2E-07 | untagged | untested |  | No journey test yet; pieces are covered by the per-command rows. |

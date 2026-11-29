@@ -54,6 +54,18 @@ func RenderCreateDryPlan(plan domain.CreateDryPlan) {
 		b.WriteString(uiBodyStyle.Render(filesTable))
 		b.WriteString("\n")
 	}
+	if len(plan.BranchPlan) > 0 {
+		b.WriteString(uiIconStyle.Render("🌿") + uiSubheaderStyle.Render("Branch plan (create --from-existing)"))
+		b.WriteString("\n")
+		for _, line := range branchPlanLines(plan.BranchPlan, plan.Root.BaseBranch) {
+			b.WriteString(uiBodyStyle.Render(line))
+			b.WriteString("\n")
+		}
+		for _, w := range plan.Warnings {
+			b.WriteString(uiIconStyle.Render("⚠") + uiMutedStyle.Render(w))
+			b.WriteString("\n")
+		}
+	}
 	if plan.Profile != "" {
 		b.WriteString(uiIconStyle.Render("👥") + uiMutedStyle.Render("Team profile applied: "+plan.Profile+" (profile:"+plan.Profile+")"))
 		b.WriteString("\n")
@@ -64,6 +76,30 @@ func RenderCreateDryPlan(plan domain.CreateDryPlan) {
 	}
 	b.WriteString(safetyMsg)
 	fmt.Println(b.String())
+}
+
+// branchPlanLines renders one line per repository of a --from-existing plan:
+// the real branch, its source and how it will be used.
+func branchPlanLines(entries []domain.BranchPlanEntry, base string) []string {
+	lines := make([]string, 0, len(entries))
+	for _, e := range entries {
+		line := fmt.Sprintf("  %s  %s  source=%s", e.Repo, e.Branch, e.Source)
+		if e.RequestedBranch != "" {
+			line += " (matches requested " + e.RequestedBranch + ")"
+		}
+		switch e.Source {
+		case domain.BranchSourceNew:
+			line += " (will be created from " + base + ")"
+		case domain.BranchSourceOrigin:
+			line += " (tracks " + e.Upstream + ")"
+		case domain.BranchSourceBoth:
+			line += fmt.Sprintf(" ahead=%d behind=%d (tracks %s)", e.Ahead, e.Behind, e.Upstream)
+		case domain.BranchSourceLocal:
+			line += " (not on origin)"
+		}
+		lines = append(lines, line)
+	}
+	return lines
 }
 
 // configSourcesLine is the one-line summary of which layer decided each value,
@@ -132,6 +168,18 @@ func RenderCreateSuccess(result domain.CreateResult) {
 		b.WriteString("\n")
 		b.WriteString(KeyValue("Location", result.ContainerPath))
 	}
+	if len(result.BranchPlan) > 0 {
+		b.WriteString("\n")
+		b.WriteString(KeyValue("Branches", strings.TrimSpace(strings.Join(branchPlanLines(result.BranchPlan, ""), "; "))))
+	}
+	if result.Linked {
+		b.WriteString("\n")
+		note := "managed block already in " + fmt.Sprint(len(result.LinkedFiles)) + " pubspec file(s)"
+		if result.LinkedAs != "" {
+			note += " (named " + result.LinkedAs + "; nothing changed)"
+		}
+		b.WriteString(KeyValue("Linked", note))
+	}
 	writePackageOverrideSummary(&b, result.PackageOverrides)
 	writeSDKSummary(&b, result.SDKSetup)
 	writeLocalBaseSummary(&b, result.LocalBaseUpdates)
@@ -145,6 +193,9 @@ func RenderCreateSuccess(result domain.CreateResult) {
 	header := uiIconStyle.Render("✅") + uiSuccessHeader.Render("Worktree Created")
 	fmt.Println(header)
 	fmt.Println(SuccessBox(b.String()))
+	for _, w := range result.Warnings {
+		fmt.Fprintf(os.Stderr, "[warning] %s\n", w)
+	}
 	warnSDKFailures(result.SDKSetup)
 	warnPostCreateDirty(result.PostCreateDirty)
 }

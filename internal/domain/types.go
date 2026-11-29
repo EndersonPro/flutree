@@ -703,6 +703,12 @@ type CreateInput struct {
 	// PackageBaseBranch or the project config) an input error instead of a prompt
 	// or the default. Agents set it: they must ask the user, never guess.
 	RequirePackageBase bool
+	// FromExisting joins or restores a ticket whose branches already exist
+	// (create --from-existing): every repository uses its existing local or
+	// origin branch and creates it only when neither has it. Offline reads
+	// local refs instead of asking origin; it only applies with FromExisting.
+	FromExisting bool
+	Offline      bool
 }
 
 type PlannedWorktree struct {
@@ -755,12 +761,21 @@ type CreateDryPlan struct {
 	// (project section over global config); empty means "read the global config".
 	SDKManager      SDKManager
 	UpdateLocalBase string
+	// FromExisting, Offline, BranchPlan and Warnings are set by
+	// create --from-existing: the per-repository branch decision made while planning.
+	FromExisting bool
+	Offline      bool
+	BranchPlan   []BranchPlanEntry
+	Warnings     []string
 }
 
 type CreateApplyOptions struct {
 	NonInteractive      bool
 	ReuseExistingBranch bool
 	SyncWithRemote      bool
+	// FromExisting and Offline: see CreateInput.
+	FromExisting bool
+	Offline      bool
 	// ConfirmLocalBaseUpdate answers the sync.update_local_base=ask question.
 	// Nil means there is nobody to ask: the update is skipped.
 	ConfirmLocalBaseUpdate func(message string) (bool, error) `json:"-"`
@@ -791,6 +806,17 @@ type CreateResult struct {
 	ConfigSources ConfigSources `json:"config_sources,omitempty"`
 	// Profile names the team profile applied ("" and omitted without one).
 	Profile string `json:"profile,omitempty"`
+	// BranchPlan is the per-repository branch decision of create --from-existing.
+	BranchPlan []BranchPlanEntry `json:"branch_plan,omitempty"`
+	// Linked is true when a created worktree already holds a flutree managed
+	// block (pushed by the ticket's previous workspace); LinkedFiles lists the
+	// pubspec files and LinkedAs the workspace name the block names when it is
+	// not this workspace. Nothing is changed in those files.
+	Linked      bool         `json:"linked,omitempty"`
+	LinkedFiles []LinkedFile `json:"linked_files,omitempty"`
+	LinkedAs    string       `json:"linked_as,omitempty"`
+	// Warnings are non-fatal notes, for example that --offline used local refs.
+	Warnings []string `json:"warnings,omitempty"`
 }
 
 // AgentDirFor returns the directory a coding agent should be opened from and

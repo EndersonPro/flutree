@@ -189,3 +189,21 @@ type UpdatePort interface {
 	CheckOutdated(packageName string) (bool, string, string, error)
 	Upgrade(packageName string) (string, error)
 }
+
+// JoinGitPort is the optional git capability behind `create --from-existing`.
+// A git adapter without it cannot join existing branches.
+type JoinGitPort interface {
+	// InspectBranch reads what the repository knows about branch (matched
+	// case-insensitively, real name returned): where it exists and how far the
+	// local branch and origin are from each other. Online it fetches the
+	// matching origin branch (typed fetch error on failure); offline it uses
+	// the local refs. It never moves a local branch.
+	InspectBranch(repoRoot, branch string, offline bool) (domain.BranchState, error)
+	// SetUpstream makes the local branch track origin/<branch>.
+	SetUpstream(repoRoot, branch string) error
+	// CreateBranchFromOrigin creates the local branch from origin/<branch>.
+	CreateBranchFromOrigin(repoRoot, branch string) error
+	// FastForwardBranch moves the local branch to origin/<branch> only when it
+	// holds no commit of its own; never resets, rebases or forces.
+	FastForwardBranch(repoRoot, branch string) error
+}

@@ -193,6 +193,21 @@ func (s *CreateService) BuildDryPlan(input domain.CreateInput) (domain.CreateDry
 		}
 	}
 
+	// create --from-existing decides the branch of every repository now, before
+	// any side effect: a diverged branch refuses the whole plan.
+	var branchPlan []domain.BranchPlanEntry
+	var warnings []string
+	if input.FromExisting {
+		joiner, ok := s.git.(JoinGitPort)
+		if !ok {
+			return domain.CreateDryPlan{}, domain.NewError(domain.CategoryUnexpected, 1, "This git adapter cannot join existing branches.", "", nil)
+		}
+		branchPlan, warnings, err = planExistingBranches(joiner, &rootPlan, packagePlans, input.Offline)
+		if err != nil {
+			return domain.CreateDryPlan{}, err
+		}
+	}
+
 	// Without packages there is nothing to override: the root pubspec's own
 	// dependency_overrides already apply, so no pubspec_overrides.yaml is written.
 	overridePath, overrideContent := "", ""
@@ -229,6 +244,10 @@ func (s *CreateService) BuildDryPlan(input domain.CreateInput) (domain.CreateDry
 		Profile:          settings.Profile,
 		SDKManager:       settings.SDKManager,
 		UpdateLocalBase:  settings.UpdateLocalBase,
+		FromExisting:     input.FromExisting,
+		Offline:          input.FromExisting && input.Offline,
+		BranchPlan:       branchPlan,
+		Warnings:         warnings,
 	}, nil
 }
 
@@ -236,6 +255,9 @@ func (s *CreateService) Apply(plan domain.CreateDryPlan, options domain.CreateAp
 	// Bases fetched during this Apply; kept per call so concurrent Apply
 	// calls on a shared service (the MCP server) never mix them.
 	var synced []syncedBase
+	if plan.FromExisting {
+		options.FromExisting, options.Offline = true, plan.Offline
+	}
 	records, err := s.registry.ListRecords()
 	if err != nil {
 		return domain.CreateResult{}, err
@@ -401,7 +423,7 @@ func (s *CreateService) Apply(plan domain.CreateDryPlan, options domain.CreateAp
 	// failed create never touches it.
 	localBase := updateLocalBases(s.git, basePolicy, options.ConfirmLocalBaseUpdate, synced)
 	agentDir, agentDirReason := domain.AgentDirFor(plan.ContainerPath, plan.Root.Path, len(plan.Packages) > 0)
-	return domain.CreateResult{
+	result := domain.CreateResult{
 		Record:           rootRecord,
 		NextStep:         "cd " + plan.Root.Path,
 		SelectedPackages: selected,
@@ -415,13 +437,22 @@ func (s *CreateService) Apply(plan domain.CreateDryPlan, options domain.CreateAp
 		LocalBaseUpdates: localBase,
 		ConfigSources:    plan.ConfigSources,
 		Profile:          plan.Profile,
-	}, nil
+	}
+	if plan.FromExisting {
+		result.BranchPlan = plan.BranchPlan
+		result.Warnings = plan.Warnings
+		result.Linked, result.LinkedFiles, result.LinkedAs = detectLinkedWorkspace(plan)
+	}
+	return result, nil
 }
 
 // createPlannedWorktree creates the worktree for target. The boolean reports
 // that this call created the local branch (so a rollback may delete it); it is
 // true even when a later step of the call failed.
 func (s *CreateService) createPlannedWorktree(target domain.PlannedWorktree, options domain.CreateApplyOptions, synced *[]syncedBase) (bool, error) {
+	if options.FromExisting {
+		return s.joinPlannedWorktree(target, options, synced)
+	}
 	exists, err := s.git.BranchExists(target.Repo.RepoRoot, target.Branch)
 	if err != nil {
 		return false, err
@@ -484,8 +515,16 @@ func (s *CreateService) createPlannedWorktree(target domain.PlannedWorktree, opt
 		}
 	}
 
+	return s.createWorktreeFromBase(target, options.SyncWithRemote, synced)
+}
+
+// createWorktreeFromBase creates target.Branch as a new branch from the base
+// branch (fetched from origin first when syncBase). It reports that the branch
+// is new, so a rollback may delete it.
+func (s *CreateService) createWorktreeFromBase(target domain.PlannedWorktree, syncBase bool, synced *[]syncedBase) (bool, error) {
 	startPoint := target.BaseBranch
-	if options.SyncWithRemote {
+	if syncBase {
+		var err error
 		startPoint, err = s.git.SyncBaseBranch(target.Repo.RepoRoot, target.BaseBranch)
 		if err != nil {
 			return false, err
@@ -880,4 +919,120 @@ func repoRootAt(repos []domain.DiscoveredFlutterRepo, path string) (string, bool
 		}
 	}
 	return "", false
+}
+
+// planExistingBranches resolves, for the root and every package repository,
+// the branch create --from-existing will use: the real name (a
+// case-insensitive match) and where it lives. The plans' Branch fields are
+// rewritten to the real names. A diverged branch refuses the whole plan.
+func planExistingBranches(git JoinGitPort, root *domain.PlannedWorktree, packages []domain.PlannedWorktree, offline bool) ([]domain.BranchPlanEntry, []string, error) {
+	targets := []*domain.PlannedWorktree{root}
+	for i := range packages {
+		targets = append(targets, &packages[i])
+	}
+	entries := make([]domain.BranchPlanEntry, 0, len(targets))
+	var diverged []domain.BranchPlanEntry
+	for _, target := range targets {
+		state, err := git.InspectBranch(target.Repo.RepoRoot, target.Branch, offline)
+		if err != nil {
+			return nil, nil, err
+		}
+		entry := domain.BranchPlanEntry{
+			Repo: target.Repo.Name, Branch: state.Name, Source: state.Source,
+			Ahead: state.Ahead, Behind: state.Behind, Diverged: state.Diverged,
+		}
+		if state.Name != target.Branch {
+			entry.RequestedBranch = target.Branch
+		}
+		if state.Source == domain.BranchSourceOrigin || state.Source == domain.BranchSourceBoth {
+			entry.Upstream = "origin/" + state.Name
+		}
+		target.Branch = state.Name
+		entries = append(entries, entry)
+		if state.Diverged {
+			diverged = append(diverged, entry)
+		}
+	}
+	if len(diverged) > 0 {
+		first := diverged[0]
+		err := domain.NewError(domain.CategoryPrecondition, 3,
+			fmt.Sprintf("Local branch '%s' of '%s' diverged from origin (ahead %d, behind %d).", first.Branch, first.Repo, first.Ahead, first.Behind),
+			"Nothing was created. Rebase or merge the branch yourself, or push/reset it deliberately, then run create --from-existing again.", nil)
+		err.Details = map[string]any{"repo": first.Repo, "branch": first.Branch, "ahead": first.Ahead, "behind": first.Behind, "diverged": diverged}
+		return nil, nil, err
+	}
+	var warnings []string
+	if offline {
+		warnings = append(warnings, "offline: origin was not contacted; branches were read from local refs and may be stale.")
+	}
+	return entries, warnings, nil
+}
+
+// joinPlannedWorktree creates the worktree for target under --from-existing.
+// The branch plan decided the real name; here the current state is read again
+// (fetch only) and the worktree is made without ever creating a branch that
+// exists, resetting, rebasing or forcing. The boolean is true when this call
+// created the local branch.
+func (s *CreateService) joinPlannedWorktree(target domain.PlannedWorktree, options domain.CreateApplyOptions, synced *[]syncedBase) (bool, error) {
+	joiner, ok := s.git.(JoinGitPort)
+	if !ok {
+		return false, domain.NewError(domain.CategoryUnexpected, 1, "This git adapter cannot join existing branches.", "", nil)
+	}
+	repoRoot := target.Repo.RepoRoot
+	state, err := joiner.InspectBranch(repoRoot, target.Branch, options.Offline)
+	if err != nil {
+		return false, err
+	}
+	if state.Diverged {
+		return false, domain.NewError(domain.CategoryPrecondition, 3,
+			fmt.Sprintf("Local branch '%s' of '%s' diverged from origin (ahead %d, behind %d).", state.Name, target.Repo.Name, state.Ahead, state.Behind),
+			"Nothing more was created.", nil)
+	}
+	target.Branch = state.Name
+	madeBranch := false
+	switch state.Source {
+	case domain.BranchSourceNew:
+		return s.createWorktreeFromBase(target, !options.Offline, synced)
+	case domain.BranchSourceOrigin:
+		if err := joiner.CreateBranchFromOrigin(repoRoot, state.Name); err != nil {
+			return false, err
+		}
+		madeBranch = true
+	case domain.BranchSourceBoth:
+		if state.Behind > 0 {
+			if err := joiner.FastForwardBranch(repoRoot, state.Name); err != nil {
+				return false, err
+			}
+		}
+	}
+	if state.Source != domain.BranchSourceLocal {
+		if err := joiner.SetUpstream(repoRoot, state.Name); err != nil {
+			return madeBranch, err
+		}
+	}
+	return madeBranch, s.git.CreateWorktreeExisting(repoRoot, target.Path, state.Name)
+}
+
+// detectLinkedWorkspace scans the pubspec files of the new worktrees for a
+// flutree managed block that came with the existing branches. linkedAs is the
+// workspace the block names when it is not this one.
+func detectLinkedWorkspace(plan domain.CreateDryPlan) (linked bool, files []domain.LinkedFile, linkedAs string) {
+	dirs := []string{plan.Root.Path}
+	for _, pkg := range plan.Packages {
+		dirs = append(dirs, pkg.Path)
+	}
+	for _, file := range linkedPubspecs("", dirs...) {
+		content, err := os.ReadFile(file)
+		if err != nil {
+			continue
+		}
+		for _, found := range findLinkedWorkspaces(string(content)) {
+			found.File = file
+			files = append(files, found)
+			if found.Workspace != plan.NormalizedName && linkedAs == "" {
+				linkedAs = found.Workspace
+			}
+		}
+	}
+	return len(files) > 0, files, linkedAs
 }

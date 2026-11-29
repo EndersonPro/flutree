@@ -25,6 +25,8 @@ type createOptions struct {
 	yes                 bool
 	nonInteractive      bool
 	reuseExistingBranch bool
+	fromExisting        bool
+	offline             bool
 	noPackage           bool
 	packages            []string
 	repos               []string
@@ -72,10 +74,24 @@ needs its own pubspec.yaml.
 
 When it succeeds the output shows the workspace Location and "Open your agent from":
 the workspace folder when it has packages, the root worktree when it is root-only.
---json adds container_path, agent_dir and agent_dir_reason.`,
+--json adds container_path, agent_dir and agent_dir_reason.
+
+--from-existing joins or restores a ticket whose branches already exist (pushed by
+a teammate, or kept after complete). For every repository it uses the branch that
+exists, matched case-insensitively with its real name, locally or on origin, and
+creates it from the base branch only when neither has it; it never creates a
+branch that exists. Origin branches are fetched (fetch only: nothing is reset,
+rebased or forced) and tracked; a local branch behind origin is fast-forwarded;
+one with commits of its own is kept as it is. A local branch that diverged from
+origin refuses the whole create before anything is made. The plan lists the
+branch, its source (local, origin, both or new) and ahead/behind per repository;
+--json adds branch_plan. When a pushed pubspec already holds a flutree managed
+block the result reports linked, linked_files and, for another workspace name,
+linked_as. --offline reads local refs instead of asking origin, with a warning.`,
 		Example: `  flutree create feature-login
   flutree create feature-login --scope ~/code --root-repo app --package core --non-interactive --yes
-  flutree create feature-login --scope ~/code --root-repo app --package hub:pkg_a --package hub:pkg_b --package-base hub=main --non-interactive --yes`,
+  flutree create feature-login --scope ~/code --root-repo app --package hub:pkg_a --package hub:pkg_b --package-base hub=main --non-interactive --yes
+  flutree create feature-login --scope ~/code --root-repo app --package core --package-base core=main --from-existing`,
 		Args: requireName("Missing worktree name.", "Usage: flutree create <name> [flags]"),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runCreate(cmd, args[0], opts)
@@ -91,6 +107,8 @@ the workspace folder when it has packages, the root worktree when it is root-onl
 	f.BoolVar(&opts.yes, "yes", false, "Auto-acknowledge dry plan in non-interactive mode")
 	f.BoolVar(&opts.nonInteractive, "non-interactive", false, "Disable prompts")
 	f.BoolVar(&opts.reuseExistingBranch, "reuse-existing-branch", false, "Allow non-interactive reuse of existing branch")
+	f.BoolVar(&opts.fromExisting, "from-existing", false, "Join or restore a ticket whose branches already exist: use each repository's existing local or origin branch (real name, case-insensitive), create it only when missing, track origin, refuse a diverged branch")
+	f.BoolVar(&opts.offline, "offline", false, "With --from-existing: read local refs instead of asking origin (warns that they may be stale)")
 	f.BoolVar(&opts.noPackage, "no-package", false, "Create root-only worktree without package selection")
 	f.StringArrayVar(&opts.copyRootFiles, "copy-root-file", nil, "Extra root file/pattern to copy (repeatable)")
 	f.StringArrayVar(&opts.packages, "package", nil, "Package repository selector: name, package name or path to a Flutter repo, or <repo>:<subpath> for a package of a repository with no pubspec.yaml at its root (repeatable)")
@@ -109,6 +127,9 @@ func runCreate(cmd *cobra.Command, name string, opts *createOptions) error {
 	}
 	if opts.noPackage && len(opts.packageBase) > 0 {
 		return domain.NewError(domain.CategoryInput, 2, "Flag --no-package cannot be combined with --package-base.", "Remove --no-package or remove --package-base.", nil)
+	}
+	if opts.offline && !opts.fromExisting {
+		return domain.NewError(domain.CategoryInput, 2, "Flag --offline requires --from-existing.", "Add --from-existing, or remove --offline.", nil)
 	}
 	if opts.nonInteractive && strings.TrimSpace(opts.rootRepo) == "" {
 		return domain.NewError(domain.CategoryInput, 2, "Non-interactive mode requires explicit root repository selection.", "Pass --root-repo with a discovered repository name or path.", nil)
@@ -171,6 +192,8 @@ func runCreate(cmd *cobra.Command, name string, opts *createOptions) error {
 		GenerateWorkspace: genWorkspace,
 		Yes:               opts.yes,
 		NonInteractive:    opts.nonInteractive,
+		FromExisting:      opts.fromExisting,
+		Offline:           opts.offline,
 	}
 
 	applyAfterDryRun := true
@@ -285,7 +308,9 @@ func runCreate(cmd *cobra.Command, name string, opts *createOptions) error {
 	}
 
 	syncWithRemote := false
-	if !opts.nonInteractive {
+	// --from-existing already shows where every branch lives in the plan and
+	// fetches by itself: no second question.
+	if !opts.nonInteractive && !opts.fromExisting {
 		confirmSync, err := promptAdapter.Confirm("Update local branches from origin before creating worktrees?", false, false)
 		if err != nil {
 			return err
