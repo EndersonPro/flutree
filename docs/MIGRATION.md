@@ -272,6 +272,35 @@ old behavior may notice.
   stale worktree entries as a side effect.
 - **What to do:** run `git worktree prune` yourself in those repos when wanted.
 
+### `complete --delete-merged-branches` deletes proven squash merges, infers bases and lists what is at risk
+
+- **What changed:** (1) `complete --delete-merged-branches` now uses the same
+  merge detector as `prune` and `doctor`. A branch merged into `origin/<base>` is
+  still deleted with `git branch -d`; a branch whose squash or rebase merge is
+  proven (its content is already in `origin/<base>`) is now deleted with
+  `git branch -D`. Before, such a branch was kept as "not merged". `-D` is used
+  only with that proof; anything unproven is kept with a reason. Each outcome in
+  `branches[]` gains `merge_method` (`ancestor` or `squash`). (2) A record without
+  `base_branch` no longer keeps its branch with "no base branch recorded": the
+  base is inferred like `prune` does (configured default base, then `origin/HEAD`,
+  then the closest of `develop`, `main`, `master`) and the outcome shows
+  `base_branch`, `base_inferred`, `base_source`. On a tie the branch is kept and
+  `base_ambiguous` and `base_candidates` are reported. Records with a recorded base
+  behave as before. (3) A branch with commits on no origin ref (unpushed) is never
+  deleted (`unpushed_commits` says how many); a squash-merged branch you never
+  pushed is therefore kept. (4) A refused dirty worktree now lists, per
+  repository, the uncommitted files and the unpushed commits in the message and in
+  `error.details.at_risk` (`--json`, MCP tool error); a completed result gains
+  `at_risk` when there are dirty files or unpushed commits (it is absent
+  otherwise). Unpushed commits warn but never block.
+- **Who is affected:** scripts and agents that relied on a squash-merged branch
+  surviving `complete --delete-merged-branches`, or that parsed the old "no base
+  branch recorded" reason. Output without the flag is unchanged except for the
+  additive `at_risk` field when something is dirty or unpushed.
+- **What to do:** nothing to keep the safe behavior. To keep a squash-merged
+  branch, do not pass `--delete-merged-branches` (branches are kept by default) or
+  recover it from the reflog. Push the branch first if you want it deleted.
+
 ### Cleanup flow changes workspace behavior
 
 - **What changed:** `create` and `add_repo` do not leave tracked files modified

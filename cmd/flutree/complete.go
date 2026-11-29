@@ -16,12 +16,16 @@ func newCompleteCmd() *cobra.Command {
 		Use:   "complete <name>",
 		Short: "Complete and remove a worktree",
 		Long: "Removes the worktrees of a workspace and its registry entry. The local branches are kept unless --delete-merged-branches is passed: " +
-			"then, once the worktrees are gone, each workspace branch that is merged into origin/<base> (the local base when there is no origin ref) " +
-			"is deleted with `git branch -d`, never `-D`. A branch that is not merged, has no recorded base, is checked out elsewhere or that git refuses to delete is kept, " +
-			"and the output (and the `branches` field of --json) says why.",
+			"then, once the worktrees are gone, each workspace branch is checked with the merge detector prune and doctor use. A branch merged into origin/<base> " +
+			"(the local base when there is no origin ref) is deleted with `git branch -d`; a squash or rebase merge whose content is proven to be in origin/<base> is deleted with `git branch -D` " +
+			"(merge_method says which); anything unproven is kept and `-D` is never used otherwise. A record without a recorded base gets an inferred one like prune does " +
+			"(base_inferred, base_source); on a tie between bases the branch is kept and base_candidates lists them. A branch with commits on no origin ref (unpushed) is never deleted, " +
+			"and one that is not merged, is checked out elsewhere or that git refuses to delete is kept; the output (and the `branches` field of --json) says why. " +
+			"When a dirty worktree is refused (no --force) the error lists, per repository, the uncommitted files and the unpushed commits (`details.at_risk` with --json); " +
+			"unpushed commits warn but never block, because the branch is kept (`at_risk` in the --json result).",
 		Args: requireName("Missing worktree name.", "Usage: flutree complete <name> [flags]"),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			service := app.NewCompleteService(&infraGit.Gateway{}, registry.NewDefault(), prompt.New())
+			service := newCompleteService()
 			result, err := service.Run(domain.CompleteInput{
 				Name:           args[0],
 				Yes:            yes,
@@ -44,6 +48,15 @@ func newCompleteCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&yes, "yes", false, "Skip interactive confirmation")
 	cmd.Flags().BoolVar(&force, "force", false, "Force worktree removal")
 	cmd.Flags().BoolVar(&nonInteractive, "non-interactive", false, "Disable prompts")
-	cmd.Flags().BoolVar(&deleteMerged, "delete-merged-branches", false, "After removing the worktrees, delete each workspace branch merged into origin/<base> (git branch -d, never -D); report the ones kept and why")
+	cmd.Flags().BoolVar(&deleteMerged, "delete-merged-branches", false, "After removing the worktrees, delete each workspace branch whose merge into origin/<base> is proven (git branch -d, or -D for a proven squash/rebase merge); report the ones kept and why")
 	return cmd
+}
+
+// newCompleteService wires complete with the real git, registry and prompt, plus
+// the configured default base that --delete-merged-branches uses to infer the
+// base of a record without base_branch. The CLI and the MCP tool share it.
+func newCompleteService() *app.CompleteService {
+	reg := registry.NewDefault()
+	return app.NewCompleteService(&infraGit.Gateway{}, reg, prompt.New()).
+		WithDefaultBase(newDefaultBaseSource(reg))
 }

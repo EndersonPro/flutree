@@ -24,6 +24,7 @@ type toolErrorPayload struct {
 	Message  string `json:"message"`
 	Hint     string `json:"hint,omitempty"`
 	Code     int    `json:"code"`
+	Details  any    `json:"details,omitempty"`
 }
 
 // toToolError converts any error into an MCP tool-level error result (IsError=true).
@@ -41,6 +42,7 @@ func toToolError(err error) *mcpCallToolResult {
 		payload.Message = appErr.Message
 		payload.Hint = appErr.Hint
 		payload.Code = appErr.Code
+		payload.Details = appErr.Details
 	}
 
 	raw, marshalErr := json.Marshal(payload)

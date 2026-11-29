@@ -417,6 +417,34 @@ func (g *Gateway) StatusEntries(path string) ([]domain.StatusEntry, error) {
 	return entries, nil
 }
 
+// UnpushedCommits lists the commits of branch that no origin remote-tracking
+// ref contains. known is false when there is no origin ref at all. It reads
+// local refs only.
+func (g *Gateway) UnpushedCommits(repoRoot, branch string) ([]domain.CommitRef, bool, error) {
+	branch = strings.TrimSpace(branch)
+	if branch == "" {
+		return nil, false, nil
+	}
+	refs, err := g.run(repoRoot, "for-each-ref", "--count=1", "--format=%(refname)", "refs/remotes/origin/")
+	if err != nil || strings.TrimSpace(refs) == "" {
+		return nil, false, err
+	}
+	if !g.refExists(repoRoot, "refs/heads/"+branch+"^{commit}") {
+		return nil, false, nil
+	}
+	out, err := g.run(repoRoot, "log", "--format=%h%x09%s", "refs/heads/"+branch, "--not", "--remotes=origin")
+	if err != nil {
+		return nil, false, err
+	}
+	commits := []domain.CommitRef{}
+	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+		if sha, subject, ok := strings.Cut(line, "\t"); ok {
+			commits = append(commits, domain.CommitRef{Sha: sha, Subject: subject})
+		}
+	}
+	return commits, true, nil
+}
+
 // HeadFile returns the content of file (relative to the worktree root) at HEAD.
 // found is false when HEAD has no such file.
 func (g *Gateway) HeadFile(path, file string) (content string, found bool, err error) {

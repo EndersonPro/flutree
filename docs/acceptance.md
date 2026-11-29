@@ -48,12 +48,9 @@ test that covers a catalog ID.
 
 These cases cannot be automated until the expected behavior is chosen.
 
-- CMP-02: whether `complete --delete-merged-branches` deletes squash-merged branches (needs `-D`) or only branches `git branch -d` accepts.
 - UNL-03: edits inside the managed block: warn and refuse unless forced, or remove the block as today.
 - UNL-04: whether `--pin pkg=tag` checks the tag on origin, and how a network failure is typed.
 - STA-05: the "stale block" report (block ref no longer matches the branch) does not exist; catalog and docs disagree.
-- CMP-03: `complete` refuses only dirty worktrees and does not list unpushed work or what would be lost.
-- CMP-06: tie between candidate bases for `complete` (it does not infer bases).
 - Every `[NEW]` case: INS-11, JON-01..06, ADD-02, RMV-01, RMV-02, STA-06, SYN-01..04, UNL-08, VER-05, PSH-01..04, CMP-07, ROB-10.
 
 ## Status by ID
@@ -274,11 +271,11 @@ These cases cannot be automated until the expected behavior is chosen.
 | ID | Tag | Status | Test(s) | Note |
 | --- | --- | --- | --- | --- |
 | CMP-01 | [2.3.0] | covered | `TestE2EWorkspaceLifecycleCreateListAddRepoComplete` in `integration/workflow_e2e_test.go`<br>`TestCompleteWithoutTheFlagStillKeepsEveryBranch` in `integration/cleanup_e2e_test.go` |  |
-| CMP-02 | [2.3.0] | partial | `TestCompleteDeleteMergedBranchesDeletesOnlyMergedOnes` in `integration/cleanup_e2e_test.go`<br>`TestCompleteDeleteMergedBranchesKeepsBranchCheckedOutElsewhere` in `integration/cleanup_e2e_test.go` | Whether squash-merged branches are deleted with -d (never -D) conflicts with the catalog: needs a decision. |
-| CMP-03 | [2.3.0] | partial | `TestACC_CMP03_CompleteRefusesDirtyWorktreesUnlessForcedAndKeepsUnpushedWork` in `integration/acceptance_lifecycle_test.go`<br>`TestACC_CMP03_ForceSelectsADirtyWorktreeForRemoval` in `integration/acceptance_lifecycle_test.go`<br>`TestE2ECompleteDirtyWorktreeNeedsForce` in `integration/workflow_e2e_test.go` | Dirty refusal covered; unpushed work and "what would be lost" report are not specified for complete. |
+| CMP-02 | [2.3.0] | covered | `TestACC_CMP02_SquashMergedBranchIsDeletedOnlyWhenTheDetectorProvesIt` in `integration/acceptance_lifecycle_test.go`<br>`TestACC_CMP02_CompleteWithoutTheFlagIsUnchanged` in `integration/acceptance_lifecycle_test.go`<br>`TestCompleteDeleteMergedBranchesDeletesOnlyMergedOnes` in `integration/cleanup_e2e_test.go`<br>`TestCompleteDeleteMergedBranchesKeepsBranchCheckedOutElsewhere` in `integration/cleanup_e2e_test.go` | Decided: a squash or rebase merge proven by the prune/doctor detector is deleted with `-D` (`merge_method`); anything unproven is kept, `-D` is never used otherwise. |
+| CMP-03 | [2.3.0] | covered | `TestACC_CMP03_CompleteRefusesDirtyWorktreesUnlessForcedAndKeepsUnpushedWork`, `TestACC_CMP03_ForceSelectsADirtyWorktreeForRemoval`, `TestACC_CMP03_RefusalListsDirtyFilesAndUnpushedCommitsPerRepository` and `TestACC_CMP03_UnpushedBranchWarnsButIsNeverDeleted` in `integration/acceptance_lifecycle_test.go`<br>`TestE2ECompleteDirtyWorktreeNeedsForce` in `integration/workflow_e2e_test.go` | Decided: the refusal and the result list dirty files and unpushed commits per repository (text and JSON `at_risk`); unpushed commits warn but never block; an unpushed branch is never deleted. There is no dry-run for `complete`; `workspace_status` previews dirty state. |
 | CMP-04 | untagged | untested |  |  |
 | CMP-05 | [2.3.0] | covered | `TestBugCompletePrunesManuallyDeletedWorktree` in `integration/bugs_e2e_test.go`<br>`TestCompleteStillForgetsAWorktreeDeletedByHand` in `integration/cleanup_gaps_e2e_test.go` |  |
-| CMP-06 | [H4] | needs decision |  | [H4] `complete` does not infer bases; tie handling exists only in prune and doctor (see PRN rows). |
+| CMP-06 | [H4] | covered | `TestACC_CMP06_CompleteInfersTheBaseOnlyWithoutARecordedBase` and `TestACC_CMP06_TieBetweenBasesKeepsTheBranchAndReportsTheCandidates` in `integration/acceptance_lifecycle_test.go` | Decided: with `--delete-merged-branches` a record without `base_branch` gets the prune inference; on a tie the branch is kept and `base_candidates` are reported; recorded bases are unchanged. |
 | CMP-07 | [NEW] | needs decision |  | [NEW] |
 
 ### 16 prune

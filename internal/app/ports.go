@@ -88,6 +88,15 @@ type LinkRemoteGitPort interface {
 	EnsureLocalExclude(worktreePath, pattern string) error
 }
 
+// UnpushedPort is the optional git capability behind the unpushed-work report of
+// complete. A git adapter without it reports nothing and blocks nothing.
+type UnpushedPort interface {
+	// UnpushedCommits lists, newest first, the commits of branch that are
+	// reachable from no origin ref. known is false when the repository has no
+	// origin remote-tracking ref (nothing can be said about what is pushed).
+	UnpushedCommits(repoRoot, branch string) (commits []domain.CommitRef, known bool, err error)
+}
+
 // WorktreeStatusPort is the optional git capability behind the SDK file
 // restore and the post-create check. A git adapter without it simply skips both.
 type WorktreeStatusPort interface {

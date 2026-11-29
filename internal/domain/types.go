@@ -24,7 +24,10 @@ type AppError struct {
 	Message  string        `json:"message"`
 	Hint     string        `json:"hint,omitempty"`
 	Code     int           `json:"code"`
-	Cause    error         `json:"-"`
+	// Details is optional structured data for agents (for example the
+	// `at_risk` list of a refused complete). It is additive: absent when empty.
+	Details any   `json:"details,omitempty"`
+	Cause   error `json:"-"`
 }
 
 func (e *AppError) Error() string { return e.Message }
@@ -566,6 +569,29 @@ type CompleteInput struct {
 	DeleteMergedBranches bool
 }
 
+// CommitRef is one commit, by abbreviated sha and subject.
+type CommitRef struct {
+	Sha     string `json:"sha"`
+	Subject string `json:"subject"`
+}
+
+// WorktreeAtRisk is what completing a worktree would lose or leave unpushed: its
+// uncommitted files (lost with the folder) and the commits of its branch that
+// are on no origin ref (they survive on the kept branch).
+type WorktreeAtRisk struct {
+	Name     string `json:"name"`
+	RepoRoot string `json:"repo_root"`
+	Branch   string `json:"branch"`
+	// DirtyFiles lists up to 50 paths of `git status --porcelain`; DirtyCount
+	// is the full number.
+	DirtyFiles []string `json:"dirty_files,omitempty"`
+	DirtyCount int      `json:"dirty_count"`
+	// UnpushedCommits counts the commits reachable from the branch and from no
+	// origin ref; Unpushed lists the newest 20.
+	UnpushedCommits int         `json:"unpushed_commits"`
+	Unpushed        []CommitRef `json:"unpushed,omitempty"`
+}
+
 // Branch outcomes reported by complete --delete-merged-branches.
 const (
 	BranchDeleted = "deleted"
@@ -581,6 +607,21 @@ type BranchOutcome struct {
 	// branch was checked against.
 	Reason     string `json:"reason,omitempty"`
 	ComparedTo string `json:"compared_to,omitempty"`
+	// MergeMethod says how the merge was proven: ancestor (deleted with
+	// git branch -d) or squash (content already in origin/<base>, deleted with
+	// -D only because of that proof).
+	MergeMethod string `json:"merge_method,omitempty"`
+	// UnpushedCommits is set when the branch holds commits that are on no
+	// origin ref: such a branch is never deleted.
+	UnpushedCommits int `json:"unpushed_commits,omitempty"`
+	// BaseBranch, BaseInferred and BaseSource describe a base inferred for a
+	// record without base_branch (a recorded base is not repeated);
+	// BaseAmbiguous and BaseCandidates report a tie between bases.
+	BaseBranch     string          `json:"base_branch,omitempty"`
+	BaseInferred   bool            `json:"base_inferred,omitempty"`
+	BaseSource     string          `json:"base_source,omitempty"`
+	BaseAmbiguous  bool            `json:"base_ambiguous,omitempty"`
+	BaseCandidates []BaseCandidate `json:"base_candidates,omitempty"`
 }
 
 type CompleteResult struct {
@@ -590,6 +631,9 @@ type CompleteResult struct {
 	StaleCleaned  bool           `json:"stale_cleaned"`
 	// Branches is present only with DeleteMergedBranches.
 	Branches []BranchOutcome `json:"branches,omitempty"`
+	// AtRisk lists the worktrees that had uncommitted files (removed with
+	// --force) or unpushed commits (kept on their branch). Absent when none.
+	AtRisk []WorktreeAtRisk `json:"at_risk,omitempty"`
 }
 
 type PubTool string

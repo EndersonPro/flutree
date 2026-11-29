@@ -1220,3 +1220,194 @@ func TestACC_MCP02_LinkRemoteNoDetectionSourceStopsAndAsksForPackageOverrides(t 
 		t.Fatalf("the answer lets the tool proceed: %v", out)
 	}
 }
+
+// ── CMP-02, CMP-03, CMP-06: complete --delete-merged-branches ────────────────
+
+// accCmpPushedWork commits two files on the workspace branch and pushes the
+// branch, like a pull request branch that is later squash-merged.
+func accCmpPushedWork(t *testing.T, w pruneWS) {
+	t.Helper()
+	w.commitWork(t)
+	writeFile(t, filepath.Join(w.wt, "second.txt"), "second\n")
+	runGit(t, w.wt, "add", "-A")
+	runGit(t, w.wt, "commit", "-q", "-m", "second commit")
+	runGit(t, w.wt, "push", "-q", "origin", w.branch)
+}
+
+// accCmpErrorDetails decodes the JSON error flutree prints on stderr.
+func accCmpErrorDetails(t *testing.T, stderr string) map[string]any {
+	t.Helper()
+	var doc struct {
+		Error struct {
+			Message string         `json:"message"`
+			Hint    string         `json:"hint"`
+			Details map[string]any `json:"details"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal([]byte(stderr), &doc); err != nil {
+		t.Fatalf("the refusal is not one JSON document: %v\n%s", err, stderr)
+	}
+	return doc.Error.Details
+}
+
+// CMP-02: a branch git branch -d accepts is deleted with -d; a squash- or
+// rebase-merged one only when the merge detector proves its content is in
+// origin/<base>, and merge_method says which evidence was used.
+func TestACC_CMP02_SquashMergedBranchIsDeletedOnlyWhenTheDetectorProvesIt(t *testing.T) {
+	home := t.TempDir()
+
+	ff := newPruneWS(t, home, "cmp2-ff")
+	ff.merge(t)
+	squashed := newPruneWS(t, home, "cmp2-squash")
+	accCmpPushedWork(t, squashed)
+	squashed.squashMerge(t)
+	partial := newPruneWS(t, home, "cmp2-partial")
+	accCmpPushedWork(t, partial)
+	partial.squashMerge(t)
+	writeFile(t, filepath.Join(partial.wt, "after.txt"), "after the squash\n")
+	runGit(t, partial.wt, "add", "-A")
+	runGit(t, partial.wt, "commit", "-q", "-m", "after the squash")
+	runGit(t, partial.wt, "push", "-q", "origin", partial.branch)
+
+	out := completeJSON(t, home, ff.name, "--delete-merged-branches")
+	b := branchOutcome(t, out, ff.branch)
+	if ff.branchExists(t) || b == nil || b["status"] != "deleted" || b["merge_method"] != "ancestor" {
+		t.Errorf("a fast-forward merge is deleted with -d and reports ancestor: branch exists=%v outcome=%v", ff.branchExists(t), b)
+	}
+
+	out = completeJSON(t, home, squashed.name, "--delete-merged-branches")
+	b = branchOutcome(t, out, squashed.branch)
+	if squashed.branchExists(t) || b == nil || b["status"] != "deleted" || b["merge_method"] != "squash" {
+		t.Errorf("a squash-merged branch proven by the detector is deleted and reports squash: branch exists=%v outcome=%v", squashed.branchExists(t), b)
+	}
+	if out["removed_branch"] != true {
+		t.Errorf("removed_branch must be true: %v", out["removed_branch"])
+	}
+
+	out = completeJSON(t, home, partial.name, "--delete-merged-branches")
+	b = branchOutcome(t, out, partial.branch)
+	if !partial.branchExists(t) || b == nil || b["status"] != "kept" || !strings.Contains(b["reason"].(string), "not merged") {
+		t.Errorf("work that is not in the base is never force-deleted: branch exists=%v outcome=%v", partial.branchExists(t), b)
+	}
+}
+
+// CMP-03: the refusal lists, per repository, the dirty files and the unpushed
+// commits (text and JSON). Unpushed commits never block; with
+// --delete-merged-branches an unpushed branch is kept and says so.
+func TestACC_CMP03_RefusalListsDirtyFilesAndUnpushedCommitsPerRepository(t *testing.T) {
+	home := t.TempDir()
+	w := newPruneWS(t, home, "cmp3-list")
+	w.commitWork(t)
+	writeFile(t, filepath.Join(w.wt, "scratch.txt"), "wip\n")
+
+	text := runE2E(t, t.TempDir(), testEnv(home), "complete", w.name, "--yes", "--non-interactive")
+	if text.code == 0 {
+		t.Fatal("a dirty worktree must be refused")
+	}
+	for _, want := range []string{"scratch.txt", "feature work", "unpushed"} {
+		if !strings.Contains(text.stderr, want) {
+			t.Errorf("the text refusal must list %q:\n%s", want, text.stderr)
+		}
+	}
+
+	res := runE2E(t, t.TempDir(), testEnv(home), "complete", w.name, "--yes", "--non-interactive", "--json")
+	if res.code == 0 {
+		t.Fatal("a dirty worktree must be refused")
+	}
+	details := accCmpErrorDetails(t, res.stderr)
+	list := asSlice(t, details["at_risk"])
+	if len(list) != 1 {
+		t.Fatalf("details.at_risk must have one entry per repository: %v", details)
+	}
+	entry := asMap(t, list[0])
+	files := asSlice(t, entry["dirty_files"])
+	commits := asSlice(t, entry["unpushed"])
+	if len(files) != 1 || files[0] != "scratch.txt" || entry["unpushed_commits"] != float64(1) ||
+		len(commits) != 1 || asMap(t, commits[0])["subject"] != "feature work" || entry["repo_root"] != w.repo || entry["branch"] != w.branch {
+		t.Errorf("the entry must carry the repository, branch, dirty files and unpushed commits: %v", entry)
+	}
+	if !exists(w.wt) {
+		t.Fatal("nothing is removed when the completion is refused")
+	}
+}
+
+func TestACC_CMP03_UnpushedBranchWarnsButIsNeverDeleted(t *testing.T) {
+	home := t.TempDir()
+	w := newPruneWS(t, home, "cmp3-keep")
+	w.commitWork(t) // never pushed: only the squash commit reached origin/main
+	w.squashMerge(t)
+
+	out := completeJSON(t, home, w.name, "--delete-merged-branches")
+	b := branchOutcome(t, out, w.branch)
+	if !w.branchExists(t) || b == nil || b["status"] != "kept" || b["unpushed_commits"] != float64(1) ||
+		!strings.Contains(b["reason"].(string), "unpushed") {
+		t.Errorf("an unpushed branch is kept and the outcome says why: branch exists=%v outcome=%v", w.branchExists(t), b)
+	}
+	risk := asSlice(t, out["at_risk"])
+	if len(risk) != 1 || asMap(t, risk[0])["unpushed_commits"] != float64(1) {
+		t.Errorf("the result reports the unpushed commits (they warn, they do not block): %v", out["at_risk"])
+	}
+	if exists(w.wt) {
+		t.Error("unpushed commits must not block the completion")
+	}
+}
+
+// CMP-06: without a recorded base the base is inferred like prune does; a tie
+// keeps the branch and reports every candidate; a recorded base is unchanged.
+func TestACC_CMP06_CompleteInfersTheBaseOnlyWithoutARecordedBase(t *testing.T) {
+	home := t.TempDir()
+	inferred := newPruneWS(t, home, "cmp6-infer")
+	inferred.merge(t)
+	removeRecordedBase(t, home, inferred.name)
+	recorded := newPruneWS(t, home, "cmp6-rec")
+	recorded.merge(t)
+
+	out := completeJSON(t, home, inferred.name, "--delete-merged-branches")
+	b := branchOutcome(t, out, inferred.branch)
+	if inferred.branchExists(t) || b == nil || b["status"] != "deleted" || b["base_branch"] != "main" ||
+		b["base_inferred"] != true || b["base_source"] != "closest" {
+		t.Errorf("a record without base is checked against the inferred base: branch exists=%v outcome=%v", inferred.branchExists(t), b)
+	}
+	out = completeJSON(t, home, recorded.name, "--delete-merged-branches")
+	b = branchOutcome(t, out, recorded.branch)
+	if recorded.branchExists(t) || b == nil || b["status"] != "deleted" || b["base_inferred"] == true || b["base_branch"] != nil {
+		t.Errorf("a recorded base behaves as before and is not marked inferred: outcome=%v", b)
+	}
+}
+
+func TestACC_CMP06_TieBetweenBasesKeepsTheBranchAndReportsTheCandidates(t *testing.T) {
+	home := t.TempDir()
+	w := tiedWorkspace(t, home, "cmp6-tie")
+	runGit(t, w.wt, "push", "-q", "origin", w.branch)
+
+	out := completeJSON(t, home, w.name, "--delete-merged-branches")
+	b := branchOutcome(t, out, w.branch)
+	if !w.branchExists(t) || b == nil || b["status"] != "kept" || b["base_ambiguous"] != true || !strings.Contains(b["reason"].(string), "ambiguous") {
+		t.Fatalf("a tie keeps the branch: branch exists=%v outcome=%v", w.branchExists(t), b)
+	}
+	if got := len(asSlice(t, b["base_candidates"])); got != 2 {
+		t.Errorf("every tied base is reported, got %d: %v", got, b["base_candidates"])
+	}
+}
+
+// complete without --delete-merged-branches keeps every branch and adds no
+// field to a clean completion.
+func TestACC_CMP02_CompleteWithoutTheFlagIsUnchanged(t *testing.T) {
+	home := t.TempDir()
+	w := newPruneWS(t, home, "cmp2-plain")
+	accCmpPushedWork(t, w)
+	w.squashMerge(t)
+
+	out := completeJSON(t, home, w.name)
+	if !w.branchExists(t) {
+		t.Error("the branch must be kept without the flag")
+	}
+	for _, field := range []string{"branches", "at_risk"} {
+		if _, has := out[field]; has {
+			t.Errorf("a plain, clean complete must not gain %q: %v", field, out)
+		}
+	}
+	if out["removed_branch"] != false {
+		t.Errorf("removed_branch = %v", out["removed_branch"])
+	}
+}
