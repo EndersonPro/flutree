@@ -279,7 +279,9 @@ func orphanMessage(e domain.UnregisteredEntry) string {
 	b.WriteString("worktree folder is not in the registry (orphan, " + e.Kind + ")")
 	switch {
 	case e.Kind == domain.UnregisteredForeignGit:
-		b.WriteString("; flutree never removes it")
+		b.WriteString("; its owning repository cannot be resolved, so flutree never removes it")
+	case e.OwnerFromGitdir:
+		b.WriteString("; it belongs to " + e.RepoRoot + ", which is not in the registry; `flutree prune --include-unregistered` removes it with `git worktree remove` in that repository after showing its uncommitted files and refusing unpushed commits unless selected; doctor --fix never deletes folders")
 	case e.Symlink:
 		b.WriteString("; `flutree prune --include-unregistered` removes the link only")
 	default:
@@ -407,6 +409,20 @@ func (s *DoctorService) checkMerged(records []domain.RegistryRecord, states map[
 		note := ""
 		if inferred.Inferred {
 			note = " [base '" + inferred.Base + "' inferred: " + describeBaseSource(inferred.Source) + "]"
+		}
+		if inferred.Ambiguous {
+			item.BaseAmbiguous = true
+			item.BaseCandidates = evaluateBaseCandidates(s.git, rec.RepoRoot, rec.Branch, inferred.Candidates)
+			anyMerged := false
+			for _, c := range item.BaseCandidates {
+				anyMerged = anyMerged || c.Merged
+			}
+			if anyMerged {
+				item.Message = "branch '" + rec.Branch + "': " + describeAmbiguousBase(item.BaseCandidates) +
+					"; flutree does not act on a guess"
+				items = append(items, item)
+			}
+			continue
 		}
 		switch {
 		case verdict.Err != nil:

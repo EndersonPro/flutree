@@ -1,8 +1,10 @@
 package app
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/EndersonPro/flutree/internal/domain"
@@ -87,5 +89,96 @@ func TestStaleDaysConfigKey(t *testing.T) {
 		if _, err := svc.Set("cleanup.stale_days", bad); err == nil {
 			t.Errorf("%q must be rejected", bad)
 		}
+	}
+}
+
+// refusingGit lists one linked worktree whose folder is gone and refuses to
+// drop its metadata unless the path is the resolved one, like git does when the
+// registry stores a path through a symlink.
+type refusingGit struct {
+	fakeGit
+	repo      string
+	listed    string // path git prints (resolved)
+	acceptsAt string // the only path RemoveWorktreeMetadata accepts
+	removed   bool
+}
+
+func (g *refusingGit) ListWorktrees(string) ([]domain.GitWorktreeEntry, error) {
+	if g.removed {
+		return []domain.GitWorktreeEntry{{Path: g.repo}}, nil
+	}
+	return []domain.GitWorktreeEntry{{Path: g.repo}, {Path: g.listed, Branch: "feature/ws"}}, nil
+}
+
+func (g *refusingGit) RemoveWorktreeMetadata(_, path string) error {
+	if g.acceptsAt != "" && path != g.acceptsAt {
+		return errors.New("fatal: '" + path + "' is not a working tree")
+	}
+	g.removed = true
+	return nil
+}
+
+func goneWorkspace(t *testing.T, viaSymlink bool) (workspaceMembers, string) {
+	t.Helper()
+	real := t.TempDir()
+	base := real
+	if viaSymlink {
+		base = filepath.Join(t.TempDir(), "link")
+		if err := os.Symlink(real, base); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rec := domain.RegistryRecord{
+		Name: "ws", Branch: "feature/ws", RepoRoot: filepath.Join(real, "repo"),
+		Path: filepath.Join(base, "worktrees", "ws", "root", "app"),
+	}
+	if err := os.MkdirAll(rec.RepoRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return workspaceMembers{root: rec}, filepath.Join(real, "worktrees", "ws", "root", "app")
+}
+
+func TestRemoveGoneWorkspaceNeverClaimsMetadataRemovedWhenGitRefused(t *testing.T) {
+	ws, resolved := goneWorkspace(t, true)
+	git := &refusingGit{repo: ws.root.RepoRoot, listed: resolved, acceptsAt: "never"}
+	reg := &fakeRegistry{records: []domain.RegistryRecord{ws.root}}
+	svc := NewPruneService(git, reg, nil).WithWorktreesRoot(t.TempDir())
+
+	res := svc.remove(domain.PruneCandidate{Name: "ws"}, ws, map[string]worktreeState{"ws": {Status: domain.StatusMissing}})
+	if res.Status != domain.PruneRemoved {
+		t.Fatalf("the registry entry is gone, status = %q (%s)", res.Status, res.Message)
+	}
+	if strings.Contains(res.Message, "git metadata removed") || !strings.Contains(res.Message, "NOT removed") {
+		t.Errorf("the message must say git metadata was NOT removed: %q", res.Message)
+	}
+	if len(res.GitMetadata) != 1 || res.GitMetadata[0].Status != fixFailed || !strings.Contains(res.GitMetadata[0].Message, "not a working tree") {
+		t.Errorf("the error must be propagated per entry: %+v", res.GitMetadata)
+	}
+}
+
+func TestRemoveGoneWorkspaceThroughASymlinkResolvesThePathForGit(t *testing.T) {
+	ws, resolved := goneWorkspace(t, true)
+	git := &refusingGit{repo: ws.root.RepoRoot, listed: resolved, acceptsAt: resolved}
+	reg := &fakeRegistry{records: []domain.RegistryRecord{ws.root}}
+	svc := NewPruneService(git, reg, nil).WithWorktreesRoot(t.TempDir())
+
+	res := svc.remove(domain.PruneCandidate{Name: "ws"}, ws, map[string]worktreeState{"ws": {Status: domain.StatusMissing}})
+	if !git.removed || len(res.GitMetadata) != 1 || res.GitMetadata[0].Status != fixApplied {
+		t.Fatalf("git must be asked about the resolved path %q: %+v (%s)", resolved, res.GitMetadata, res.Message)
+	}
+	if !strings.Contains(res.Message, "git metadata removed") {
+		t.Errorf("message = %q", res.Message)
+	}
+}
+
+func TestRemoveGoneWorkspaceKeepsItsPreviousResultWhenGitNoLongerLists(t *testing.T) {
+	ws, _ := goneWorkspace(t, false)
+	git := &refusingGit{repo: ws.root.RepoRoot, listed: ws.root.Path, removed: true, acceptsAt: "never"}
+	reg := &fakeRegistry{records: []domain.RegistryRecord{ws.root}}
+	svc := NewPruneService(git, reg, nil).WithWorktreesRoot(t.TempDir())
+
+	res := svc.remove(domain.PruneCandidate{Name: "ws"}, ws, map[string]worktreeState{"ws": {Status: domain.StatusMissing}})
+	if res.Status != domain.PruneRemoved || res.Message != "registry entry and git metadata removed (the folders were already gone); branches kept" {
+		t.Errorf("metadata git no longer tracks is not an error: %q %q", res.Status, res.Message)
 	}
 }

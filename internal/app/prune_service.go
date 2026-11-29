@@ -392,6 +392,29 @@ func probeWorktree(git GitPort, bases baseResolver, wt *domain.PruneWorktree, re
 			wt.UnmergedCommits = 0
 		}
 	}
+	if inferred.Ambiguous {
+		applyAmbiguousBase(git, rec, inferred, wt)
+	}
+}
+
+// applyAmbiguousBase reports every tied base with its own merged state. A
+// worktree merged into every candidate keeps its verdict; merged into only some
+// of them it is unverified (never merged, never safe): which base it really
+// belongs to is the user's call (--base). Not merged anywhere changes nothing
+// but the report.
+func applyAmbiguousBase(git GitPort, rec domain.RegistryRecord, inferred baseInference, wt *domain.PruneWorktree) {
+	wt.BaseAmbiguous = true
+	wt.BaseCandidates = evaluateBaseCandidates(git, rec.RepoRoot, rec.Branch, inferred.Candidates)
+	merged := 0
+	for _, c := range wt.BaseCandidates {
+		if c.Merged {
+			merged++
+		}
+	}
+	wt.Warning = describeAmbiguousBase(wt.BaseCandidates)
+	if merged > 0 && merged < len(wt.BaseCandidates) {
+		wt.Merged, wt.MergeMethod, wt.UnmergedCommits = false, "", -1
+	}
 }
 
 // containerOf is <root>/<workspace> for a root worktree at
@@ -419,14 +442,31 @@ func (s *PruneService) remove(c domain.PruneCandidate, ws workspaceMembers, stat
 		// with the routine complete and doctor --fix share, whatever the layout.
 		remover := goneRecordRemover{git: s.git, registry: s.registry}
 		members := ws.records()
+		var failed []string
 		for i := len(members) - 1; i >= 0; i-- { // packages first, the root last
-			if err := remover.RemoveRecord(members[i]); err != nil {
+			done, err := remover.RemoveRecord(members[i])
+			if done.Metadata != "" {
+				res.GitMetadata = append(res.GitMetadata, domain.PruneMetadataResult{
+					Name: done.Name, Path: done.Path, Status: done.Metadata, Message: done.MetadataMessage,
+				})
+			}
+			if done.Metadata == fixFailed {
+				failed = append(failed, done.Name+": "+done.MetadataMessage)
+			}
+			if err != nil {
 				res.Status, res.Message = domain.PruneFailed, errorDetailWithMessage(err)
 				return res
 			}
 		}
 		res.Status = domain.PruneRemoved
 		res.Message = "registry entry and git metadata removed (the folders were already gone); branches kept"
+		if len(failed) > 0 {
+			res.Message = "registry entry removed (the folders were already gone) but git metadata was NOT removed (" +
+				strings.Join(failed, "; ") + "); `flutree doctor` lists what git still tracks; branches kept"
+		} else if skipped := skippedMetadata(res.GitMetadata); len(skipped) > 0 {
+			res.Message = "registry entry removed (the folders were already gone); git metadata not removed: " +
+				strings.Join(skipped, "; ") + "; branches kept"
+		}
 		return res
 	}
 	for _, rec := range ws.records() {
@@ -451,6 +491,17 @@ func (s *PruneService) remove(c domain.PruneCandidate, ws workspaceMembers, stat
 	res.Status = domain.PruneRemoved
 	res.Message = "worktrees and registry entry removed; branches kept"
 	return res
+}
+
+// skippedMetadata lists the entries whose git metadata step was skipped.
+func skippedMetadata(results []domain.PruneMetadataResult) []string {
+	var out []string
+	for _, m := range results {
+		if m.Status == fixSkipped {
+			out = append(out, m.Name+": "+m.Message)
+		}
+	}
+	return out
 }
 
 // removeBrokenFolder deletes the folder of a registered worktree that git can

@@ -776,6 +776,10 @@ type DoctorItem struct {
 	BaseBranch   string `json:"base_branch,omitempty"`
 	BaseInferred bool   `json:"base_inferred,omitempty"`
 	MergeMethod  string `json:"merge_method,omitempty"`
+	// BaseAmbiguous and BaseCandidates are set when several bases were at the
+	// same distance: every candidate is listed with its own merged state.
+	BaseAmbiguous  bool            `json:"base_ambiguous,omitempty"`
+	BaseCandidates []BaseCandidate `json:"base_candidates,omitempty"`
 }
 
 // DoctorCheck groups the findings of one check; Status is the worst of its items.

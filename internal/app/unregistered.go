@@ -17,7 +17,12 @@ import (
 //   - dead_git: a checkout whose git metadata is gone;
 //   - empty_or_non_git: an empty or plain folder (or a symlink, which is only
 //     ever listed and removed as a link, never followed);
-//   - foreign_git: a healthy checkout no known source repository owns.
+//   - foreign_git: a healthy checkout whose owning repository cannot be
+//     resolved at all.
+//
+// A live worktree of a repository the registry does not know is still a
+// live_worktree: its owner is resolved from the gitdir its `.git` file points
+// to (owner_from_gitdir=true) and git itself confirms it lists the folder.
 //
 // It looks at <root>/<workspace>/root/*, <root>/<workspace>/packages/* and at a
 // workspace folder that has neither (a legacy layout or an empty folder).
@@ -148,6 +153,57 @@ func (sc *unregisteredScanner) ownerOf(path string) string {
 	return ""
 }
 
+// ownerFromGitdir resolves the repository that owns the linked worktree at path
+// from the gitdir its `.git` file points to, for a worktree of a repository the
+// registry does not know. It only answers when that repository exists, is a git
+// repository and its own `git worktree list` has this folder as a linked
+// worktree, so a stale or forged `.git` file never makes a folder removable.
+func (sc *unregisteredScanner) ownerFromGitdir(path string) string {
+	repo := linkedWorktreeOwner(path)
+	if repo == "" || !folderExists(repo) || sc.git.RevParseGitDir(repo) != nil {
+		return ""
+	}
+	entries, err := sc.git.ListWorktrees(repo)
+	if err != nil {
+		return ""
+	}
+	want := canonicalLoose(path)
+	for i, e := range entries {
+		if i > 0 && !e.IsBare && canonicalLoose(e.Path) == want {
+			return repo
+		}
+	}
+	return ""
+}
+
+// linkedWorktreeOwner reads the `.git` file of a linked worktree
+// ("gitdir: <common>/worktrees/<id>") and returns the repository that owns it:
+// <repo> for <repo>/.git/worktrees/<id>, the bare repository itself otherwise.
+// It returns "" when the file is missing, a directory or has another shape.
+func linkedWorktreeOwner(path string) string {
+	raw, err := os.ReadFile(filepath.Join(path, ".git"))
+	if err != nil {
+		return ""
+	}
+	gitdir, ok := strings.CutPrefix(strings.TrimSpace(string(raw)), "gitdir:")
+	if !ok {
+		return ""
+	}
+	gitdir = strings.TrimSpace(gitdir)
+	if !filepath.IsAbs(gitdir) {
+		gitdir = filepath.Join(path, gitdir)
+	}
+	gitdir = filepath.Clean(gitdir)
+	common := filepath.Dir(filepath.Dir(gitdir)) // <common>/worktrees/<id> -> <common>
+	if filepath.Base(filepath.Dir(gitdir)) != "worktrees" {
+		return ""
+	}
+	if filepath.Base(common) == ".git" {
+		return filepath.Dir(common)
+	}
+	return common
+}
+
 func (sc *unregisteredScanner) classify(path string) domain.UnregisteredEntry {
 	rel, _ := filepath.Rel(sc.root, path)
 	e := domain.UnregisteredEntry{
@@ -181,9 +237,14 @@ func (sc *unregisteredScanner) classify(path string) domain.UnregisteredEntry {
 	}
 	owner := sc.ownerOf(path)
 	if owner == "" {
+		if resolved := sc.ownerFromGitdir(path); resolved != "" {
+			e.OwnerFromGitdir = true
+			sc.classifyLive(&e, resolved)
+			return e
+		}
 		e.Kind, e.Removable = domain.UnregisteredForeignGit, false
 		e.UnmergedCommits = -1
-		e.Warning = "git checkout that no known source repository owns; flutree never removes it, use git in its own repository"
+		e.Warning = "git checkout whose owning repository cannot be resolved from its .git file; flutree never removes it, use git in its own repository"
 		return e
 	}
 	sc.classifyLive(&e, owner)
@@ -201,9 +262,15 @@ func (sc *unregisteredScanner) classifyLive(e *domain.UnregisteredEntry, owner s
 	probeWorktree(sc.git, sc.bases, &wt, domain.RegistryRecord{Name: e.Name, Branch: branch, Path: e.Path, RepoRoot: owner})
 	e.Dirty, e.DirtyFiles, e.UnmergedCommits = wt.Dirty, wt.DirtyFiles, wt.UnmergedCommits
 	e.BaseBranch, e.BaseInferred = wt.BaseBranch, wt.BaseInferred
+	e.BaseAmbiguous, e.BaseCandidates = wt.BaseAmbiguous, wt.BaseCandidates
 	e.Safe = !wt.Dirty && wt.UnmergedCommits == 0
 	if wt.UnmergedCommits < 0 {
 		e.Warning = "cannot verify unpushed work: no base branch could be compared"
+		if wt.BaseAmbiguous {
+			e.Warning = "cannot verify unpushed work: " + wt.Warning
+		}
+	} else if wt.BaseAmbiguous {
+		e.Warning = wt.Warning
 	}
 	if !e.Safe {
 		loss := &domain.PruneLoss{UncommittedFiles: e.DirtyFiles}

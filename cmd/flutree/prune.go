@@ -54,7 +54,7 @@ func newPruneCmd() *cobra.Command {
 			"Age is the created_at of the registry entry, else the modification time of the workspace folder; --stale-days 0 treats every workspace as stale.\n\n" +
 			"A workspace is merged also when its branch was squash- or rebase-merged (its content is already in the base) or, with the GitHub CLI available, when origin deleted the branch and its pull request is merged; " +
 			"a merge state that cannot be told stays unmerged. A worktree recorded without a base branch gets an inferred base: the configured default base of the repository, then origin/HEAD, then the closest of develop, main and master " +
-			"(base_inferred in --json, marked in the text); --base <branch> forces the base for every check.\n\n" +
+			"(base_inferred in --json, marked in the text); --base <branch> forces the base for every check. When several bases are equally close (for example develop and main) prune never picks one silently: the worktree is marked base_ambiguous in --json with base_candidates (its merge state against each tied base) and the text names them; merged into only some of them it counts as unverified and is never removed by --yes, and --base decides.\n\n" +
 			"Without --yes and without a terminal it is a dry run: it prints the report and exits 0. In a terminal it offers a numbered selection. " +
 			"--yes removes only the safe candidates: missing ones, and those with no uncommitted changes and nothing unmerged. A broken workspace whose folder still exists cannot be verified and needs --select. " +
 			"A dirty or unmerged workspace is never removed unless named with --select, and the report lists what would be lost first (uncommitted files, unmerged commits). " +
@@ -62,11 +62,11 @@ func newPruneCmd() *cobra.Command {
 			"only inside ~/Documents/worktrees and without following symlinks. Branches are never deleted.\n\n" +
 			"--all selects every registered workspace (still showing what would be lost, and still needing --yes or the interactive confirmation). " +
 			"A workspace whose folders are already gone is removed whatever its layout (registry entry and git worktree metadata), exactly like `flutree complete` and `flutree doctor --fix`.\n\n" +
-			"Folders under ~/Documents/worktrees that the registry does not know are always listed, classified as live_worktree (a git worktree of a known source repository), " +
+			"Folders under ~/Documents/worktrees that the registry does not know are always listed, classified as live_worktree (a git worktree of a source repository; one the registry does not know is resolved from the gitdir in its .git file, owner_from_gitdir in --json), " +
 			"dead_git (a checkout whose git metadata is gone; its unpushed work cannot be verified, for example \"cannot verify unpushed work: branch <b> not found locally or on origin\"), " +
-			"empty_or_non_git (an empty or plain folder, or a symlink) or foreign_git (a checkout no known repository owns; never removed). " +
+			"empty_or_non_git (an empty or plain folder, or a symlink) or foreign_git (a checkout whose owning repository cannot be resolved; never removed). " +
 			"--include-unregistered lets prune remove them under the same rules: --yes removes only the safe ones (empty folders, symlinks as links, clean live worktrees with nothing unmerged); " +
-			"the others are named with --select <path relative to ~/Documents/worktrees>. Live worktrees go through `git worktree remove` in their owning repository.\n\n" +
+			"the others are named with --select <path relative to ~/Documents/worktrees>. Live worktrees go through `git worktree remove` in their owning repository. When the folders of a workspace are already gone, removed[].git_metadata (and the text) says per worktree whether git's metadata was removed; it never claims so when git still lists the worktree.\n\n" +
 			"--json prints the stable document with schema \"flutree.prune/v1\".",
 		Example: `  flutree prune
   flutree prune --yes
@@ -273,6 +273,9 @@ func renderPruneReport(w io.Writer, report domain.PruneReport) {
 				safety = "needs --select"
 			}
 			fmt.Fprintf(w, "  - %s  [%s, %s]\n", e.Name, e.Kind, safety)
+			if e.OwnerFromGitdir {
+				fmt.Fprintf(w, "       owner: %s (not in the registry; resolved from the folder's .git file, removed with git worktree remove there)\n", e.RepoRoot)
+			}
 			if e.Warning != "" {
 				fmt.Fprintf(w, "       %s\n", e.Warning)
 			}

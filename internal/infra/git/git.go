@@ -314,8 +314,28 @@ func (g *Gateway) RemoveWorktreeMetadata(repoRoot, worktreePath string) error {
 	if _, err := os.Lstat(worktreePath); err == nil {
 		return domain.NewError(domain.CategoryGit, 1, "Refusing to remove git metadata of a worktree whose folder exists.", worktreePath, nil)
 	}
-	_, err := g.run(repoRoot, "worktree", "remove", "--force", worktreePath)
+	// git lists linked worktrees by their resolved path, so a path that goes
+	// through a symlink (/tmp -> /private/tmp) would never match its entry.
+	_, err := g.run(repoRoot, "worktree", "remove", "--force", resolvePathLoose(worktreePath))
 	return err
+}
+
+// resolvePathLoose resolves the symlinks of the deepest existing ancestor of a
+// path that may no longer exist, and re-appends the rest.
+func resolvePathLoose(path string) string {
+	clean := filepath.Clean(path)
+	rest := ""
+	for cur := clean; ; {
+		if resolved, err := filepath.EvalSymlinks(cur); err == nil {
+			return filepath.Join(resolved, rest)
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return clean
+		}
+		rest = filepath.Join(filepath.Base(cur), rest)
+		cur = parent
+	}
 }
 
 // EnsureLocalExclude appends pattern to the repository's info/exclude. Linked
@@ -923,20 +943,40 @@ func (g *Gateway) baseRef(repoRoot, base string) (ref, compared string, ok bool)
 	return "", "", false
 }
 
-// ClosestBase picks, among candidates, the base closest to branch by
-// merge-base distance (commits only on one side plus commits only on the
-// other, measured with rev-list --left-right --count). Candidates that do not
-// resolve are ignored; ties keep the order of candidates.
+// ClosestBase is the first of ClosestBases.
 func (g *Gateway) ClosestBase(repoRoot, branch string, candidates []string) (string, bool) {
-	branch = strings.TrimSpace(branch)
-	if branch == "" || !g.refExists(repoRoot, "refs/heads/"+branch+"^{commit}") {
+	best, ok := g.ClosestBases(repoRoot, branch, candidates)
+	if !ok {
 		return "", false
 	}
-	best, bestDistance := "", -1
+	return best[0], true
+}
+
+// ClosestBases picks, among candidates, every base at the smallest merge-base
+// distance (commits only on either side) from branch, in candidate order. More
+// than one entry means a tie: the closest base is ambiguous. Candidates that do
+// not resolve, or that are the branch itself, are skipped.
+func (g *Gateway) ClosestBases(repoRoot, branch string, candidates []string) ([]string, bool) {
+	branch = strings.TrimSpace(branch)
+	if branch == "" || !g.refExists(repoRoot, "refs/heads/"+branch+"^{commit}") {
+		return nil, false
+	}
+	var best []string
+	bestDistance := -1
+	seen := map[string]bool{}
 	for _, candidate := range candidates {
 		ref, _, ok := g.baseRef(repoRoot, candidate)
 		if !ok || candidate == branch {
 			continue
+		}
+		// Two candidates on the same commit (a seed master next to main) are
+		// the same base, not a tie.
+		if sha, err := g.run(repoRoot, "rev-parse", "--verify", "--quiet", ref+"^{commit}"); err == nil {
+			if sha = strings.TrimSpace(sha); seen[sha] {
+				continue
+			} else {
+				seen[sha] = true
+			}
 		}
 		out, err := g.run(repoRoot, "rev-list", "--left-right", "--count", ref+"...refs/heads/"+branch)
 		if err != nil {
@@ -951,11 +991,14 @@ func (g *Gateway) ClosestBase(repoRoot, branch string, candidates []string) (str
 		if errL != nil || errR != nil {
 			continue
 		}
-		if d := left + right; bestDistance < 0 || d < bestDistance {
-			best, bestDistance = candidate, d
+		switch d := left + right; {
+		case bestDistance < 0 || d < bestDistance:
+			best, bestDistance = []string{candidate}, d
+		case d == bestDistance:
+			best = append(best, candidate)
 		}
 	}
-	return best, best != ""
+	return best, len(best) > 0
 }
 
 // SquashMergedInto reports whether branch has commits of its own whose combined
