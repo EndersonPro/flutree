@@ -2,8 +2,11 @@ package domain
 
 import (
 	"errors"
+	"path"
 	"path/filepath"
 	"regexp"
+	"sort"
+	"strings"
 )
 
 type ErrorCategory string
@@ -77,10 +80,89 @@ func RedactURLCredentials(text string) string {
 	return urlUserinfo.ReplaceAllString(text, "${1}***@")
 }
 
+// DiscoveredFlutterRepo is a Flutter repository, or one package of a
+// repository that has no pubspec.yaml at its root.
 type DiscoveredFlutterRepo struct {
 	Name        string
 	RepoRoot    string
 	PackageName string
+	// Subpath is set when this entry is one package that lives in a subfolder of
+	// RepoRoot (slash-separated, relative to it); the repository itself has no
+	// pubspec.yaml at its root. PackageName is then the name of that package and
+	// the entry is selected as "<repo>:<subpath>". Empty for an ordinary
+	// repository.
+	Subpath string
+	// Members are the selected packages of such a repository, set on the
+	// repository-level entry of a plan (Subpath and PackageName stay empty):
+	// one worktree is created for the whole repository and each member is a
+	// package of the workspace.
+	Members []RepoPackage
+}
+
+// RepoPackage is one package that lives in a subfolder of a repository.
+type RepoPackage struct {
+	// Name is the package name declared by <subpath>/pubspec.yaml.
+	Name string `json:"name"`
+	// Subpath is the folder of the package, relative to the repository root and
+	// slash-separated (the `path:` of its git overrides).
+	Subpath string `json:"subpath"`
+}
+
+// Selector is how a package of a repository without a root pubspec.yaml is
+// selected: "<repo>:<subpath>". An ordinary repository is selected by its name.
+func (r DiscoveredFlutterRepo) Selector() string {
+	if r.Subpath == "" {
+		return r.Name
+	}
+	return r.Name + ":" + r.Subpath
+}
+
+// SplitRepoSelector splits "<repo>:<subpath>" at its last colon. The repo part
+// is a name or a path; a Windows drive (C:\x) and a leading "/" after the
+// colon never count as a subpath. It returns the selector unchanged and an empty
+// subpath when there is none.
+func SplitRepoSelector(selector string) (repo, subpath string) {
+	sel := strings.TrimSpace(selector)
+	i := strings.LastIndex(sel, ":")
+	if i <= 0 || i == len(sel)-1 {
+		return sel, ""
+	}
+	base, rest := sel[:i], sel[i+1:]
+	if len(base) == 1 || strings.HasPrefix(rest, "/") || strings.HasPrefix(rest, `\`) {
+		return sel, ""
+	}
+	return base, rest
+}
+
+// CleanSubpath validates and normalizes a subpath: relative, inside the
+// repository, slash-separated and not the repository root itself.
+func CleanSubpath(subpath string) (string, bool) {
+	sub := path.Clean(strings.ReplaceAll(strings.TrimSpace(subpath), `\`, "/"))
+	if sub == "." || sub == ".." || strings.HasPrefix(sub, "../") || strings.HasPrefix(sub, "/") {
+		return "", false
+	}
+	return sub, true
+}
+
+// SortRepoPackages orders members by subpath.
+func SortRepoPackages(members []RepoPackage) {
+	sort.Slice(members, func(i, j int) bool { return members[i].Subpath < members[j].Subpath })
+}
+
+// PackageNames lists the package names of the repository: its members, or the
+// package at its root.
+func (r DiscoveredFlutterRepo) PackageNames() []string {
+	if len(r.Members) == 0 {
+		if r.PackageName == "" {
+			return nil
+		}
+		return []string{r.PackageName}
+	}
+	names := make([]string, 0, len(r.Members))
+	for _, m := range r.Members {
+		names = append(names, m.Name)
+	}
+	return names
 }
 
 // RepoSummary is one Flutter repository found in a folder, as agents see it.
@@ -89,6 +171,12 @@ type RepoSummary struct {
 	PackageName   string `json:"package_name"`
 	RepoRoot      string `json:"repo_root"`
 	CurrentBranch string `json:"current_branch"`
+	// Subpath and Selector are set for a package of a repository that has no
+	// pubspec.yaml at its root: such a repository is listed once per package
+	// found one level below its root, and only "<repo>:<subpath>" (Selector)
+	// selects it. Omitted for an ordinary repository.
+	Subpath  string `json:"subpath,omitempty"`
+	Selector string `json:"selector,omitempty"`
 }
 
 // RepoSDKPins reports the Flutter SDK versions a repository pins per manager.
@@ -112,6 +200,9 @@ type RepoInspection struct {
 	// PathDependencies maps a pubspec dependency (dependencies and
 	// dev_dependencies) to the `path:` it declares, exactly as written.
 	PathDependencies map[string]string `json:"path_dependencies"`
+	// Packages lists the packages found one level below the root of a repository
+	// that has no pubspec.yaml there; each is selected as "<repo>:<subpath>".
+	Packages []RepoPackage `json:"packages,omitempty"`
 }
 
 // BranchList is the set of start points available in a repository.
@@ -175,6 +266,10 @@ type WorktreeStatus struct {
 	// Overrides describes the pubspec_overrides.yaml of a package worktree; it
 	// is omitted for the root, whose file is WorkspaceStatus.Overrides.
 	Overrides *OverridesInfo `json:"pubspec_overrides,omitempty"`
+	// Members lists the packages of a repository whose packages live in
+	// subfolders (one worktree, several members), each with its own
+	// pubspec_overrides.yaml. Omitted for an ordinary repository.
+	Members []MemberStatus `json:"members,omitempty"`
 	// BaseBranch, Ahead and Behind compare the worktree HEAD with the base it
 	// was created from. They are omitted when the registry has no base or the
 	// base no longer resolves; AheadBehindNote then says why.
@@ -190,6 +285,14 @@ type WorktreeStatus struct {
 	// explains a non-zero value.
 	LocalBaseBehind *int   `json:"local_base_behind,omitempty"`
 	BaseWarning     string `json:"base_warning,omitempty"`
+}
+
+// MemberStatus is one package of a worktree that holds several packages.
+type MemberStatus struct {
+	Package   string        `json:"package"`
+	Subpath   string        `json:"subpath"`
+	Path      string        `json:"path"`
+	Overrides OverridesInfo `json:"pubspec_overrides"`
 }
 
 // BaseComparison is the result of comparing a worktree HEAD with its base.
@@ -242,6 +345,11 @@ type RegistryRecord struct {
 	// BaseBranch is the base the worktree's branch was created from, as the
 	// user gave it. Optional: records written before it existed omit it.
 	BaseBranch string `json:"base_branch,omitempty"`
+	// Subpaths are the packages of a repository that has no pubspec.yaml at its
+	// root: the worktree holds all of them and each subfolder is a workspace
+	// member. Optional and additive: records written before it existed, and every
+	// ordinary repository, omit it and keep the package at the repository root.
+	Subpaths []string `json:"subpaths,omitempty"`
 }
 
 type RegistryDocument struct {
@@ -496,6 +604,9 @@ type PubGetRepoResult struct {
 	Path string  `json:"path"`
 	Tool PubTool `json:"tool"`
 	Role string  `json:"role"`
+	// Subpath is set when pub get ran in one package of a repository that holds
+	// several (Path is then that package's folder).
+	Subpath string `json:"subpath,omitempty"`
 }
 
 type PubGetResult struct {
@@ -667,8 +778,11 @@ type AddRepoInput struct {
 }
 
 type AddRepoResult struct {
-	WorkspaceName  string   `json:"workspace_name"`
-	AddedRepos     []string `json:"added_repos"`
+	WorkspaceName string   `json:"workspace_name"`
+	AddedRepos    []string `json:"added_repos"`
+	// AddedPackages lists, as "<repo>:<subpath>", the packages attached from
+	// repositories that have no pubspec.yaml at their root. Omitted otherwise.
+	AddedPackages  []string `json:"added_packages,omitempty"`
 	OverridePath   string   `json:"override_path"`
 	SelectedBranch string   `json:"selected_branch"`
 	// ContainerPath, AgentDir and AgentDirReason: see CreateResult. After

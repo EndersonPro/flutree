@@ -532,3 +532,100 @@ func setTestHome(t *testing.T, dir string) {
 	t.Setenv("HOME", dir)
 	t.Setenv("USERPROFILE", dir)
 }
+
+// --- packages that live in subfolders of a repository without a root pubspec ----
+
+type recordingExclude struct{ patterns []string }
+
+func (r *recordingExclude) EnsureLocalExclude(worktree, pattern string) error {
+	r.patterns = append(r.patterns, worktree+" "+pattern)
+	return nil
+}
+
+func TestMemberViewsGiveEveryPackageItsOwnFolderAndExcludePattern(t *testing.T) {
+	dir := t.TempDir()
+	source, worktree := filepath.Join(dir, "src", "hub"), filepath.Join(dir, "wt", "packages", "hub")
+	for _, base := range []string{source, worktree} {
+		for pkg, body := range map[string]string{
+			"pkg_a": "name: pkg_a\ndependencies:\n  pkg_b:\n    path: ../pkg_b\n  outside:\n    git: https://example.com/outside.git\n",
+			"pkg_b": "name: pkg_b\n",
+		} {
+			if err := os.MkdirAll(filepath.Join(base, pkg), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(base, pkg, "pubspec.yaml"), []byte(body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	hub := domain.PlannedWorktree{Role: "package", Path: worktree, Repo: domain.DiscoveredFlutterRepo{
+		Name: "hub", RepoRoot: source,
+		Members: []domain.RepoPackage{{Name: "pkg_a", Subpath: "pkg_a"}, {Name: "pkg_b", Subpath: "pkg_b"}},
+	}}
+	outside := domain.PlannedWorktree{Role: "package", Path: filepath.Join(dir, "wt", "packages", "outside"),
+		Repo: domain.DiscoveredFlutterRepo{Name: "outside", RepoRoot: filepath.Join(dir, "src", "outside"), PackageName: "outside"}}
+
+	views := memberViews([]domain.PlannedWorktree{hub, outside})
+	if len(views) != 3 || views[0].Path != filepath.Join(worktree, "pkg_a") || views[0].Repo.RepoRoot != filepath.Join(source, "pkg_a") || views[0].Repo.PackageName != "pkg_a" {
+		t.Fatalf("views = %+v", views)
+	}
+	if again := memberViews(views); len(again) != 3 || again[0].Path != views[0].Path {
+		t.Fatal("expanding views again must change nothing")
+	}
+	if got := overrideExcludeFor(views[1]); got != "/pkg_b/pubspec_overrides.yaml" {
+		t.Fatalf("exclude pattern of a member = %q", got)
+	}
+	if got := overrideExcludeFor(outside); got != overrideExcludePattern {
+		t.Fatalf("an ordinary package keeps %q, got %q", overrideExcludePattern, got)
+	}
+
+	ex := &recordingExclude{}
+	results, err := writePackageOverrides(ex, []domain.PlannedWorktree{hub, outside})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// pkg_a reaches pkg_b (inside the repository) and outside (another package).
+	content, err := os.ReadFile(filepath.Join(worktree, "pkg_a", "pubspec_overrides.yaml"))
+	if err != nil {
+		t.Fatalf("pkg_a gets its own file: %v", err)
+	}
+	for _, want := range []string{"pkg_b:\n    path: ../pkg_b", "outside:\n    path: ../../outside"} {
+		if !strings.Contains(string(content), want) {
+			t.Fatalf("pkg_a overrides must contain %q:\n%s", want, content)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(worktree, "pkg_b", "pubspec_overrides.yaml")); err == nil {
+		t.Fatal("pkg_b needs nothing, so it has no file")
+	}
+	if len(results) != 1 || results[0].Repo != "hub:pkg_a" || strings.Join(ex.patterns, ";") != filepath.Join(worktree, "pkg_a")+" /pkg_a/pubspec_overrides.yaml" {
+		t.Fatalf("results = %+v, excludes = %v", results, ex.patterns)
+	}
+}
+
+func TestPubGetRunsOncePerMemberOfARepositoryWithSubpaths(t *testing.T) {
+	records := []domain.RegistryRecord{
+		{Name: "ws", Path: "/wt/root/app", Status: "active"},
+		{Name: "ws__pkg__hub", Path: "/wt/packages/hub", Subpaths: []string{"pkg_a", "pkg_b"}, Status: "active"},
+		{Name: "ws__pkg__solo", Path: "/wt/packages/solo", Status: "active"},
+	}
+	pub := &fakePub{}
+	result, err := NewPubGetService(&fakeRegistry{records: records}, pub).Run(domain.PubGetInput{Name: "ws"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, pkg := range result.Packages {
+		got = append(got, pkg.Name+"|"+pkg.Path+"|"+pkg.Subpath)
+	}
+	want := []string{
+		"ws__pkg__hub|" + filepath.Join("/wt/packages/hub", "pkg_a") + "|pkg_a",
+		"ws__pkg__hub|" + filepath.Join("/wt/packages/hub", "pkg_b") + "|pkg_b",
+		"ws__pkg__solo|/wt/packages/solo|",
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("packages = %v, want %v", got, want)
+	}
+	if _, ranAtRoot := pub.opsByPath["/wt/packages/hub"]; ranAtRoot {
+		t.Fatal("pub get must not run at the root of the repository, which has no pubspec.yaml")
+	}
+}

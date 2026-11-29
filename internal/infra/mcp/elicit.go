@@ -400,7 +400,9 @@ func resolveRepoPath(svc MCPServices, scope, selector string) string {
 // to exist on disk for path selectors. RepoRoot is empty when a name cannot be
 // located; Name is always set.
 func resolveRepo(svc MCPServices, scope, selector string) domain.DiscoveredFlutterRepo {
-	sel := strings.TrimSpace(selector)
+	// "<repo>:<subpath>" names a package of the repository: bases, project
+	// settings and paths belong to the repository itself.
+	sel := repoPart(strings.TrimSpace(selector))
 	if p := expandPath(sel); p != "" {
 		return domain.DiscoveredFlutterRepo{Name: filepath.Base(p), RepoRoot: filepath.Clean(p)}
 	}
@@ -434,6 +436,10 @@ func packageCandidates(svc MCPServices, scope, rootRepo string) []string {
 	var out []string
 	for _, r := range repos {
 		if r.Name == rootRepo || r.PackageName == rootRepo || (rootPath != "" && r.RepoRoot == rootPath) {
+			continue
+		}
+		if r.Selector != "" {
+			out = append(out, r.Selector) // a package of a repository without a root pubspec.yaml
 			continue
 		}
 		out = append(out, r.Name)

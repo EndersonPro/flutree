@@ -27,11 +27,13 @@ flutree config set profile.source https://example.com/acme.flutree-profile.yaml
 flutree profile sync
 ```
 
+A profile's `packages` and `package_base` also work for a repository whose packages live in subfolders: list its packages as `<repo>:<subpath>` (`hub:pkg_a`) and give the repository one base (`package_base.hub`).
+
 Personal settings still win over the profile: `flutree config set --project <root> <key> <value>` overrides it for one root repository on your machine. `flutree config show --project <root> --origin` prints every value with the layer it came from. See [profile](../README.md#profile) for the file format.
 
 ## 2. Keep temporary links out of protected branches
 
-`flutree link-remote` writes temporary git overrides into `pubspec.yaml` so CI can build a ticket that spans several repositories. Those blocks must not reach `main` or `develop`. `flutree check-unlinked` exits non-zero when any `pubspec.yaml` still holds one. The root gets a block, and so does every package repository that needs sibling branches for its own CI (and a package nested inside a repository gets its own), so put `check-unlinked` in the CI of every repository, packages included, and have each of them run `flutree unlink-remote` (or `--pin <package>=<tag>`) before merging into its base. A package's CI only passes once the sibling branches it points to are pushed; `link-remote` prints the push order (leaf packages first) and reports cycles. The team profile can fix `link_remote.package_overrides` (`graph`, `all` or `none`) and `link_remote.root_only_graph` for everyone.
+`flutree link-remote` writes temporary git overrides into `pubspec.yaml` so CI can build a ticket that spans several repositories. Those blocks must not reach `main` or `develop`. `flutree check-unlinked` exits non-zero when any `pubspec.yaml` still holds one. The root gets a block, and so does every package repository that needs sibling branches for its own CI (and a package nested inside a repository gets its own), so put `check-unlinked` in the CI of every repository, packages included, and have each of them run `flutree unlink-remote` (or `--pin <package>=<tag>`) before merging into its base. A repository whose packages live in subfolders is one repository for all of this: one branch and one push, a block in each member that needs one, and `check-unlinked` / `unlink-remote` cover every member. A package's CI only passes once the sibling branches it points to are pushed; `link-remote` prints the push order (leaf packages first) and reports cycles. The team profile can fix `link_remote.package_overrides` (`graph`, `all` or `none`) and `link_remote.root_only_graph` for everyone.
 
 Run it from the CI templates the team already shares, on pull requests that target a protected branch, or from a user-level global git hook on each developer's machine. Both snippets are in [docs/usage.md](usage.md#check-unlinked). Neither adds a file to the product repositories.
 

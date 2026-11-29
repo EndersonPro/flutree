@@ -21,7 +21,7 @@ func RenderCreateDryPlan(plan domain.CreateDryPlan) {
 		plan.Root.Path,
 	}}
 	for _, pkg := range plan.Packages {
-		rows = append(rows, []string{"package", pkg.Repo.Name, pkg.Repo.PackageName, pkg.Branch, pkg.BaseBranch, pkg.Path})
+		rows = append(rows, []string{"package", pkg.Repo.Name, packageColumn(pkg.Repo), pkg.Branch, pkg.BaseBranch, pkg.Path})
 	}
 	worktreeTable := renderTable([]string{"Role", "Repository", "Package", "Branch", "Base Branch", "Path"}, rows)
 
@@ -329,6 +329,10 @@ func RenderAddRepoSuccess(result domain.AddRepoResult) {
 	b.WriteString(KeyValue("Branch", result.SelectedBranch))
 	b.WriteString("\n")
 	b.WriteString(KeyValue("Added repos", strings.Join(result.AddedRepos, ", ")))
+	if len(result.AddedPackages) > 0 {
+		b.WriteString("\n")
+		b.WriteString(KeyValue("Added packages", strings.Join(result.AddedPackages, ", ")))
+	}
 	b.WriteString("\n")
 	b.WriteString(KeyValue("Override updated", result.OverridePath))
 	if result.Profile != "" {
@@ -456,6 +460,13 @@ func RenderWorkspaceStatus(status domain.WorkspaceStatus) {
 			dirty = "dirty"
 		}
 		rows = append(rows, []string{wt.Role, wt.Name, statusWithReason(wt.Status, wt.Reason), wt.Branch, dirty, aheadBehindCell(wt), wt.Path})
+		for _, member := range wt.Members {
+			overrides := "no pubspec_overrides.yaml"
+			if member.Overrides.Exists {
+				overrides = fmt.Sprintf("pubspec_overrides.yaml with %d entries", len(member.Overrides.Entries))
+			}
+			notes = append(notes, fmt.Sprintf("%s holds package %s at %s (%s)", wt.Name, member.Package, member.Subpath, overrides))
+		}
 		if wt.BaseWarning != "" {
 			notes = append(notes, wt.Name+": "+wt.BaseWarning)
 		}
@@ -537,4 +548,17 @@ func RenderVerifyRemote(w io.Writer, result domain.VerifyRemoteResult) {
 	} else {
 		fmt.Fprintln(w, "Result: FAILED.")
 	}
+}
+
+// packageColumn shows the package of a repository, or the members of a
+// repository whose packages live in subfolders as "name (subpath), ...".
+func packageColumn(repo domain.DiscoveredFlutterRepo) string {
+	if len(repo.Members) == 0 {
+		return repo.PackageName
+	}
+	parts := make([]string, 0, len(repo.Members))
+	for _, m := range repo.Members {
+		parts = append(parts, m.Name+" ("+m.Subpath+")")
+	}
+	return strings.Join(parts, ", ")
 }

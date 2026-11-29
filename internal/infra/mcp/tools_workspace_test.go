@@ -225,3 +225,65 @@ func TestHasPackageBase_MatchesByRepositoryIdentity(t *testing.T) {
 		t.Error("an explicit absolute key must match the cleaned path")
 	}
 }
+
+// A "<repo>:<subpath>" package selector names a package of a repository without
+// a root pubspec.yaml: bases belong to the repository, never to the package.
+func TestHasPackageBase_SubpathSelectorsUseTheRepositoryBase(t *testing.T) {
+	svc := MCPServices{}
+	if !hasPackageBase(svc, "", map[string]string{"hub": "main"}, nil, "", "hub:pkg_a") {
+		t.Error("a base keyed by the repository covers every package selected from it")
+	}
+	if hasPackageBase(svc, "", map[string]string{"core": "main"}, nil, "", "hub:pkg_a") {
+		t.Error("another repository's base does not count")
+	}
+	if got := repoPart("hub:pkg_a"); got != "hub" {
+		t.Errorf("repoPart = %q", got)
+	}
+	if got := repoPart("core"); got != "core" {
+		t.Errorf("repoPart of a plain selector = %q", got)
+	}
+}
+
+func TestPlanViewListsTheMembersOfARepositoryWithSubpaths(t *testing.T) {
+	plan := domain.CreateDryPlan{
+		NormalizedName: "ws", ContainerPath: "/w/ws",
+		Root: domain.PlannedWorktree{Role: "root", Path: "/w/ws/root/app", Repo: domain.DiscoveredFlutterRepo{Name: "app"}},
+		Packages: []domain.PlannedWorktree{{Role: "package", Path: "/w/ws/packages/hub", Branch: "feature/ws", BaseBranch: "main",
+			Repo: domain.DiscoveredFlutterRepo{Name: "hub", RepoRoot: "/r/hub", Members: []domain.RepoPackage{{Name: "pkg_a", Subpath: "pkg_a"}, {Name: "pkg_b", Subpath: "pkg_b"}}}}},
+	}
+	view := toPlanView(plan)
+	raw, err := json.Marshal(view)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"members":[{"name":"pkg_a","subpath":"pkg_a"},{"name":"pkg_b","subpath":"pkg_b"}]`, `"package_name":""`} {
+		if !strings.Contains(string(raw), want) {
+			t.Fatalf("plan view must contain %s:\n%s", want, raw)
+		}
+	}
+	if !strings.Contains(describePlanForUser(view), "member pkg_b (pkg_b)") {
+		t.Fatal("the confirmation question names every member")
+	}
+	// An ordinary package keeps the shape it had: no members key.
+	plan.Packages[0].Repo = domain.DiscoveredFlutterRepo{Name: "core", PackageName: "core"}
+	if raw, _ := json.Marshal(toPlanView(plan)); strings.Contains(string(raw), "members") {
+		t.Fatalf("an ordinary package must not gain members:\n%s", raw)
+	}
+}
+
+func TestInstructionsAndGuideExplainSubpathSelectors(t *testing.T) {
+	for name, text := range map[string]string{"instructions": serverInstructions, "guide": guideMarkdown} {
+		for _, want := range []string{"<repo>:<subpath>", "hub:pkg_a", "members"} {
+			if !strings.Contains(text, want) {
+				t.Errorf("%s must mention %q", name, want)
+			}
+		}
+	}
+	for _, tool := range []mcplib.Tool{buildDiscoverReposTool(), buildInspectRepoTool(), buildPlanCreateTool(), buildCreateWorkspaceTool(), buildAddRepoTool()} {
+		raw, _ := json.Marshal(tool)
+		text := strings.NewReplacer(`\u003c`, "<", `\u003e`, ">").Replace(string(raw))
+		if !strings.Contains(text, "<repo>:<subpath>") {
+			t.Errorf("tool %s must explain the <repo>:<subpath> selector", tool.Name)
+		}
+	}
+}

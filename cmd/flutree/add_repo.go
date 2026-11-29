@@ -32,10 +32,18 @@ func newAddRepoCmd() *cobra.Command {
 		Short: "Attach repositories to an existing worktree",
 		Long: `Attach repositories to an existing worktree with interactive multiselect + final review when TTY is available.
 
+--repo also accepts <repo>:<subpath> for a package of a repository with no
+pubspec.yaml at its root (--repo hub:pkg_a): the first package creates the
+repository's single worktree, later ones join that same worktree (no new
+branch), and the overrides carry the subfolder. A bare repository name is an
+input error that lists the candidates; --package-base takes one base per
+repository (--package-base hub=main).
+
 The output shows the workspace Location and "Open your agent from" (the workspace
 folder, which now holds packages); --json adds container_path, agent_dir and agent_dir_reason.`,
 		Example: `  flutree add-repo feature-login
-  flutree add-repo feature-login --repo core --sync-policy never --non-interactive`,
+  flutree add-repo feature-login --repo core --sync-policy never --non-interactive
+  flutree add-repo feature-login --repo hub:pkg_a --repo hub:pkg_b --package-base hub=main --non-interactive`,
 		Args: requireName("Missing workspace name.", "Usage: flutree add-repo <workspace> [flags]"),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runAddRepo(cmd, strings.TrimSpace(args[0]), opts)
@@ -43,7 +51,7 @@ folder, which now holds packages); --json adds container_path, agent_dir and age
 	}
 	f := cmd.Flags()
 	f.StringVar(&opts.scope, "scope", ".", "Directory scope for Flutter repo discovery")
-	f.StringArrayVar(&opts.repos, "repo", nil, "Repository selector to attach: name, package name or path to a Flutter repo, may be outside --scope (repeatable). Skips interactive wizard when provided")
+	f.StringArrayVar(&opts.repos, "repo", nil, "Repository selector to attach: name, package name or path to a Flutter repo, may be outside --scope, or <repo>:<subpath> for a package of a repository with no pubspec.yaml at its root (repeatable). Skips interactive wizard when provided")
 	f.StringArrayVar(&opts.packageBranchSource, "package-branch-source", nil, "Override package target branch as <selector>=<branch> (repeatable)")
 	f.StringArrayVar(&opts.packageBase, "package-base", nil, "Override package base branch as <selector>=<branch> (repeatable)")
 	f.StringVar(&opts.syncPolicy, "sync-policy", string(domain.AddRepoSyncAuto), "Sync behavior before create: auto|always|never")

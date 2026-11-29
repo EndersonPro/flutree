@@ -27,6 +27,7 @@ type createOptions struct {
 	reuseExistingBranch bool
 	noPackage           bool
 	packages            []string
+	repos               []string
 	packageBase         []string
 	copyRootFiles       []string
 }
@@ -58,11 +59,23 @@ toggle, on by default).
 develop); otherwise create fails before changing anything. If create fails, the
 branches it created are deleted again; pre-existing branches are never touched.
 
+A repository with no pubspec.yaml at its root but packages exactly one level
+below it (a "hub" with pkg_a/ and pkg_b/) is selected one package at a time as
+<repo>:<subpath> (--package hub:pkg_a --package hub:pkg_b; --repo is an alias of
+--package). It gets ONE worktree and one branch; every selected package is a
+workspace member with its own name, and the overrides that point at it carry
+its subfolder. One --package-base per repository (--package-base hub=main).
+In a terminal the wizard lists those packages for selection; with
+--non-interactive or --json a bare repository name is an input error that lists
+the candidates (hub:pkg_a, hub:pkg_b) instead of guessing. A root repository
+needs its own pubspec.yaml.
+
 When it succeeds the output shows the workspace Location and "Open your agent from":
 the workspace folder when it has packages, the root worktree when it is root-only.
 --json adds container_path, agent_dir and agent_dir_reason.`,
 		Example: `  flutree create feature-login
-  flutree create feature-login --scope ~/code --root-repo app --package core --non-interactive --yes`,
+  flutree create feature-login --scope ~/code --root-repo app --package core --non-interactive --yes
+  flutree create feature-login --scope ~/code --root-repo app --package hub:pkg_a --package hub:pkg_b --package-base hub=main --non-interactive --yes`,
 		Args: requireName("Missing worktree name.", "Usage: flutree create <name> [flags]"),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runCreate(cmd, args[0], opts)
@@ -80,12 +93,14 @@ the workspace folder when it has packages, the root worktree when it is root-onl
 	f.BoolVar(&opts.reuseExistingBranch, "reuse-existing-branch", false, "Allow non-interactive reuse of existing branch")
 	f.BoolVar(&opts.noPackage, "no-package", false, "Create root-only worktree without package selection")
 	f.StringArrayVar(&opts.copyRootFiles, "copy-root-file", nil, "Extra root file/pattern to copy (repeatable)")
-	f.StringArrayVar(&opts.packages, "package", nil, "Package repository selector: name, package name or path to a Flutter repo (repeatable)")
+	f.StringArrayVar(&opts.packages, "package", nil, "Package repository selector: name, package name or path to a Flutter repo, or <repo>:<subpath> for a package of a repository with no pubspec.yaml at its root (repeatable)")
+	f.StringArrayVar(&opts.repos, "repo", nil, "Alias of --package: <repo>:<subpath> selects a package of a repository with no pubspec.yaml at its root (repeatable)")
 	f.StringArrayVar(&opts.packageBase, "package-base", nil, "Override package base branch as <selector>=<branch> (repeatable)")
 	return cmd
 }
 
 func runCreate(cmd *cobra.Command, name string, opts *createOptions) error {
+	opts.packages = append(append([]string(nil), opts.packages...), opts.repos...)
 	if opts.noPackage && len(opts.packages) > 0 && len(opts.packageBase) > 0 {
 		return domain.NewError(domain.CategoryInput, 2, "Flag --no-package cannot be combined with --package or --package-base.", "Remove --no-package or remove package flags.", nil)
 	}

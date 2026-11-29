@@ -143,3 +143,40 @@ func TestAddRepoWizardViewShowsReviewTableAndEnglishCopy(t *testing.T) {
 		t.Fatalf("expected continue option in review view, got %q", view)
 	}
 }
+
+func TestAddRepoWizardKeepsEveryPackageOfAHubAndReturnsSubpathSelectors(t *testing.T) {
+	repos := []domain.DiscoveredFlutterRepo{
+		{Name: "hub", PackageName: "pkg_a", RepoRoot: "/repos/hub", Subpath: "pkg_a"},
+		{Name: "hub", PackageName: "pkg_b", RepoRoot: "/repos/hub", Subpath: "pkg_b"},
+		{Name: "solo", PackageName: "solo_pkg", RepoRoot: "/repos/solo"},
+	}
+	m := newAddRepoWizardModel(AddRepoWizardInput{RootBranch: "feature/login"}, repos)
+	m.selected = map[int]bool{0: true, 1: true, 2: true}
+	m.selectedRepos = m.selectedReposFromMap()
+	if len(m.selectedRepos) != 3 {
+		t.Fatalf("both packages of the hub stay selected: %+v", m.selectedRepos)
+	}
+	m.repoOptions = map[string]addRepoOption{
+		"/repos/hub":  {SourceBranch: "feature/login", BaseBranch: "develop"},
+		"/repos/solo": {SourceBranch: "feature/login", BaseBranch: "main"},
+	}
+	m.done = true
+	result := m.result()
+	if strings.Join(result.RepoSelectors, ",") != "/repos/hub:pkg_a,/repos/hub:pkg_b,/repos/solo" {
+		t.Fatalf("selectors = %v", result.RepoSelectors)
+	}
+	if result.PackageBaseBranch["/repos/hub"] != "develop" {
+		t.Fatalf("one base per repository: %v", result.PackageBaseBranch)
+	}
+
+	// The branch/base prompt is asked once for the hub, not once per package.
+	m.step = addRepoWizardStepRepoOptions
+	m.done = false
+	m.repoIndex, m.optionField = 0, 1
+	m.input.SetValue("develop")
+	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	next := updated.(addRepoWizardModel)
+	if next.repoIndex != 2 {
+		t.Fatalf("the prompt must skip the second package of the same repository: index=%d", next.repoIndex)
+	}
+}

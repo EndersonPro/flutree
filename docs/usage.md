@@ -120,8 +120,9 @@ Options:
   - if omitted, `create` uses persisted `scope.root` when configured.
 - `--root-repo TEXT`: explicit root repository selector for non-interactive usage. Accepts a repository name, package name, or a path (absolute, `~`, or relative to the current directory) to a Flutter repository, even outside `--scope`.
 - `--no-package`: explicit root-only mode; skip package selection and package metadata prompts.
-- `--package TEXT`: explicit package repository selector (repeatable); accepts the same name or path forms as `--root-repo`.
-- `--package-base TEXT`: per-package base branch override in `<selector>=<branch>` format (repeatable, default `develop`). Every package base branch must exist locally or on `origin`; otherwise `create` fails before changing anything with `Base branch '<b>' does not exist in <repo>.` (hint `Pass --package-base <repo>=<branch>.`, exit code 2).
+- `--package TEXT`: explicit package repository selector (repeatable); accepts the same name or path forms as `--root-repo`, and `<repo>:<subpath>` for a package of a repository that has no `pubspec.yaml` at its root (`--package hub:pkg_a --package hub:pkg_b`). Such a repository gets ONE worktree and one branch, each selected package is a workspace member with its own name, and its overrides carry the subfolder. A bare repository name for it is an input error that lists the candidates (`hub:pkg_a`, `hub:pkg_b`); a root repository needs its own `pubspec.yaml`.
+- `--repo TEXT`: alias of `--package` (repeatable).
+- `--package-base TEXT`: per-package base branch override in `<selector>=<branch>` format (repeatable, default `develop`). One base per repository: the packages of `hub` share `--package-base hub=main`. Every package base branch must exist locally or on `origin`; otherwise `create` fails before changing anything with `Base branch '<b>' does not exist in <repo>.` (hint `Pass --package-base <repo>=<branch>.`, exit code 2).
 - `--workspace/--no-workspace`: enable or disable VSCode `.code-workspace` generation (enabled by default).
 - `--yes`: acknowledge dry plan automatically only when `--non-interactive` is enabled.
 - `--non-interactive`: disable prompts; requires explicit `--yes` and `--root-repo`.
@@ -152,6 +153,7 @@ flutree create auth-fix --branch feature/auth-fix --scope .
 flutree create auth-fix --scope ~/code --root-repo app-root --no-package --yes --non-interactive
 flutree create auth-fix --scope ~/code --root-repo app-root --package package-core --package package-ui
 flutree create auth-fix --scope ~/code --root-repo app-root --package package-core --package-base package-core=develop --yes --non-interactive
+flutree create auth-fix --scope ~/code --root-repo app-root --package hub:pkg_a --package hub:pkg_b --package-base hub=main --yes --non-interactive
 ```
 
 Generated destination path format:
@@ -216,7 +218,7 @@ Notes:
 
 `flutree status WORKSPACE [--json]` prints one row per worktree (root and packages) with its status (and reason when `broken`), dirty state and ahead/behind, plus warnings.
 
-- `--json` prints the same object as the MCP `workspace_status` tool: `{name, branch, status, reason?, container_path, workspace_file?, root, packages[], pubspec_overrides, linked, linked_files[]}` (`linked` is true when a `pubspec.yaml` of the workspace holds a `link-remote` block); each worktree has `{name, role, path, repo_root, branch, status, reason?, exists, dirty, dirty_error?, base_branch?, ahead?, behind?, ahead_behind_note?, compared_to?, local_base_behind?, base_warning?}`.
+- `--json` prints the same object as the MCP `workspace_status` tool: `{name, branch, status, reason?, container_path, workspace_file?, root, packages[], pubspec_overrides, linked, linked_files[]}` (`linked` is true when a `pubspec.yaml` of the workspace holds a `link-remote` block); each worktree has `{name, role, path, repo_root, branch, status, reason?, exists, dirty, dirty_error?, base_branch?, ahead?, behind?, ahead_behind_note?, compared_to?, local_base_behind?, base_warning?}`. A repository whose packages live in subfolders (one worktree, several members) also has `members: [{package, subpath, path, pubspec_overrides: {path, exists, entries}}]` and no `pubspec_overrides` of its own.
 - When `refs/remotes/origin/<base>` exists, `ahead`/`behind` are measured against it (`compared_to`), `local_base_behind` says how far the local `<base>` is behind it and `base_warning` explains it, for example `local develop is 270 commits behind origin/develop; ahead/behind is measured against origin/develop`. Without that ref the local base is used. flutree never fetches; run `git fetch` to refresh the refs.
 - The exit code is `0` whenever the workspace is registered, whatever its status; an unknown workspace is a `precondition` error.
 
@@ -262,6 +264,8 @@ flutree complete auth-fix --non-interactive --yes
 
 Options:
 - `--force`: run cleanup before `pub get` (`flutter clean` for Flutter repos, remove `.dart_tool` for Dart repos) and remove `pubspec.lock`.
+
+A repository whose packages live in subfolders has no `pubspec.yaml` at its root, so `pub get` runs once per member, in the member's folder; `--json` lists one `packages[]` entry per member with a `subpath`.
 
 Examples:
 
@@ -442,7 +446,7 @@ Registry/persistence issues:
 Options:
 - `--scope PATH`: execution directory scope used to discover Flutter repositories (default: current directory).
   - if omitted, `add-repo` uses persisted `scope.root` when configured.
-- `--repo TEXT`: repository selector to attach (repeatable): a name, package name, or a path to a Flutter repository, even outside `--scope`. When omitted in interactive TTY mode, `add-repo` opens the multiselect wizard.
+- `--repo TEXT`: repository selector to attach (repeatable): a name, package name, or a path to a Flutter repository, even outside `--scope`, or `<repo>:<subpath>` for a package of a repository that has no `pubspec.yaml` at its root. The first package of such a repository creates its single worktree (one branch, one base: `--package-base hub=main`); later ones join that same worktree, with no new branch. A bare repository name for it is an input error that lists the candidates; a package that is already attached is an input error. The result adds `added_packages` (`hub:pkg_a`); `added_repos` lists only the new worktrees. When omitted in interactive TTY mode, `add-repo` opens the multiselect wizard, where every package of such a repository is its own row.
 - `--package-branch-source TEXT`: per-repository target branch override in `<selector>=<branch>` format (repeatable).
 - `--package-base TEXT`: per-repository base branch override in `<selector>=<branch>` format (repeatable).
 - `--sync-policy TEXT`: sync behavior before creation: `auto` (interactive confirm, non-interactive false), `always`, `never`. When it syncs, `sync.update_local_base` decides whether the local base branch is fast-forwarded too.

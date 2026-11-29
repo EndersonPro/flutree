@@ -114,6 +114,8 @@ func (s *CreateService) BuildDryPlan(input domain.CreateInput) (domain.CreateDry
 		if err != nil {
 			return domain.CreateDryPlan{}, err
 		}
+		// Packages of one repository share its worktree: one plan per repository.
+		packages = groupRepoMembers(packages)
 	}
 
 	container := filepath.Join(destinationRoot(), normalizedName)
@@ -308,6 +310,10 @@ func (s *CreateService) Apply(plan domain.CreateDryPlan, options domain.CreateAp
 			return domain.CreateResult{}, err
 		}
 		created = append(created, pkg)
+		if err := missingMembers(pkg.Path, pkg.Repo.Members); err != nil {
+			rollback()
+			return domain.CreateResult{}, err
+		}
 		if err := copyRootFiles(pkg.Repo.RepoRoot, pkg.Path, plan.RootFiles); err != nil {
 			rollback()
 			return domain.CreateResult{}, domain.NewError(domain.CategoryPersistence, 5, "Failed to copy root files into package worktree.", pkg.Path, err)
@@ -366,6 +372,7 @@ func (s *CreateService) Apply(plan domain.CreateDryPlan, options domain.CreateAp
 			Status:     "active",
 			CreatedAt:  newCreatedAt(),
 			BaseBranch: pkg.BaseBranch,
+			Subpaths:   memberSubpaths(pkg.Repo),
 		}
 		if err := s.registry.Upsert(record); err != nil {
 			rollback()
@@ -377,7 +384,7 @@ func (s *CreateService) Apply(plan domain.CreateDryPlan, options domain.CreateAp
 	selected := make([]string, 0, len(plan.Packages))
 	targets := []sdkTarget{{repo: plan.Root.Repo.Name, path: plan.Root.Path, sourceRoot: plan.Root.Repo.RepoRoot, owned: ownedFiles(plan.Root.Repo.RepoRoot, plan.RootFiles)}}
 	for _, pkg := range plan.Packages {
-		selected = append(selected, pkg.Repo.PackageName)
+		selected = append(selected, pkg.Repo.PackageNames()...)
 		targets = append(targets, sdkTarget{repo: pkg.Repo.Name, path: pkg.Path, sourceRoot: pkg.Repo.RepoRoot, owned: ownedFiles(pkg.Repo.RepoRoot, plan.RootFiles)})
 	}
 	sdkPref, basePolicy := s.sdkPref, s.localBasePolicy
@@ -496,13 +503,19 @@ func (s *CreateService) createPlannedWorktree(target domain.PlannedWorktree, opt
 func (s *CreateService) resolveRootRepo(repos []domain.DiscoveredFlutterRepo, selector string, nonInteractive bool) (domain.DiscoveredFlutterRepo, error) {
 	if selector != "" {
 		if repo, ok := findRepoBySelector(repos, selector); ok {
+			if repo.Subpath != "" {
+				return domain.DiscoveredFlutterRepo{}, domain.NewError(domain.CategoryInput, 2, "The root repository needs a pubspec.yaml at its root: "+selector+" is a package of a repository without one.", "Use --root-repo with a repository that has a pubspec.yaml at its root; select "+selector+" as a package (--package "+repo.Selector()+") instead.", nil)
+			}
 			return repo, nil
 		}
-		return domain.DiscoveredFlutterRepo{}, domain.NewError(domain.CategoryInput, 2, "Unknown root repository selector: "+selector+".", "Use --root-repo with a discovered repository name or path.", nil)
+		return domain.DiscoveredFlutterRepo{}, selectorError(repos, selector, "Unknown root repository selector: "+selector+".", "Use --root-repo with a discovered repository name or path.", "--package")
 	}
 
 	choices := make([]string, 0, len(repos))
 	for _, repo := range repos {
+		if repo.Subpath != "" {
+			continue // a root needs its own pubspec.yaml
+		}
 		choices = append(choices, repoLabel(repo))
 	}
 	choice, err := s.prompt.SelectOne("Select root repository", choices, nonInteractive)
@@ -510,7 +523,7 @@ func (s *CreateService) resolveRootRepo(repos []domain.DiscoveredFlutterRepo, se
 		return domain.DiscoveredFlutterRepo{}, err
 	}
 	for _, repo := range repos {
-		if repoLabel(repo) == choice {
+		if repo.Subpath == "" && repoLabel(repo) == choice {
 			return repo, nil
 		}
 	}
@@ -557,7 +570,7 @@ func (s *CreateService) resolvePackageRepos(repos []domain.DiscoveredFlutterRepo
 	for _, selector := range selectors {
 		repo, ok := findRepoBySelector(candidates, selector)
 		if !ok {
-			return nil, domain.NewError(domain.CategoryInput, 2, "Unknown package selector: "+selector+".", "Use --package with discovered repository name or path.", nil)
+			return nil, selectorError(candidates, selector, "Unknown package selector: "+selector+".", "Use --package with discovered repository name or path.", "--package")
 		}
 		selected = append(selected, repo)
 	}
@@ -568,7 +581,7 @@ func dedupRepos(repos []domain.DiscoveredFlutterRepo) []domain.DiscoveredFlutter
 	seen := map[string]struct{}{}
 	out := []domain.DiscoveredFlutterRepo{}
 	for _, repo := range repos {
-		key := filepath.Clean(repo.RepoRoot)
+		key := filepath.Clean(repo.RepoRoot) + "|" + repo.Subpath
 		if _, ok := seen[key]; ok {
 			continue
 		}
@@ -578,17 +591,112 @@ func dedupRepos(repos []domain.DiscoveredFlutterRepo) []domain.DiscoveredFlutter
 	return out
 }
 
+// findRepoBySelector resolves a name, package name or path to a repository.
+//
+// A repository without a pubspec.yaml at its root is only known by the packages
+// below it (entries with a Subpath): "<repo>:<subpath>" picks one, a package name
+// picks the package that has it, and the bare repository name or path picks
+// nothing, because choosing for the user would be a guess.
 func findRepoBySelector(repos []domain.DiscoveredFlutterRepo, selector string) (domain.DiscoveredFlutterRepo, bool) {
 	sel := strings.TrimSpace(selector)
 	for _, repo := range repos {
-		if repo.Name == sel || repo.PackageName == sel || filepath.Clean(repo.RepoRoot) == filepath.Clean(sel) {
+		if repo.Subpath == "" && (repo.Name == sel || repo.PackageName == sel || filepath.Clean(repo.RepoRoot) == filepath.Clean(sel)) {
+			return repo, true
+		}
+	}
+	if base, rawSub := domain.SplitRepoSelector(sel); rawSub != "" {
+		sub, ok := domain.CleanSubpath(rawSub)
+		if !ok {
+			return domain.DiscoveredFlutterRepo{}, false
+		}
+		for _, repo := range repos {
+			if repo.Subpath == sub && repoNamed(repo, base) {
+				return repo, true
+			}
+		}
+		return domain.DiscoveredFlutterRepo{}, false
+	}
+	for _, repo := range repos {
+		if repo.Subpath != "" && repo.PackageName == sel {
 			return repo, true
 		}
 	}
 	return domain.DiscoveredFlutterRepo{}, false
 }
 
+// repoNamed reports whether base (a folder name or a path) names the repository.
+func repoNamed(repo domain.DiscoveredFlutterRepo, base string) bool {
+	return repo.Name == base || filepath.Clean(repo.RepoRoot) == filepath.Clean(base)
+}
+
+// selectorError explains a selector that matched nothing. When it names a
+// repository that has no pubspec.yaml at its root it lists the packages found
+// below it, as the exact "<repo>:<subpath>" selectors to pass.
+func selectorError(repos []domain.DiscoveredFlutterRepo, selector, message, hint, flag string) error {
+	base, rawSub := domain.SplitRepoSelector(selector)
+	var candidates []string
+	for _, repo := range repos {
+		if repo.Subpath != "" && repoNamed(repo, base) {
+			candidates = append(candidates, repo.Selector())
+		}
+	}
+	if len(candidates) == 0 {
+		return domain.NewError(domain.CategoryInput, 2, message, hint, nil)
+	}
+	list := strings.Join(candidates, ", ")
+	if rawSub == "" {
+		return domain.NewError(domain.CategoryInput, 2,
+			"Repository '"+base+"' has no pubspec.yaml at its root, so choose its packages explicitly.",
+			"Pass one or more packages as <repo>:<subpath> with "+flag+" (for example "+flag+" "+candidates[0]+"). Packages found one level below the root: "+list+".", nil)
+	}
+	return domain.NewError(domain.CategoryInput, 2,
+		"Repository '"+base+"' has no package at '"+rawSub+"'.",
+		"Pass one of the packages found one level below its root: "+list+". A package deeper than that is named by its full subpath, and it needs a pubspec.yaml with a name.", nil)
+}
+
+// groupRepoMembers folds the packages of one repository (entries with a Subpath)
+// into a single repository-level entry whose Members list them by subpath, so
+// the repository gets one worktree. Ordinary repositories pass through.
+func groupRepoMembers(entries []domain.DiscoveredFlutterRepo) []domain.DiscoveredFlutterRepo {
+	out := make([]domain.DiscoveredFlutterRepo, 0, len(entries))
+	index := map[string]int{}
+	for _, entry := range entries {
+		if entry.Subpath == "" {
+			out = append(out, entry)
+			continue
+		}
+		key := filepath.Clean(entry.RepoRoot)
+		i, ok := index[key]
+		if !ok {
+			out = append(out, domain.DiscoveredFlutterRepo{Name: entry.Name, RepoRoot: entry.RepoRoot})
+			i = len(out) - 1
+			index[key] = i
+		}
+		out[i].Members = append(out[i].Members, domain.RepoPackage{Name: entry.PackageName, Subpath: entry.Subpath})
+	}
+	for i := range out {
+		domain.SortRepoPackages(out[i].Members)
+	}
+	return out
+}
+
+// memberSubpaths lists the subpaths a registry record remembers; nil for an
+// ordinary repository so its record keeps the shape it always had.
+func memberSubpaths(repo domain.DiscoveredFlutterRepo) []string {
+	if len(repo.Members) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(repo.Members))
+	for _, m := range repo.Members {
+		out = append(out, m.Subpath)
+	}
+	return out
+}
+
 func repoLabel(repo domain.DiscoveredFlutterRepo) string {
+	if repo.Subpath != "" {
+		return fmt.Sprintf("%s [%s] (%s)", repo.Selector(), repo.PackageName, repo.RepoRoot)
+	}
 	return fmt.Sprintf("%s [%s] (%s)", repo.Name, repo.PackageName, repo.RepoRoot)
 }
 
@@ -679,17 +787,56 @@ func withPathRepos(git GitPort, repos []domain.DiscoveredFlutterRepo, selectors 
 		if _, ok := findRepoBySelector(repos, selector); ok {
 			continue
 		}
-		repo, ok, err := git.InspectFlutterRepo(resolvePathSelector(selector))
-		if err != nil || !ok {
+		if repo, ok, err := git.InspectFlutterRepo(resolvePathSelector(selector)); err == nil && ok {
+			out[i] = repo.RepoRoot
+			if _, known := findRepoBySelector(repos, repo.RepoRoot); !known {
+				repos = append(repos, repo)
+				added++
+			}
 			continue
 		}
-		out[i] = repo.RepoRoot
-		if _, known := findRepoBySelector(repos, repo.RepoRoot); !known {
-			repos = append(repos, repo)
-			added++
+		// A path to a repository without a root pubspec.yaml: "<path>:<subpath>"
+		// names one package; the bare path leaves the packages found below it as
+		// candidates so the error can list them.
+		inspector, canInspect := git.(RepoPackagePort)
+		if !canInspect {
+			continue
+		}
+		base, rawSub := domain.SplitRepoSelector(selector)
+		resolved := resolvePathSelector(base)
+		if rawSub != "" {
+			if repo, ok, err := inspector.InspectRepoPackage(resolved, rawSub); err == nil && ok {
+				out[i] = repo.RepoRoot + ":" + repo.Subpath
+				if _, known := findRepoBySelector(repos, out[i]); !known {
+					repos = append(repos, repo)
+					added++
+				}
+				continue
+			}
+		}
+		found, err := inspector.DetectRepoPackages(resolved)
+		if err != nil {
+			continue
+		}
+		for _, repo := range found {
+			if _, known := findRepoBySelector(repos, repo.RepoRoot+":"+repo.Subpath); !known {
+				repos = append(repos, repo)
+				added++
+			}
+		}
+		if len(found) > 0 {
+			out[i] = found[0].RepoRoot + selectorSuffix(rawSub)
 		}
 	}
 	return repos, out, added
+}
+
+// selectorSuffix re-attaches a subpath to a selector rewritten to a repo root.
+func selectorSuffix(rawSub string) string {
+	if rawSub == "" {
+		return ""
+	}
+	return ":" + rawSub
 }
 
 // normalizeAssignmentKeys rewrites the path-selector keys of a per-package map
@@ -702,15 +849,35 @@ func normalizeAssignmentKeys(git GitPort, repos []domain.DiscoveredFlutterRepo, 
 	}
 	out := make(map[string]string, len(values))
 	for key, value := range values {
+		// A base belongs to a repository (one worktree): "hub:pkg_a=main" is
+		// "hub=main".
+		if base, sub := domain.SplitRepoSelector(key); sub != "" {
+			if _, err := os.Stat(resolvePathSelector(key)); err != nil { // a folder whose name has a colon is a path, not a subpath
+				key = base
+			}
+		}
 		if looksLikePath(key) {
 			resolved := resolvePathSelector(key)
 			if repo, ok := findRepoBySelector(repos, resolved); ok {
 				key = repo.RepoRoot
 			} else if repo, ok, err := git.InspectFlutterRepo(resolved); err == nil && ok {
 				key = repo.RepoRoot
+			} else if root, ok := repoRootAt(repos, resolved); ok {
+				key = root
 			}
 		}
 		out[key] = value
 	}
 	return out
+}
+
+// repoRootAt returns the root of the known repository at path, whether it is an
+// ordinary repository or one known only by the packages below its root.
+func repoRootAt(repos []domain.DiscoveredFlutterRepo, path string) (string, bool) {
+	for _, repo := range repos {
+		if filepath.Clean(repo.RepoRoot) == filepath.Clean(path) {
+			return repo.RepoRoot, true
+		}
+	}
+	return "", false
 }

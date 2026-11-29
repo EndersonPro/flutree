@@ -294,3 +294,56 @@ func TestSiblingsAreDetectedFromALocalCloneOfTheHubWithTheSameOriginURL(t *testi
 		t.Errorf("without any source the graph is not assumed empty: %v", err)
 	}
 }
+
+// A repository whose packages live in subfolders is one member of the workspace
+// (one worktree, one branch, one push entry) that holds several packages.
+func TestBuildLinkGraphMapsEveryPackageOfARepositoryWithoutARootPubspec(t *testing.T) {
+	dir := t.TempDir()
+	write := func(rel, body string) {
+		path := filepath.Join(dir, rel)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("root/pubspec.yaml", "name: root\ndependencies:\n  pkg_a:\n    path: ../hub/pkg_a\n  solo:\n    path: ../solo\n")
+	write("hub/pkg_a/pubspec.yaml", "name: pkg_a\ndependencies:\n  pkg_b:\n    path: ../pkg_b\n  solo:\n    path: ../../solo\n")
+	write("hub/pkg_b/pubspec.yaml", "name: pkg_b\n")
+	write("solo/pubspec.yaml", "name: solo\n")
+	members := []linkMember{
+		{role: "root", repoName: "root", pkgName: "root", path: filepath.Join(dir, "root"), pubspec: filepath.Join(dir, "root", "pubspec.yaml")},
+		{role: "package", repoName: "hub", path: filepath.Join(dir, "hub"), members: []domain.RepoPackage{{Name: "pkg_a", Subpath: "pkg_a"}, {Name: "pkg_b", Subpath: "pkg_b"}}},
+		{role: "package", repoName: "solo", pkgName: "solo", path: filepath.Join(dir, "solo"), pubspec: filepath.Join(dir, "solo", "pubspec.yaml")},
+	}
+	g, err := buildLinkGraph(members)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]pkgNode{
+		"pkg_a": {name: "pkg_a", member: 1, sub: "pkg_a"},
+		"pkg_b": {name: "pkg_b", member: 1, sub: "pkg_b"},
+		"solo":  {name: "solo", member: 2},
+	} {
+		if g.nodes[name] != want {
+			t.Errorf("node %s = %+v, want %+v", name, g.nodes[name], want)
+		}
+	}
+	if members[1].label() != "hub" || members[2].label() != "solo" {
+		t.Errorf("labels: %q, %q", members[1].label(), members[2].label())
+	}
+	// The hub's closure lists the packages of other repositories it reaches, not
+	// its own members, and the push order has the hub once, before the root.
+	if got := g.closure(1, -1); len(got) != 1 || got[0].name != "solo" {
+		t.Fatalf("closure of the hub = %+v", got)
+	}
+	deps := map[int]map[int]bool{0: {1: true, 2: true}, 1: {2: true}}
+	order := pushOrder(members, deps, map[int]bool{0: true, 1: true, 2: true})
+	if len(order) != 3 || order[0] != 2 || order[1] != 1 || order[2] != 0 {
+		t.Fatalf("push order = %v", order)
+	}
+	if files := workspacePubspecs(members[1]); len(files) != 0 {
+		t.Fatalf("a repository without a root pubspec.yaml has no root file to unlink: %v", files)
+	}
+}

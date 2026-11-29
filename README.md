@@ -72,6 +72,7 @@ Install and set up flutree (https://github.com/EndersonPro/flutree) for me:
 - **Remote-linked overrides (opt-in)**: `link-remote` / `unlink-remote` write and remove a marked block of git overrides in every `pubspec.yaml` (real branch per repository, origin URL, `path:` for subfolders, transitive and hub dependencies), and `check-unlinked` stops them from being merged.
 - **Team profiles (no files in your repos)**: `profile export` / `profile import` share defaults (packages, base branches, hub, branch template, SDK manager, `link-remote` defaults, stale days) as one versioned file kept outside the product repositories; `create`, `add-repo` and `link-remote` apply the one matching the root's origin URL, and `config show --origin` says where every value comes from.
 - **Multi-repo workspaces**: root and package worktrees grouped in one folder, with an optional VSCode `.code-workspace`.
+- **Packages in subfolders**: a repository with no `pubspec.yaml` at its root but packages one level below it (a hub with `pkg_a/` and `pkg_b/`) is selected one package at a time as `<repo>:<subpath>`. It gets one worktree and one branch, each selected package is a workspace member with its own name, and the overrides that point at it carry its subfolder (see [Packages in subfolders](#packages-in-subfolders)).
 - **SDK setup**: runs `fvm` or `puro` in every new worktree so each one uses the right Flutter SDK.
 - **`--json` everywhere**: machine-readable output and JSON error envelopes for scripts and CI.
 - **Shell completion**: `flutree completion <bash|zsh|fish|powershell>`.
@@ -291,8 +292,8 @@ Detection never makes network calls: a client counts as present when its binary 
 
 | Tool | Use it to |
 |------|-----------|
-| `discover_repos` | Find the Flutter repositories under a folder (start here). |
-| `inspect_repo` | Describe one repository: branches, SDK pin, path dependencies. |
+| `discover_repos` | Find the Flutter repositories under a folder (start here). A repository without a root `pubspec.yaml` is listed once per package found one level below it, with the `selector` (`hub:pkg_a`) to pass in `packages` / `repos`. |
+| `inspect_repo` | Describe one repository: branches, SDK pin, path dependencies (and, for a repository without a root `pubspec.yaml`, its `packages`). |
 | `list_branches` | List local and `origin/*` branches of a repository, to propose base branches. |
 | `plan_create` | Dry-run a workspace: validates everything and returns the plan, changes nothing. |
 | `create_workspace` | Create the workspace after the plan; needs `confirm=true` or the user's confirmation. The result says where it is (`container_path`) and the directory to open the agent from (`agent_dir`, with `agent_dir_reason`); the agent must tell you both. |
@@ -300,7 +301,7 @@ Detection never makes network calls: a client counts as present when its binary 
 | `list_worktrees` | List registered workspaces with their validated status (`show_all`, `global_scope`). |
 | `doctor` | Diagnose the state (registry vs disk, broken/prunable worktrees, missing source clones, merged branches, dirty worktrees, disk size, MCP binary). Read-only; `fix=true` applies the safe repairs after confirmation (`prune_worktrees=true` also prunes git worktree metadata in the known source repositories); `base` forces the base of the merged-branches check. |
 | `create_worktree` | Legacy one-shot create with no confirmation step; prefer `plan_create` + `create_workspace`. |
-| `add_repo` | Attach more repositories to an existing workspace. |
+| `add_repo` | Attach more repositories to an existing workspace. A package of a repository without a root `pubspec.yaml` is attached as `<repo>:<subpath>`: the first one creates the repository's worktree, later ones join it (`added_packages` lists them). |
 | `complete_worktree` | Remove a workspace's worktrees (branches stay unless `delete_merged_branches=true`, which deletes the merged ones with `git branch -d`). Always asks the user first. |
 | `prune` | Report the workspaces that are merged, broken, missing or stale, with size, age and what removal would lose. Read-only; `apply=true` removes the safe ones (plus any named in `select`, or every workspace with `all=true`) after confirmation; `include_unregistered=true` also removes the unregistered folders it lists; `base` forces the base of the merge checks. Branches are never deleted. |
 | `pubget` | Run `pub get` across the packages of a workspace. |
@@ -412,6 +413,8 @@ One ticket that touches the app (`app`) and two package repositories (`core`, an
    flutree create abc-1 --root-repo app --package core --package ui --yes --non-interactive
    ```
 
+   If a package repository keeps its packages in subfolders instead of at its root (a hub with `pkg_a/` and `pkg_b/`), select them one by one: `--package hub:pkg_a --package hub:pkg_b --package-base hub=main`. The hub gets one worktree and one branch, `link-remote` pushes it once and writes one git override per package with `path: <subpath>` ([details](#packages-in-subfolders)).
+
 2. **Develop with path overrides.** `pub get` resolves `core` and `ui` from the worktrees, so changes are visible across repositories at once. `pubspec.yaml` is untouched and `pubspec_overrides.yaml` stays out of git (`.git/info/exclude`).
 
    ```bash
@@ -487,7 +490,8 @@ flutree create <name> [flags]
 | `--base-branch` | string | `main` | Base branch for worktree creation |
 | `--scope` | string | `.` | Directory scope for Flutter repo discovery |
 | `--root-repo` | string |  | Root repository: name, package name or path to a Flutter repo, may be outside `--scope` (required with `--non-interactive`) |
-| `--package` | stringArray |  | Package repository: name, package name or path to a Flutter repo (repeatable) |
+| `--package` | stringArray |  | Package repository: name, package name or path to a Flutter repo, or `<repo>:<subpath>` for a package of a repository with no root `pubspec.yaml` (repeatable) |
+| `--repo` | stringArray |  | Alias of `--package` (repeatable) |
 | `--package-base` | stringArray |  | Override package base branch as `<selector>=<branch>` (repeatable). The default `develop` must exist locally or on origin, otherwise create fails with exit `2` before changing anything |
 | `--no-package` | bool | `false` | Root-only workspace; conflicts with `--package` and `--package-base` |
 | `--workspace` | bool | `true` | Generate a VSCode workspace file (default from config `workspace.generate`) |
@@ -500,6 +504,7 @@ flutree create <name> [flags]
 ```bash
 flutree create feature-login
 flutree create feature-login --scope ~/code --root-repo app --package core --non-interactive --yes
+flutree create feature-login --scope ~/code --root-repo app --package hub:pkg_a --package hub:pkg_b --package-base hub=main --non-interactive --yes
 ```
 
 When it succeeds, `create` prints where the workspace is (`Location`) and `Open your agent from`: the workspace folder when it has packages (so the agent sees `root/` and `packages/`), the root worktree when it is root-only. `--json` adds `container_path`, `agent_dir` and `agent_dir_reason` (`next_step` is unchanged); `add-repo` reports the same fields.
@@ -516,7 +521,7 @@ flutree add-repo <workspace> [flags]
 
 | Flag | Type | Default | Description |
 |------|------|---------|-------------|
-| `--repo` | stringArray |  | Repository to attach: name, package name or path to a Flutter repo, may be outside `--scope` (repeatable). Skips the wizard |
+| `--repo` | stringArray |  | Repository to attach: name, package name or path to a Flutter repo, may be outside `--scope`, or `<repo>:<subpath>` for a package of a repository with no root `pubspec.yaml` (repeatable). Skips the wizard |
 | `--scope` | string | `.` | Directory scope for Flutter repo discovery |
 | `--sync-policy` | string | `auto` | Sync behavior before create: `auto`, `always` or `never` |
 | `--package-base` | stringArray |  | Override package base branch as `<selector>=<branch>` (repeatable) |
@@ -528,7 +533,23 @@ flutree add-repo <workspace> [flags]
 ```bash
 flutree add-repo feature-login
 flutree add-repo feature-login --repo core --sync-policy never --non-interactive
+flutree add-repo feature-login --repo hub:pkg_a --repo hub:pkg_b --package-base hub=main --non-interactive
 ```
+
+### Packages in subfolders
+
+Some repositories have no `pubspec.yaml` at their root: their packages live one level below it (a "hub" with `pkg_a/` and `pkg_b/`). flutree detects those packages and selects them one at a time as `<repo>:<subpath>`:
+
+```bash
+flutree create abc-1 --scope ~/code --root-repo app --package hub:pkg_a --package hub:pkg_b --package-base hub=main --yes --non-interactive
+flutree add-repo abc-1 --scope ~/code --repo hub:pkg_c --non-interactive      # joins the same hub worktree
+```
+
+- **Selection never guesses.** In a terminal the wizards list every package as its own row (`hub:pkg_a`). With `--non-interactive`, `--json` or MCP, the bare repository name (`--package hub`) is an `input` error (exit `2`) that lists the candidates (`hub:pkg_a`, `hub:pkg_b`); discovery lists them too (`discover_repos`, `inspect_repo`). A root repository needs its own `pubspec.yaml`; the subpath form is for packages. `<repo>` is a name or a path, the subpath is relative to the repository root and may be deeper than one level when you name it yourself.
+- **One worktree, one branch.** The repository gets one worktree (`packages/hub`) on one branch, whatever the number of selected packages, and one base branch (`--package-base hub=main`, not `hub:pkg_a=main`).
+- **Each package is a workspace member.** The root's `pubspec_overrides.yaml` points every member at its own subfolder (`pkg_a: path: ../../packages/hub/pkg_a`), a member that needs overrides gets its own `pubspec_overrides.yaml` next to its own `pubspec.yaml` (git-excluded as `/pkg_a/pubspec_overrides.yaml`), `pubget` runs in each member's folder and `status` lists them under `members`.
+- **`link-remote`** treats the repository as one member: one branch, one push step, one git override per package with `path: <subpath>` in the root, and a managed block in the `pubspec.yaml` of each member that needs one. `unlink-remote` and `check-unlinked` handle every one of those files.
+- **Registry.** The record of such a repository gains an optional `subpaths` list; records of ordinary repositories and records written by older versions are unchanged and keep working.
 
 ### config
 

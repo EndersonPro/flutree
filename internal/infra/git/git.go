@@ -544,11 +544,15 @@ func (g *Gateway) DiscoverFlutterRepos(scope string) ([]domain.DiscoveredFlutter
 	for _, root := range keys {
 		if repo, ok := flutterRepoAt(root); ok {
 			repos = append(repos, repo)
+			continue
 		}
+		// No pubspec.yaml at the root: list the packages one level below it, each
+		// selected as <repo>:<subpath>.
+		repos = append(repos, packagesBelow(root)...)
 	}
 
 	if len(repos) == 0 {
-		return nil, domain.NewError(domain.CategoryPrecondition, 3, "No Flutter repositories were discovered in execution scope.", "A repository is considered Flutter when it has pubspec.yaml at repo root.", nil)
+		return nil, domain.NewError(domain.CategoryPrecondition, 3, "No Flutter repositories were discovered in execution scope.", "A repository is considered Flutter when it has pubspec.yaml at repo root, or, when it has none, packages exactly one level below it (select them as <repo>:<subpath>).", nil)
 	}
 
 	return repos, nil
@@ -562,6 +566,69 @@ func flutterRepoAt(root string) (domain.DiscoveredFlutterRepo, bool) {
 		return domain.DiscoveredFlutterRepo{}, false
 	}
 	return domain.DiscoveredFlutterRepo{Name: filepath.Base(root), RepoRoot: root, PackageName: pkgName}, true
+}
+
+// packagesBelow lists the packages exactly one level below root: the folders
+// with a pubspec.yaml that has a name. It returns nothing when root has its own
+// pubspec.yaml (an ordinary repository) or none of its subfolders is a package.
+// Hidden folders and generated or third-party trees are not searched.
+func packagesBelow(root string) []domain.DiscoveredFlutterRepo {
+	if _, err := os.Stat(filepath.Join(root, "pubspec.yaml")); err == nil {
+		return nil
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return nil
+	}
+	var out []domain.DiscoveredFlutterRepo
+	for _, entry := range entries {
+		name := entry.Name()
+		if !entry.IsDir() || strings.HasPrefix(name, ".") || skippedPackageDirs[name] {
+			continue
+		}
+		if pkgName, ok := readPubspecName(filepath.Join(root, name, "pubspec.yaml")); ok {
+			out = append(out, domain.DiscoveredFlutterRepo{Name: filepath.Base(root), RepoRoot: root, PackageName: pkgName, Subpath: name})
+		}
+	}
+	return out
+}
+
+// skippedPackageDirs are never taken for a package when detecting the packages
+// of a repository: they hold generated or third-party code.
+var skippedPackageDirs = map[string]bool{"build": true, "node_modules": true, "Pods": true, "vendor": true}
+
+// DetectRepoPackages lists the packages exactly one level below the root of a
+// repository that has no pubspec.yaml there. An ordinary repository, or a folder
+// that is not a git repository, has none.
+func (g *Gateway) DetectRepoPackages(repoRoot string) ([]domain.DiscoveredFlutterRepo, error) {
+	root := domain.NormalizePath(repoRoot)
+	if root == "" {
+		return nil, nil
+	}
+	if _, err := os.Stat(filepath.Join(root, ".git")); err != nil {
+		return nil, nil
+	}
+	return packagesBelow(root), nil
+}
+
+// InspectRepoPackage reports whether <repoRoot>/<subpath> is a package of the
+// git repository at repoRoot: a folder with a pubspec.yaml that has a name. The
+// subpath is relative to the repository root and may be nested deeper than one
+// level when the user names it.
+func (g *Gateway) InspectRepoPackage(repoRoot, subpath string) (domain.DiscoveredFlutterRepo, bool, error) {
+	root := domain.NormalizePath(repoRoot)
+	sub, ok := domain.CleanSubpath(subpath)
+	if root == "" || !ok {
+		return domain.DiscoveredFlutterRepo{}, false, nil
+	}
+	if _, err := os.Stat(filepath.Join(root, ".git")); err != nil {
+		return domain.DiscoveredFlutterRepo{}, false, nil
+	}
+	name, found := readPubspecName(filepath.Join(root, filepath.FromSlash(sub), "pubspec.yaml"))
+	if !found {
+		return domain.DiscoveredFlutterRepo{}, false, nil
+	}
+	return domain.DiscoveredFlutterRepo{Name: filepath.Base(root), RepoRoot: root, PackageName: name, Subpath: sub}, true, nil
 }
 
 // InspectFlutterRepo reports whether path itself is a Flutter repository: a

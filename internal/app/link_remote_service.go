@@ -115,7 +115,19 @@ func (s *LinkRemoteService) loadMembers(name string, remote bool) (string, []lin
 		}
 		m := linkMember{rec: rec, role: role, repoName: filepath.Base(rec.RepoRoot), path: rec.Path,
 			pubspec: filepath.Join(rec.Path, "pubspec.yaml"), base: strings.TrimSpace(rec.BaseBranch)}
-		if m.pkgName, err = readPubspecName(rec.Path); err != nil {
+		if len(rec.Subpaths) > 0 && role == "package" {
+			// A repository whose packages live in subfolders: its members, each
+			// with its own name, instead of a package at the root.
+			for _, sub := range rec.Subpaths {
+				name, err := readPubspecName(filepath.Join(rec.Path, filepath.FromSlash(sub)))
+				if err != nil {
+					return "", nil, err
+				}
+				m.members = append(m.members, domain.RepoPackage{Name: name, Subpath: sub})
+			}
+			domain.SortRepoPackages(m.members)
+			m.pubspec = ""
+		} else if m.pkgName, err = readPubspecName(rec.Path); err != nil {
 			return "", nil, err
 		}
 		if remote {
@@ -212,7 +224,10 @@ func (s *LinkRemoteService) Run(input domain.LinkRemoteInput) (domain.LinkRemote
 		if hub, err = graph.hubMember(input.Hub); err != nil {
 			return result, err
 		}
-		result.Hub = members[hub].pkgName
+		result.Hub = members[hub].label()
+		if name := strings.TrimSpace(input.Hub); name != "" {
+			result.Hub = name
+		}
 	}
 
 	plans, err := s.planLinks(ws, graph, hub, mode, rootRule)
@@ -504,6 +519,9 @@ func (s *LinkRemoteService) planLinks(ws string, graph *linkGraph, hub int, mode
 	resolver := &siblingResolver{graph: graph, hub: hub, registry: s.registry, git: s.git, cache: pubCacheDir()}
 	var requests []siblingRequest
 	for i, m := range graph.members {
+		if len(m.members) > 0 {
+			continue // its packages are the nested requests below
+		}
 		requests = append(requests, siblingRequest{member: i, name: m.pkgName, pubspec: m.pubspec})
 	}
 	var nested []pkgNode
@@ -700,6 +718,8 @@ func (s *LinkRemoteService) regenerate(members []linkMember, extras map[int]over
 	for _, m := range members[1:] {
 		packages = append(packages, plannedWorktree(m))
 	}
+	// Packages in subfolders of one repository are packages of their own.
+	views := memberViews(packages)
 	var written []string
 	for i, m := range members {
 		path := filepath.Join(m.path, overrideFileName)
@@ -715,10 +735,18 @@ func (s *LinkRemoteService) regenerate(members []linkMember, extras map[int]over
 			written = append(written, path)
 			continue
 		}
+		if len(m.members) > 0 {
+			files, err := s.regenerateMembers(m, views, extras[i], forget[i])
+			if err != nil {
+				return written, err
+			}
+			written = append(written, files...)
+			continue
+		}
 		if packageUsesPubWorkspace(m.path) {
 			continue
 		}
-		reachable, err := packageGraphMembers(plannedWorktree(m), packages, false)
+		reachable, err := packageGraphMembers(plannedWorktree(m), views, false)
 		if err != nil {
 			return written, fmt.Errorf("%s: %w", m.repoName, err)
 		}
@@ -743,9 +771,67 @@ func (s *LinkRemoteService) regenerate(members []linkMember, extras map[int]over
 
 func plannedWorktree(m linkMember) domain.PlannedWorktree {
 	return domain.PlannedWorktree{
-		Repo: domain.DiscoveredFlutterRepo{Name: m.repoName, RepoRoot: m.rec.RepoRoot, PackageName: m.pkgName},
+		Repo: domain.DiscoveredFlutterRepo{Name: m.repoName, RepoRoot: m.rec.RepoRoot, PackageName: m.pkgName, Members: m.members},
 		Role: m.role, Path: m.path, Branch: m.rec.Branch, BaseBranch: m.base,
 	}
+}
+
+// regenerateMembers rewrites the pubspec_overrides.yaml of every package a
+// repository holds in a subfolder: each is a package of its own with its own
+// file next to its pubspec.yaml. extra is expressed from the repository's
+// worktree and is rebased to each package folder.
+func (s *LinkRemoteService) regenerateMembers(m linkMember, views []domain.PlannedWorktree, extra overrideSet, forget []string) ([]string, error) {
+	var written []string
+	for _, view := range memberViews([]domain.PlannedWorktree{plannedWorktree(m)}) {
+		path := filepath.Join(view.Path, overrideFileName)
+		if len(forget) > 0 {
+			if err := forgetOverrides(path, forget); err != nil {
+				return written, err
+			}
+		}
+		if packageUsesPubWorkspace(view.Path) {
+			continue
+		}
+		reachable, err := packageGraphMembers(view, views, false)
+		if err != nil {
+			return written, fmt.Errorf("%s: %w", view.Repo.Name, err)
+		}
+		content, entries, err := renderOverrides(overrideTarget{worktree: view.Path, source: view.Repo.RepoRoot, overridePath: path,
+			packages: reachable, self: view.Repo.PackageName, extra: rebaseSwaps(extra, m.path, view.Path)})
+		if err != nil {
+			return written, fmt.Errorf("%s: %w", view.Repo.Name, err)
+		}
+		if entries == 0 {
+			continue
+		}
+		if err := writeIfChanged(path, content); err != nil {
+			return written, err
+		}
+		if err := s.git.EnsureLocalExclude(view.Path, overrideExcludeFor(view)); err != nil {
+			return written, err
+		}
+		written = append(written, path)
+	}
+	return written, nil
+}
+
+// rebaseSwaps returns a copy of swaps, whose relative paths are written from
+// fromDir, as seen from toDir.
+func rebaseSwaps(swaps overrideSet, fromDir, toDir string) overrideSet {
+	out := overrideSet{}
+	for name, spec := range swaps {
+		rel, ok := pathSpec(spec)
+		if !ok || filepath.IsAbs(rel) {
+			out[name] = spec
+			continue
+		}
+		target := filepath.Join(fromDir, filepath.FromSlash(rel))
+		if back, err := filepath.Rel(toDir, target); err == nil {
+			target = back
+		}
+		out[name] = pathOverrideNode(filepath.ToSlash(target))
+	}
+	return out
 }
 
 // forgetOverrides drops names from an existing pubspec_overrides.yaml so the
@@ -851,8 +937,10 @@ func (s *LinkRemoteService) Unlink(input domain.UnlinkRemoteInput) (domain.Unlin
 	result.Unlinked = len(changes) > 0
 
 	registered := map[string]bool{}
-	for _, m := range members {
-		registered[m.pkgName] = true
+	for i, m := range members {
+		for _, node := range m.packageNodes(i) {
+			registered[node.name] = true
+		}
 	}
 	forget := map[int][]string{}
 	for i, names := range removed {
@@ -971,6 +1059,9 @@ func linkedPubspecs(ws string, worktrees ...string) []string {
 // workspacePubspecs lists the pubspec.yaml files unlink-remote looks at in a
 // repository: its own, then the nested packages' that hold a managed block.
 func workspacePubspecs(m linkMember) []string {
+	if m.pubspec == "" {
+		return nestedLinkedPubspecs(m.path) // no pubspec.yaml at the repository root
+	}
 	return append([]string{m.pubspec}, nestedLinkedPubspecs(m.path)...)
 }
 

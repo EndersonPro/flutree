@@ -97,7 +97,10 @@ func newAddRepoWizardModel(input AddRepoWizardInput, repos []domain.DiscoveredFl
 		if orderedRepos[i].Name != orderedRepos[j].Name {
 			return orderedRepos[i].Name < orderedRepos[j].Name
 		}
-		return orderedRepos[i].RepoRoot < orderedRepos[j].RepoRoot
+		if orderedRepos[i].RepoRoot != orderedRepos[j].RepoRoot {
+			return orderedRepos[i].RepoRoot < orderedRepos[j].RepoRoot
+		}
+		return orderedRepos[i].Subpath < orderedRepos[j].Subpath
 	})
 
 	selected := map[int]bool{}
@@ -256,6 +259,10 @@ func (m addRepoWizardModel) updateRepoOptions(msg tea.KeyMsg) (tea.Model, tea.Cm
 			option.BaseBranch = value
 			m.repoOptions[repo.RepoRoot] = option
 			m.repoIndex++
+			// The packages of one repository share its worktree, branch and base.
+			for m.repoIndex < len(m.selectedRepos) && m.selectedRepos[m.repoIndex].RepoRoot == repo.RepoRoot {
+				m.repoIndex++
+			}
 			m.optionField = 0
 			if m.repoIndex >= len(m.selectedRepos) {
 				m.done = true
@@ -348,7 +355,7 @@ func (m addRepoWizardModel) selectReposView() string {
 		if m.selected[i] {
 			marker = "◉"
 		}
-		b.WriteString(fmt.Sprintf("%s %s %s [%s] (%s)\n", cursor, marker, repo.Name, repo.PackageName, repo.RepoRoot))
+		b.WriteString(fmt.Sprintf("%s %s %s [%s] (%s)\n", cursor, marker, repo.Selector(), repo.PackageName, repo.RepoRoot))
 	}
 	b.WriteString("\n")
 	b.WriteString(wizardHintStyle.Render("Arrow keys or j/k to move • Space to toggle • Enter to continue • Esc to cancel"))
@@ -467,7 +474,7 @@ func (m addRepoWizardModel) selectedReposFromMap() []domain.DiscoveredFlutterRep
 		if !m.selected[i] {
 			continue
 		}
-		key := domain.NormalizePath(repo.RepoRoot)
+		key := repoKey(repo)
 		if _, exists := seenRoots[key]; exists {
 			continue
 		}
@@ -478,7 +485,10 @@ func (m addRepoWizardModel) selectedReposFromMap() []domain.DiscoveredFlutterRep
 		if selected[i].Name != selected[j].Name {
 			return selected[i].Name < selected[j].Name
 		}
-		return selected[i].RepoRoot < selected[j].RepoRoot
+		if selected[i].RepoRoot != selected[j].RepoRoot {
+			return selected[i].RepoRoot < selected[j].RepoRoot
+		}
+		return selected[i].Subpath < selected[j].Subpath
 	})
 	return selected
 }
@@ -487,7 +497,7 @@ func (m addRepoWizardModel) reviewRows() [][]string {
 	rows := make([][]string, 0, len(m.selectedRepos))
 	for _, repo := range m.selectedRepos {
 		rows = append(rows, []string{
-			repo.Name,
+			repo.Selector(),
 			repo.PackageName,
 		})
 	}
@@ -508,7 +518,11 @@ func (m addRepoWizardModel) result() AddRepoWizardResult {
 	sourceMap := map[string]string{}
 	baseMap := map[string]string{}
 	for _, repo := range repos {
-		selectors = append(selectors, repo.RepoRoot)
+		selector := repo.RepoRoot
+		if repo.Subpath != "" {
+			selector += ":" + repo.Subpath // a package of a repository without a root pubspec.yaml
+		}
+		selectors = append(selectors, selector)
 		option := m.repoOptions[repo.RepoRoot]
 		sourceMap[repo.RepoRoot] = normalizeWizardBranch(option.SourceBranch, m.rootBranch)
 		baseMap[repo.RepoRoot] = normalizeWizardBranch(option.BaseBranch, "main")

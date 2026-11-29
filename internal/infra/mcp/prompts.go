@@ -75,7 +75,7 @@ func createWorkspaceFlowPrompt(_ context.Context, req mcplib.GetPromptRequest) (
 3. Ask the user. One question at a time, offering real choices:
    - the workspace name (if not decided);
    - which repository is the root (if not decided);
-   - which repositories are packages (offer path_dependencies matches first; none is valid);
+   - which repositories are packages (offer path_dependencies matches first; none is valid). A repository that has no pubspec.yaml at its root but packages one level below it is listed by discover_repos once per package with a selector like hub:pkg_a: offer those and pass the exact selectors (it gets one worktree; one package_base per repository, for example {"hub": "main"});
    - the base branch of the root and of EVERY package. Call list_branches(repo_path=<repo_root>) for each repo and offer those branches.
    If a tool or the client asks the user directly, that is the same question: do not repeat it.
 4. Plan. Call plan_create(name=%q, root_repo=%q, base_branch=<root base>, packages=[...], package_base={"<package folder>": "<base branch>"}, scope=<folder>). It changes nothing. It returns worktree paths, branches, the full pubspec_overrides.yaml and the workspace file.
@@ -96,7 +96,7 @@ func addPackageFlowPrompt(_ context.Context, req mcplib.GetPromptRequest) (*mcpl
 
 1. Inspect the workspace. Call workspace_status(name=%[1]q) (or read flutree://workspace/%[1]s): note its branch, its current packages and any dirty worktree. If it is unknown, call list_worktrees(global_scope=true) and ask the user which workspace they mean.
 2. Discover. Call get_config(key="scope.root"), then discover_repos(scope=<that folder or the one the user names>). Do not offer repositories that are already in the workspace.
-3. Ask the user which repositories to add. Call inspect_repo on candidates; the root's path_dependencies hint at what is missing.
+3. Ask the user which repositories to add. Call inspect_repo on candidates; the root's path_dependencies hint at what is missing. A repository without a pubspec.yaml at its root is attached one package at a time with its selector (hub:pkg_a); another package of an already attached one joins the same worktree.
 4. Ask the user the base branch of EACH repository to add. Call list_branches(repo_path=<repo_root>) for each and offer those branches.
 5. Summarize what will happen (new worktrees on the workspace branch, pubspec_overrides.yaml regenerated) and wait for an explicit yes: add_repo has no dry run.
 6. Add. Call add_repo(workspace_name=%[1]q, repos=[<selectors>], scope=<folder>, package_base={"<repo folder>": "<base branch>"}).
