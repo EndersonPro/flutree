@@ -296,7 +296,7 @@ Detection never makes network calls: a client counts as present when its binary 
 | `inspect_repo` | Describe one repository: branches, SDK pin, path dependencies (and, for a repository without a root `pubspec.yaml`, its `packages`). |
 | `list_branches` | List local and `origin/*` branches of a repository, to propose base branches. |
 | `plan_create` | Dry-run a workspace: validates everything and returns the plan, changes nothing. |
-| `create_workspace` | Create the workspace after the plan; needs `confirm=true` or the user's confirmation. The result says where it is (`container_path`) and the directory to open the agent from (`agent_dir`, with `agent_dir_reason`); the agent must tell you both. |
+| `create_workspace` | Create the workspace after the plan; needs `confirm=true` or the user's confirmation. `from_existing=true` (also on `plan_create`) joins or restores a ticket whose branches already exist, and reports `branch_plan` per repository. The result says where it is (`container_path`) and the directory to open the agent from (`agent_dir`, with `agent_dir_reason`); the agent must tell you both. |
 | `workspace_status` | Read one workspace: validated status, branches, dirty state, ahead/behind (against `origin/<base>` when it exists), overrides. |
 | `list_worktrees` | List registered workspaces with their validated status (`show_all`, `global_scope`). |
 | `doctor` | Diagnose the state (registry vs disk, broken/prunable worktrees, missing source clones, merged branches, dirty worktrees, disk size, MCP binary). Read-only; `fix=true` applies the safe repairs after confirmation (`prune_worktrees=true` also prunes git worktree metadata in the known source repositories); `base` forces the base of the merged-branches check. |
@@ -415,6 +415,12 @@ One ticket that touches the app (`app`) and two package repositories (`core`, an
 
    If a package repository keeps its packages in subfolders instead of at its root (a hub with `pkg_a/` and `pkg_b/`), select them one by one: `--package hub:pkg_a --package hub:pkg_b --package-base hub=main`. The hub gets one worktree and one branch, `link-remote` pushes it once and writes one git override per package with `path: <subpath>` ([details](#packages-in-subfolders)).
 
+   To join or restore a ticket whose branches already exist (a teammate pushed them, or you completed the workspace earlier), add `--from-existing` (MCP: `from_existing=true`): each repository uses the branch it already has, with its real name, tracks `origin`, and gets a new branch only when it has none. The plan shows `source` and ahead/behind per repository, a branch that diverged from `origin` refuses the create before anything is made, and no local commit is lost.
+
+   ```bash
+   flutree create abc-1 --root-repo app --package core --package ui --package-base core=main --package-base ui=main --from-existing
+   ```
+
 2. **Develop with path overrides.** `pub get` resolves `core` and `ui` from the worktrees, so changes are visible across repositories at once. `pubspec.yaml` is untouched and `pubspec_overrides.yaml` stays out of git (`.git/info/exclude`).
 
    ```bash
@@ -498,6 +504,8 @@ flutree create <name> [flags]
 | `--no-workspace` | bool | `false` | Disable VSCode workspace generation |
 | `--copy-root-file` | stringArray |  | Extra root file or pattern to copy (repeatable). `.env` and `.env.*` are copied by default |
 | `--reuse-existing-branch` | bool | `false` | Allow non-interactive reuse of an existing branch |
+| `--from-existing` | bool | `false` | Join or restore a ticket whose branches already exist: use each repository's existing local or origin branch (real name, case-insensitive), create it only when missing, track `origin`, refuse a diverged branch. `--json` adds `branch_plan`, `linked`, `linked_files`, `linked_as` |
+| `--offline` | bool | `false` | With `--from-existing`: read local refs instead of asking `origin` (warns they may be stale) |
 | `--non-interactive` | bool | `false` | Disable prompts |
 | `--yes` | bool | `false` | Auto-acknowledge the dry plan in non-interactive mode |
 

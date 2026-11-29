@@ -133,12 +133,14 @@ func createToolOptions() []mcplib.ToolOption {
 		mcplib.WithString("branch", mcplib.Description("Name of the new branch created in every worktree. Defaults to the project config's branch_template, else feature/<name>.")),
 		mcplib.WithBoolean("generate_workspace", mcplib.Description("Write a VSCode <name>.code-workspace file. Defaults to the workspace.generate config (true unless changed).")),
 		mcplib.WithArray("copy_root_files", mcplib.Description("Extra file patterns to copy from each source repo into its worktree. .env and .env.* are always copied. Overrides the project config's copy_root_files; pass [] to copy only the always-copied patterns even when the project config lists more. Omit it to use the project config."), mcplib.WithStringItems()),
+		mcplib.WithBoolean("from_existing", mcplib.Description("Join or restore a ticket whose branches already exist (pushed by a teammate, or kept after complete) instead of creating new ones. Use it when the user says the branch/ticket already exists, or when branch_plan of a plain plan shows branches that exist. Per repository it uses the branch that exists, matched case-insensitively with its REAL name (reported in branch_plan[].branch, requested_branch when it differs), locally or on origin, and creates it from base_branch/package_base only when neither has it; it never creates a branch that exists. Origin branches are fetched (fetch only; nothing is reset, rebased or forced) and tracked (upstream set); a local branch behind origin is fast-forwarded; a local branch with commits of its own is kept as it is. A local branch that DIVERGED from origin refuses the whole plan with a precondition error and details {repo, branch, ahead, behind}: show it to the user, never work around it. Two names that differ only by case in one repository are an error too. Needs the network (origin is asked); an unreachable origin is a typed fetch error (category git, message 'fetch failed'), never a guess from stale refs. Default false. Adds branch_plan[{repo, branch, requested_branch?, source: local|origin|both|new, ahead, behind, diverged, upstream?}] to the plan and to the created result; show it to the user and say which repositories join an existing branch and which get a new one before they approve.")),
+		mcplib.WithBoolean("offline", mcplib.Description("Only with from_existing=true: read the local refs (including origin/* as last fetched) instead of asking origin, so no network is used. The result then carries a warning that the refs may be stale; tell the user. Default false. Passing it without from_existing is an input error.")),
 	}
 }
 
 func buildPlanCreateTool() mcplib.Tool {
 	opts := append([]mcplib.ToolOption{
-		mcplib.WithDescription("Dry-run a workspace creation. Use it AFTER asking the user for the name, root repo, packages and base branches, and BEFORE create_workspace. It validates everything (selectors, that every base branch exists, that the target folder is free) and returns the exact plan without creating any directory, branch or registry entry: root and package worktree paths, branches and base branches, the full pubspec_overrides.yaml content of the root and of each package worktree that needs one (package_overrides), and the workspace file. Show the plan to the user and wait for an explicit yes. A repository with no pubspec.yaml at its root (packages in subfolders) is selected per package as \"<repo>:<subpath>\" (discover_repos gives the selectors) and appears ONCE in packages[] with its members[] ({name, subpath}). If the root repository has a project section in the user's local flutree config (set with `flutree config set --project <root> <key> <value>`: packages, base_branch, package_base.<selector>, branch_template, copy_root_files, sdk.manager, sync.update_local_base) it fills every value you did not pass; explicit arguments win, and the project section wins over the global config. Returns {name, container_path, agent_dir (the directory the agent should be opened from once the workspace exists), root, packages[], override_path, override_content, package_overrides[], workspace_file, workspace_folders, copy_root_files, config_file, config_sources{setting: flag|project|global|default}} (the last two only when the root has a project section)."),
+		mcplib.WithDescription("Dry-run a workspace creation. Use it AFTER asking the user for the name, root repo, packages and base branches, and BEFORE create_workspace. It validates everything (selectors, that every base branch exists, that the target folder is free) and returns the exact plan without creating any directory, branch or registry entry: root and package worktree paths, branches and base branches, the full pubspec_overrides.yaml content of the root and of each package worktree that needs one (package_overrides), and the workspace file. With from_existing=true it also asks origin (fetch only) about each repository's branch and returns branch_plan[{repo, branch, requested_branch?, source: local|origin|both|new, ahead, behind, diverged, upstream?}], refusing a diverged branch (precondition error, details {repo, branch, ahead, behind}) before anything is created; use it to join or restore a ticket whose branches already exist. Show the plan to the user and wait for an explicit yes. A repository with no pubspec.yaml at its root (packages in subfolders) is selected per package as \"<repo>:<subpath>\" (discover_repos gives the selectors) and appears ONCE in packages[] with its members[] ({name, subpath}). If the root repository has a project section in the user's local flutree config (set with `flutree config set --project <root> <key> <value>`: packages, base_branch, package_base.<selector>, branch_template, copy_root_files, sdk.manager, sync.update_local_base) it fills every value you did not pass; explicit arguments win, and the project section wins over the global config. Returns {name, container_path, agent_dir (the directory the agent should be opened from once the workspace exists), root, packages[], override_path, override_content, package_overrides[], workspace_file, workspace_folders, copy_root_files, config_file, config_sources{setting: flag|project|global|default}} (the last two only when the root has a project section)."),
 		mcplib.WithReadOnlyHintAnnotation(true), mcplib.WithDestructiveHintAnnotation(false),
 	}, createToolOptions()...)
 	return mcplib.NewTool("plan_create", opts...)
@@ -146,7 +148,7 @@ func buildPlanCreateTool() mcplib.Tool {
 
 func buildCreateWorkspaceTool() mcplib.Tool {
 	opts := append([]mcplib.ToolOption{
-		mcplib.WithDescription("Create a workspace: git worktrees for the root and every package on a new branch, the generated pubspec_overrides.yaml (git-excluded), the registry entry, the optional .code-workspace file and fvm/puro SDK setup. Takes the same arguments as plan_create plus confirm. It creates NOTHING unless confirm=true: without it the result is {created:false, status:\"confirmation_required\", plan} so you can show the plan. Set confirm=true only after the user explicitly approved that plan. Preferred over the legacy create_worktree. On success returns {created:true, status:\"created\", result:{record, selected_packages, workspace_path, container_path, agent_dir, agent_dir_reason, sdk_setup[], next_step}, plan}; selected_packages lists the name of every package, the members of a repository with packages in subfolders included; then call workspace_status and pubget. AFTER creating, tell the user where the workspace is (container_path) and the exact directory to open the coding agent from (agent_dir: the workspace folder when it has packages, the root worktree when it is root-only); never make them guess. If creation fails midway flutree rolls back what it made."),
+		mcplib.WithDescription("Create a workspace: git worktrees for the root and every package on a new branch, the generated pubspec_overrides.yaml (git-excluded), the registry entry, the optional .code-workspace file and fvm/puro SDK setup. Takes the same arguments as plan_create plus confirm. It creates NOTHING unless confirm=true: without it the result is {created:false, status:\"confirmation_required\", plan} so you can show the plan. Set confirm=true only after the user explicitly approved that plan. Preferred over the legacy create_worktree. On success returns {created:true, status:\"created\", result:{record, selected_packages, workspace_path, container_path, agent_dir, agent_dir_reason, sdk_setup[], next_step, and with from_existing: branch_plan[], warnings[], linked, linked_files[{file, workspace, line}], linked_as}, plan}; with from_existing=true the plan's branch_plan shows, per repository, whether its branch exists (source local|origin|both|new): show it to the user before they approve, and after creating tell them when linked=true (a flutree managed block came with the pushed pubspec files; linked_as names the original workspace when it differs: nothing was changed, do not run link-remote again unless they ask). selected_packages lists the name of every package, the members of a repository with packages in subfolders included; then call workspace_status and pubget. AFTER creating, tell the user where the workspace is (container_path) and the exact directory to open the coding agent from (agent_dir: the workspace folder when it has packages, the root worktree when it is root-only); never make them guess. If creation fails midway flutree rolls back what it made."),
 		mcplib.WithDestructiveHintAnnotation(false),
 	}, createToolOptions()...)
 	opts = append(opts,
@@ -182,6 +184,10 @@ type planView struct {
 	// Profile names the team profile applied to the plan (omitted without one).
 	// Tell the user which profile decided the values marked profile:<name>.
 	Profile string `json:"profile,omitempty"`
+	// FromExisting plans carry the per-repository branch decision (see
+	// domain.BranchPlanEntry) and the warnings (for example offline refs).
+	BranchPlan []domain.BranchPlanEntry `json:"branch_plan,omitempty"`
+	Warnings   []string                 `json:"warnings,omitempty"`
 }
 
 type plannedView struct {
@@ -227,6 +233,8 @@ func toPlanView(plan domain.CreateDryPlan) planView {
 		ConfigFile:       plan.ConfigFile,
 		ConfigSources:    plan.ConfigSources,
 		Profile:          plan.Profile,
+		BranchPlan:       plan.BranchPlan,
+		Warnings:         plan.Warnings,
 	}
 	for _, pkg := range plan.Packages {
 		view.Packages = append(view.Packages, toPlannedView(pkg))
@@ -282,6 +290,11 @@ func buildCreateInput(svc MCPServices, req mcplib.CallToolRequest) (domain.Creat
 			"root_repo and packages are names, so a folder to search is needed. Pass scope, or use paths for every repository, or set scope.root with set_config.")
 	}
 
+	fromExisting, offline := req.GetBool("from_existing", false), req.GetBool("offline", false)
+	if offline && !fromExisting {
+		return domain.CreateInput{}, inputError("Argument offline requires from_existing=true.", "Set from_existing=true, or drop offline.")
+	}
+
 	generate := true
 	if _, given := req.GetArguments()["generate_workspace"]; given {
 		generate = req.GetBool("generate_workspace", true)
@@ -307,6 +320,8 @@ func buildCreateInput(svc MCPServices, req mcplib.CallToolRequest) (domain.Creat
 		NonInteractive:    true,
 		// An agent must ask the user for a missing base, never default it.
 		RequirePackageBase: true,
+		FromExisting:       fromExisting,
+		Offline:            offline,
 	}, nil
 }
 
@@ -390,9 +405,27 @@ func makePlanCreateHandler(svc MCPServices) toolHandler {
 func describePlanForUser(v planView) string {
 	var b strings.Builder
 	b.WriteString("Create workspace '" + v.Name + "' in " + v.ContainerPath + "?\n")
-	b.WriteString("- root: " + v.Root.Path + " (new branch " + v.Root.Branch + " from " + v.Root.BaseBranch + ")\n")
+	sources := map[string]string{}
+	for _, e := range v.BranchPlan {
+		sources[e.Repo] = e.Source
+	}
+	branchNote := func(p plannedView) string {
+		switch sources[p.RepoName] {
+		case "":
+			return "new branch " + p.Branch + " from " + p.BaseBranch
+		case domain.BranchSourceNew:
+			return "new branch " + p.Branch + " from " + p.BaseBranch + " (it exists nowhere yet)"
+		case domain.BranchSourceOrigin:
+			return "existing branch " + p.Branch + " from origin, tracked"
+		case domain.BranchSourceBoth:
+			return "existing branch " + p.Branch + " (local and origin), tracked"
+		default:
+			return "existing local branch " + p.Branch + " (not on origin)"
+		}
+	}
+	b.WriteString("- root: " + v.Root.Path + " (" + branchNote(v.Root) + ")\n")
 	for _, pkg := range v.Packages {
-		b.WriteString("- package: " + pkg.Path + " (new branch " + pkg.Branch + " from " + pkg.BaseBranch + ")\n")
+		b.WriteString("- package: " + pkg.Path + " (" + branchNote(pkg) + ")\n")
 		for _, member := range pkg.Members {
 			b.WriteString("  - member " + member.Name + " (" + member.Subpath + ")\n")
 		}
@@ -407,6 +440,9 @@ func describePlanForUser(v planView) string {
 	}
 	if v.WorkspaceFile != "" {
 		b.WriteString("- generated: " + v.WorkspaceFile + "\n")
+	}
+	for _, w := range v.Warnings {
+		b.WriteString("Warning: " + w + "\n")
 	}
 	b.WriteString("Nothing existing is deleted; the original repositories only gain the new branches and worktree entries.")
 	return b.String()

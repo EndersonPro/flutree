@@ -10,6 +10,18 @@ Each item states what changed, who is affected and what to do.
 
 ## Next release (unreleased)
 
+### New: create --from-existing
+
+- `flutree create --from-existing` (MCP `from_existing` on `plan_create` and `create_workspace`) joins or
+  restores a ticket whose branches already exist. Per repository it uses the existing local or `origin`
+  branch (case-insensitive match, real name reported), creates it from the base branch only when neither
+  has it, fetches `origin` (never resets, rebases or forces), tracks `origin/<branch>`, fast-forwards a
+  local branch that is behind and keeps one that holds commits of its own. A branch that diverged from
+  `origin` refuses the create before anything is made (`precondition`, `details {repo, branch, ahead,
+  behind}`). `--json` / the plan add `branch_plan`; the result adds `linked`, `linked_files`,
+  `linked_as` and `warnings`. `--offline` (MCP `offline`) reads local refs. **Who is affected:** nobody:
+  the flags are new, plain `create` and `--reuse-existing-branch` behave as before.
+
 ### Changed behavior
 
 - `flutree mcp doctor --fix` without a terminal and without `--yes` now prints the plan and then

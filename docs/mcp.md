@@ -145,6 +145,11 @@ Same arguments as `plan_create`, plus:
 - `sync_with_remote` (bool): fetch each base branch from origin and branch from `origin/<base>`. After the fetch the local base branch may be fast-forwarded when safe, per `sync.update_local_base` (`ask` default: a client that can elicit is asked, otherwise the update is skipped with a note; `always`; `never`). Never rebases, resets or forces.
 - `reuse_existing_branch` (bool).
 
+Both `plan_create` and `create_workspace` also take:
+
+- `from_existing` (bool, default false): join or restore a ticket whose branches already exist. Ask the user whether the branch exists; do not guess. Per repository it uses the existing branch (local, `origin` or both; matched case-insensitively and reported with its real name) and creates it from the base branch only when neither has it; it never creates a branch that exists, resets, rebases or forces. `origin` is fetched, an origin-only branch becomes a tracking local branch, a local branch behind `origin` is fast-forwarded, one with commits of its own is kept, and the upstream is set. The plan and the created result carry `branch_plan: [{repo, branch, requested_branch?, source: "local"|"origin"|"both"|"new", ahead, behind, diverged, upstream?}]`: show it to the user before they approve. A diverged local branch refuses the plan with a `precondition` error whose `details` are `{repo, branch, ahead, behind, diverged[]}`; two names differing only by case in one repository are a `precondition` error as well; an unreachable origin is the typed `fetch failed` error (category `git`). The created result adds `linked`, `linked_files` (`[{file, workspace, line}]`) and `linked_as` when the pushed pubspec files already hold a flutree managed block (nothing is changed in them), and `warnings`.
+- `offline` (bool, default false): only with `from_existing=true` (otherwise an `input` error): read local refs instead of asking `origin`; the result warns that they may be stale. Use it only when the user agrees after a `fetch failed`.
+
 Without `confirm=true` nothing is created and the result is
 `{"created": false, "status": "confirmation_required", "message", "plan"}`. With it, the workspace is
 created exactly as `flutree create` does (worktrees, `pubspec_overrides.yaml`, `.git/info/exclude`,

@@ -18,6 +18,7 @@ MODEL
 - After creation flutree runs the Flutter SDK manager the repo pins: fvm (.fvmrc) or puro (.puro.json). Config key sdk.manager = auto (default, fvm first), fvm, puro or none. A worktree that already pins the version skips the manager (status skipped, "already pinned"); tracked files the manager rewrote with the same version or only different formatting are restored with git checkout (sdk_setup[].restored_files), a real version change is kept and reported in sdk_setup[].warnings.
 - After create_workspace, create_worktree and add_repo, flutree checks git status in every new worktree. Anything besides the files flutree owns is reported in post_create_dirty ([{repo, path, files}]); tell the user.
 - With sync_with_remote=true (or add_repo sync_policy=always) flutree may also fast-forward the local base branch to origin/<base> when that is safe (no local commits outside origin, a checked-out copy must be clean; never rebase, reset or force). Config key sync.update_local_base = ask (default: the user is asked through elicitation, otherwise the update is skipped), always or never. The outcome is in local_base_updates ([{repo, base, status: updated|up_to_date|skipped|failed, commits, reason}]).
+- JOIN OR RESTORE A TICKET (from_existing=true on plan_create and create_workspace): when the ticket's branches already exist (pushed by a teammate, or kept after complete_worktree) do NOT create new ones: ask the user whether the branch exists, then plan_create with from_existing=true. Per repository it uses the existing branch (local, origin or both; matched case-insensitively and reported with its REAL name in branch_plan[].branch) and creates it from the base branch only when neither has it (source new); it never creates a branch that exists. Origin is fetched (fetch only; nothing is reset, rebased or forced) and tracked; a local branch behind origin is fast-forwarded; one with commits of its own is kept untouched. branch_plan[{repo, branch, requested_branch?, source: local|origin|both|new, ahead, behind, diverged, upstream?}] is in the plan and the result: show it to the user (which repos join an existing branch, which get a new one) before they approve. A local branch that DIVERGED from origin refuses the plan (precondition error, details {repo, branch, ahead, behind}) and nothing is created: show it to the user, never work around it. Two branch names differing only by case in one repo are an error. An unreachable origin is a typed fetch error (category git, 'fetch failed'); only with the user's agreement retry with offline=true (local refs, warning that they may be stale). When the pushed pubspec files already hold a flutree managed block the result has linked=true, linked_files[{file, workspace, line}] and linked_as (the workspace the block names when it is not this one); nothing is changed in them, tell the user.
 - A registry (~/Documents/worktrees/.worktrees_registry.json) tracks every workspace; list_worktrees and flutree://workspaces read it.
 - Config keys: scope.root (default folder to discover repositories), workspace.generate (true/false), sdk.manager, cleanup.stale_days, sync.update_local_base, profile.source (file path or https URL for sync_profile). Read them with get_config or flutree://config; show_config(project?) shows every effective value with the layer that decided it.
 
@@ -202,6 +203,32 @@ worktrees.
 ` + "`via_hub: true`" + ` links an aggregator package (the hub) instead of every package behind it; pass ` + "`hub`" + ` when
 the graph has several candidates. ` + "`root_only_graph`" + `, ` + "`package_overrides`" + ` (` + "`graph`" + ` default, ` + "`all`" + `, ` + "`none`" + `) and ` + "`offline`" + `
 are described above; ask the user before using them.
+
+## Join or restore an existing ticket (from_existing)
+
+` + "`plan_create`" + ` and ` + "`create_workspace`" + ` take ` + "`from_existing=true`" + ` when the ticket's branches already
+exist: pushed by a teammate, or kept after ` + "`complete_worktree`" + ` (which never deletes them). Ask the
+user whether the branch exists; do not guess. Per repository flutree uses the branch that exists
+(local, origin or both, matched case-insensitively and reported with its real name) and creates
+it from the base branch only when neither has it. It never creates a branch that exists, never
+resets, rebases or forces: origin is only fetched, a local branch behind origin is fast-forwarded,
+a local branch with commits of its own is kept, and the upstream is set to origin/<branch>.
+
+The plan and the created result carry ` + "`branch_plan`" + `:
+
+` + "```json" + `
+{"branch_plan": [
+  {"repo": "app", "branch": "Feature/ABC-1/x", "requested_branch": "feature/abc-1/x", "source": "origin", "ahead": 0, "behind": 0, "diverged": false, "upstream": "origin/Feature/ABC-1/x"},
+  {"repo": "core", "branch": "feature/abc-1/x", "source": "new", "ahead": 0, "behind": 0, "diverged": false}
+]}
+` + "```" + `
+
+Show it to the user before they approve. A diverged local branch refuses the plan (precondition,
+details ` + "`{repo, branch, ahead, behind}`" + `) before anything is created. Two names that differ only by case in
+one repository are an error. An unreachable origin is a typed fetch error ("fetch failed"); only with
+the user's agreement use ` + "`offline=true`" + ` (local refs; the result warns they may be stale). When a pushed
+pubspec already holds a flutree managed block the result has ` + "`linked`" + `, ` + "`linked_files`" + ` and, for another
+workspace name, ` + "`linked_as`" + `; nothing is changed in those files.
 
 ## Other generated state
 

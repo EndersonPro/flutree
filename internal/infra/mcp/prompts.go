@@ -77,6 +77,7 @@ func createWorkspaceFlowPrompt(_ context.Context, req mcplib.GetPromptRequest) (
    - which repository is the root (if not decided);
    - which repositories are packages (offer path_dependencies matches first; none is valid). A repository that has no pubspec.yaml at its root but packages one level below it is listed by discover_repos once per package with a selector like hub:pkg_a: offer those and pass the exact selectors (it gets one worktree; one package_base per repository, for example {"hub": "main"});
    - the base branch of the root and of EVERY package. Call list_branches(repo_path=<repo_root>) for each repo and offer those branches.
+   - whether the ticket's branches already exist (pushed by a teammate, or kept after complete_worktree): if so pass from_existing=true to plan_create and create_workspace; the plan's branch_plan shows per repository whether its branch exists (source local, origin, both) or is new, so show it to the user. A diverged branch refuses the plan; never work around it.
    If a tool or the client asks the user directly, that is the same question: do not repeat it.
 4. Plan. Call plan_create(name=%q, root_repo=%q, base_branch=<root base>, packages=[...], package_base={"<package folder>": "<base branch>"}, scope=<folder>). It changes nothing. It returns worktree paths, branches, the full pubspec_overrides.yaml and the workspace file.
 5. Show the plan to the user in plain language and wait for an explicit yes. If they want changes, go back to step 3 and plan again.
