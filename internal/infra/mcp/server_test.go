@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -141,5 +142,23 @@ func TestBuildServerNilServiceReturnsError(t *testing.T) {
 				t.Errorf("expected error for %s, got nil", tc.name)
 			}
 		})
+	}
+}
+
+// An agent only learns about a tool from the tool list, the server
+// instructions and flutree://guide: every registered tool must appear in the
+// last two, so none is left undiscoverable.
+func TestEveryToolIsMentionedInTheInstructionsAndTheGuide(t *testing.T) {
+	s, err := BuildServer("0.0.0-test", fullServices())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name := range s.ListTools() {
+		if !strings.Contains(serverInstructions, name) {
+			t.Errorf("the server instructions never mention the tool %q", name)
+		}
+		if !strings.Contains(guideMarkdown, name) {
+			t.Errorf("flutree://guide never mentions the tool %q", name)
+		}
 	}
 }

@@ -76,6 +76,8 @@ RULES
 - Paths in results are absolute. Repo selectors accept a repo folder name, a package name or a path (absolute, ~ or relative to the server's cwd); a path may be outside scope. A package of a repo that has no pubspec.yaml at its root is selected as "<repo>:<subpath>" (the repo part is a name or a path).
 - complete_worktree is destructive: it removes every worktree of the workspace and refuses dirty ones unless force=true. Check workspace_status first and ask the user before using force; it needs confirm=true (after you asked the user) when the client cannot elicit.
 - create_worktree is the older one-shot create (no confirmation step); prefer plan_create + create_workspace.
+- clean_worktree runs flutter/dart clean in the managed worktree the server was started in (no workspace name; rarely needed: use it only when the user asks to clean the build output of the worktree you run in).
+- get_version returns the version of the flutree binary this server runs: use it when the user asks which flutree is installed or to report a problem.
 - Errors are tool results with isError=true and a JSON body {category, message, hint, code}. Follow the hint; categories are input, precondition, git, persistence and unexpected.
 `
 
@@ -394,4 +396,13 @@ Failures are tool results with ` + "`isError: true`" + ` and a JSON body
   ` + "`at_risk`" + ` and ask before using force or ` + "`confirm: true`" + `.
 - ` + "`create_workspace`" + ` and ` + "`plan_create`" + ` never touch the original repositories except
   for adding the feature branch when applied.
+
+## Other tools
+
+- ` + "`create_worktree`" + ` is the legacy one-shot create (no plan and no confirmation step): prefer
+  ` + "`plan_create`" + ` then ` + "`create_workspace`" + `.
+- ` + "`clean_worktree`" + ` runs flutter/dart clean in the managed worktree the server was started in
+  (it takes no workspace name; rarely needed, use it only when the user asks for it).
+- ` + "`get_version`" + ` returns the version of the flutree binary the server runs: use it when the user asks
+  which flutree is installed or when reporting a problem.
 `
