@@ -111,6 +111,17 @@ flutree follows semantic versioning; release-please computes the version from Co
 - A deprecation lands in a minor release first, with a warning, and the old form keeps working for at least one minor version before the major removes it.
 - Every release note has a `### Deprecated` section listing what was deprecated in that release and what replaces it, or `None`. The release-please PR generates the rest of the CHANGELOG entry; the maintainer adds the `### Deprecated` section to that entry in the release PR before merging it.
 
+### Release notes check
+
+`integration/release_discipline_test.go` (part of `go test ./...`, offline, any OS) enforces the two rules above for every version after v2.2.0 (the cutoff; older entries are history and are never rewritten):
+
+- every `## X.Y.Z` section of `docs/MIGRATION.md` and every `CHANGELOG.md` release entry has a `### Deprecated` section (even `None`), and so does the "Next release (unreleased)" section;
+- a version whose tag exists (the `VERSION` file's tag, or a `vX.Y.Z` tag at `HEAD`) has a `## X.Y.Z` section in `docs/MIGRATION.md`, and while `HEAD` is at that tag no "Next release (unreleased)" heading remains.
+
+The release jobs (`release-please.yml` and `release.yml`) run the check with `HEAD` at the tag before goreleaser publishes anything.
+
+Maintainer step at release time, in the release-please PR: (1) add `### Deprecated` to the new CHANGELOG entry; (2) in `docs/MIGRATION.md`, rename "Next release (unreleased)" to `## X.Y.Z` (the version being released), keeping its `### Deprecated` and items; (3) merge. Start a new "Next release (unreleased)" section (with `### Deprecated`) when the next change needs a migration note.
+
 ## Style Guides
 
 ### Go Style
