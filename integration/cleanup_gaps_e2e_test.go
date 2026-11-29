@@ -5,6 +5,7 @@
 package integration_test
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -226,6 +227,35 @@ func TestPruneReportsEveryTiedBaseAndNeverRemovesOnAnAmbiguousMerge(t *testing.T
 	wt = firstWorktree(t, pruneCandidate(t, doc, "tied"))
 	if wt["base_ambiguous"] == true || wt["merged"] != true || wt["merge_method"] != "squash" {
 		t.Errorf("a forced base is never ambiguous: %v", wt)
+	}
+}
+
+func TestPruneKeepsTheRealUnmergedCountOnAnAmbiguousBase(t *testing.T) {
+	home := t.TempDir()
+	w := tiedWorkspace(t, home, "tied")
+	backdate(t, home, "tied", 90)
+
+	res, doc := pruneJSON(t, home, "--yes")
+	res.requireCode(t, 0)
+	c := pruneCandidate(t, doc, "tied")
+	if c == nil {
+		t.Fatalf("tied must be a (stale) candidate: %v", doc["candidates"])
+	}
+	wt := firstWorktree(t, c)
+	if wt["base_ambiguous"] != true {
+		t.Fatalf("setup: the base must be ambiguous: %v", wt)
+	}
+	// The count is the real one against the base that was picked, never the -1
+	// sentinel: the ambiguity is reported by base_ambiguous and base_candidates.
+	want := strings.TrimSpace(runGit(t, w.wt, "rev-list", "--count", fmt.Sprint(wt["compared_to"])+"..HEAD"))
+	if got := fmt.Sprint(wt["unmerged_commits"]); got != want || got == "-1" {
+		t.Fatalf("unmerged_commits = %s, want the real count %s against %v: %v", got, want, wt["compared_to"], wt)
+	}
+	if c["safe"] != false || wt["merged"] != false {
+		t.Errorf("an ambiguous merge is still never safe: %v", c)
+	}
+	if !exists(w.wt) || removedStatus(t, doc, "tied") != "" {
+		t.Fatalf("--yes must not remove a workspace whose base is ambiguous: %v", doc["removed"])
 	}
 }
 

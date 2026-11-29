@@ -412,6 +412,21 @@ func TestListHidesPackageRowsAndAnnotatesRootCount(t *testing.T) {
 	}
 }
 
+func TestListCountsPackagesOfOtherRepositoriesAndTheirSubfolderMembers(t *testing.T) {
+	g := &fakeGit{worktrees: map[string][]domain.GitWorktreeEntry{}, currentRepo: "/tmp/repo-root"}
+	r := &fakeRegistry{records: []domain.RegistryRecord{
+		{Name: "demo", Branch: "feature/demo", Path: "/tmp/wt/demo", RepoRoot: "/tmp/repo-root", Status: "active"},
+		{Name: "demo__pkg__hub", Branch: "feature/demo", Path: "/tmp/wt/demo/packages/hub", RepoRoot: "/tmp/hub", Status: "active", Subpaths: []string{"pkg_a", "pkg_b"}},
+	}}
+	rows, err := NewListService(g, r).Run(domain.ListInput{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 || rows[0].PackageCount != 1 || rows[0].MemberCount != 2 {
+		t.Fatalf("one package repository holding two packages, listed from the root repository: %+v", rows)
+	}
+}
+
 func TestListOutsideRepoFallsBackToGlobalRegistry(t *testing.T) {
 	g := &fakeGit{
 		worktrees: map[string][]domain.GitWorktreeEntry{

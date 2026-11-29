@@ -302,7 +302,7 @@ func (s *PruneService) inspect(ws workspaceMembers, states map[string]worktreeSt
 				c.Dirty = true
 				dirtyFiles += wt.DirtyFiles
 			}
-			if wt.UnmergedCommits < 0 {
+			if worktreeUnverified(wt) {
 				unverified++
 			} else {
 				unmerged += wt.UnmergedCommits
@@ -413,8 +413,32 @@ func applyAmbiguousBase(git GitPort, rec domain.RegistryRecord, inferred baseInf
 	}
 	wt.Warning = describeAmbiguousBase(wt.BaseCandidates)
 	if merged > 0 && merged < len(wt.BaseCandidates) {
-		wt.Merged, wt.MergeMethod, wt.UnmergedCommits = false, "", -1
+		// unmerged_commits keeps the real count against the base that was
+		// picked; worktreeUnverified reads the ambiguity from the candidates.
+		wt.Merged, wt.MergeMethod = false, ""
 	}
+}
+
+// ambiguousMerge reports a worktree merged into some of its tied bases but not
+// all: which base it belongs to is the user's call.
+func ambiguousMerge(wt domain.PruneWorktree) bool {
+	if !wt.BaseAmbiguous {
+		return false
+	}
+	merged := 0
+	for _, c := range wt.BaseCandidates {
+		if c.Merged {
+			merged++
+		}
+	}
+	return merged > 0 && merged < len(wt.BaseCandidates)
+}
+
+// worktreeUnverified is true when the loss of a worktree cannot be told: its
+// base could not be compared (unmerged_commits -1) or the merge state depends
+// on which of several tied bases it belongs to.
+func worktreeUnverified(wt domain.PruneWorktree) bool {
+	return wt.UnmergedCommits < 0 || ambiguousMerge(wt)
 }
 
 // containerOf is <root>/<workspace> for a root worktree at

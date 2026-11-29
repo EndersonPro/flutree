@@ -536,8 +536,13 @@ type ListRow struct {
 	Status   string `json:"status"`
 	// Reason explains a broken status (source_repo_missing, gitdir_missing,
 	// not_registered_in_source); it is omitted otherwise.
-	Reason       string `json:"reason,omitempty"`
-	PackageCount int    `json:"package_count"`
+	Reason string `json:"reason,omitempty"`
+	// PackageCount is the number of package repositories of the workspace.
+	PackageCount int `json:"package_count"`
+	// MemberCount is the number of packages in them; present only when it differs
+	// from PackageCount (a repository whose packages live in subfolders holds
+	// several).
+	MemberCount int `json:"member_count,omitempty"`
 	// SizeBytes is the disk size of the workspace (root plus packages) and
 	// AgeDays its age; both are omitted for unmanaged worktrees. Stale is true
 	// when AgeDays exceeds cleanup.stale_days.

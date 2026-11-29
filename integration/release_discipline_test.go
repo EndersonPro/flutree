@@ -1,6 +1,7 @@
 package integration_test
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -25,6 +26,10 @@ type releaseNotesInput struct {
 	// whose tag points at HEAD (a release build).
 	Tagged []string
 	AtHead []string
+	// Pending is the version VERSION declares when it is greater than the
+	// latest tag and past the cutoff: the release-please PR, before the tag.
+	// Empty in normal development (VERSION equals the latest tag).
+	Pending string
 }
 
 var (
@@ -112,6 +117,25 @@ func checkReleaseNotes(in releaseNotesInput) []string {
 	for _, sec := range docSections(in.Changelog) {
 		if sec.version != "" && pastCutoff(sec.version) && !deprecatedHeadingRe.MatchString(sec.body) {
 			problems = append(problems, fmt.Sprintf("CHANGELOG.md: entry %s has no ### Deprecated (the maintainer adds it to the release PR; see CONTRIBUTING.md)", sec.version))
+		}
+	}
+	if v := in.Pending; v != "" {
+		// The release-please PR: VERSION is bumped, the tag does not exist yet.
+		// Fail now, in PR CI, instead of after the tag exists.
+		if !have[v] {
+			problems = append(problems, fmt.Sprintf("docs/MIGRATION.md: version %s is being released but has no \"## %s\" section; move the \"Next release (unreleased)\" content under it", v, v))
+		}
+		for _, sec := range migration {
+			if sec.version == "" && unreleasedHeadingRe.MatchString("## "+sec.heading) && strings.TrimSpace(sec.body) != "" {
+				problems = append(problems, fmt.Sprintf("docs/MIGRATION.md: version %s is being released but a \"%s\" heading still carries content; move it under \"## %s\"", v, sec.heading, v))
+			}
+		}
+		found := false
+		for _, sec := range docSections(in.Changelog) {
+			found = found || sec.version == v
+		}
+		if !found {
+			problems = append(problems, fmt.Sprintf("CHANGELOG.md has no entry for %s, the version being released", v))
 		}
 	}
 	for _, v := range in.Tagged {
@@ -257,6 +281,69 @@ func TestCheckReleaseNotes_TagsAtOrBeforeTheCutoffAreIgnored(t *testing.T) {
 	}
 }
 
+func TestCheckReleaseNotes_PendingReleaseNeedsItsNotesBeforeTheTag(t *testing.T) {
+	// VERSION was bumped by the release-please PR, the tag does not exist yet.
+	withoutDeprecated := strings.Replace(changelogFixtureOK, "### Deprecated\n\nNone\n\n", "", 1)
+	moved := strings.Replace(migrationFixtureOK, "## Next release (unreleased)\n\n### Deprecated\n\nNone.\n\n", "", 1)
+	cases := []struct {
+		name      string
+		migration string
+		changelog string
+		want      []string // substrings, every one must appear; none means a pass
+	}{
+		{"changelog lacks Deprecated", moved, withoutDeprecated, []string{"CHANGELOG.md: entry 2.3.0 has no ### Deprecated"}},
+		{"changelog has no entry", moved, "# Changelog\n", []string{"CHANGELOG.md has no entry for 2.3.0"}},
+		{"migration was not moved", migrationFixtureOK, changelogFixtureOK, []string{"Next release (unreleased)", "## 2.3.0"}},
+		{"migration has no section", "# Migration guide\n", changelogFixtureOK, []string{"no \"## 2.3.0\" section"}},
+		{"both present", moved, changelogFixtureOK, nil},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			problems := strings.Join(checkReleaseNotes(releaseNotesInput{Migration: c.migration, Changelog: c.changelog, Pending: "2.3.0"}), "\n")
+			if len(c.want) == 0 && problems != "" {
+				t.Fatalf("expected a pass, got: %s", problems)
+			}
+			for _, w := range c.want {
+				if !strings.Contains(problems, w) {
+					t.Fatalf("missing %q in: %s", w, problems)
+				}
+			}
+		})
+	}
+}
+
+func TestCheckReleaseNotes_NormalDevelopmentKeepsAnUnreleasedSection(t *testing.T) {
+	// VERSION equals the latest tag: nothing is pending, unreleased content is fine.
+	problems := checkReleaseNotes(releaseNotesInput{Migration: migrationFixtureOK, Changelog: changelogFixtureOK, Tagged: []string{"2.3.0"}})
+	if len(problems) != 0 {
+		t.Fatalf("normal development must pass: %v", problems)
+	}
+}
+
+func TestPendingVersion(t *testing.T) {
+	cases := []struct {
+		version string
+		tags    []string
+		want    string
+	}{
+		{"2.3.0", []string{"2.1.0", "2.2.0"}, "2.3.0"},
+		{"2.2.0", []string{"2.1.0", "2.2.0"}, ""},
+		{"2.2.0", []string{"2.2.0", "2.1.0"}, ""},
+		{"2.1.0", []string{"2.2.0"}, ""},
+		{"2.3.0", nil, ""}, // no tag known (no git): nothing can be said
+		{"bogus", []string{"2.2.0"}, ""},
+	}
+	for _, c := range cases {
+		if got := pendingVersion(c.version, c.tags); got != c.want {
+			t.Fatalf("pendingVersion(%q, %v) = %q, want %q", c.version, c.tags, got, c.want)
+		}
+	}
+	// The cutoff itself is never pending, even before its tag exists.
+	if got := pendingVersion("2.2.0", []string{"2.1.0"}); got != "" {
+		t.Fatalf("the cutoff predates the rule: %q", got)
+	}
+}
+
 func TestCompareSemver(t *testing.T) {
 	cases := []struct {
 		a, b string
@@ -275,7 +362,15 @@ func TestCompareSemver(t *testing.T) {
 // published. Offline and portable: git is optional and only used to learn which
 // versions are tagged.
 func TestReleaseDisciplineOfThisRepository(t *testing.T) {
-	root := projectRoot(t)
+	for _, p := range releaseProblems(t, projectRoot(t)) {
+		t.Error(p)
+	}
+}
+
+// releaseProblems reads the release inputs of the repository at root (VERSION,
+// CHANGELOG.md, docs/MIGRATION.md and its tags) and applies the rules.
+func releaseProblems(t *testing.T, root string) []string {
+	t.Helper()
 	read := func(rel string) string {
 		data, err := os.ReadFile(filepath.Join(root, rel))
 		if err != nil {
@@ -288,7 +383,97 @@ func TestReleaseDisciplineOfThisRepository(t *testing.T) {
 		Changelog: read("CHANGELOG.md"),
 	}
 	in.Tagged, in.AtHead = taggedVersions(t, root)
-	for _, p := range checkReleaseNotes(in) {
-		t.Error(p)
+	in.Pending = pendingVersion(declaredVersion(root), allTags(root))
+	return checkReleaseNotes(in)
+}
+
+// releaseFixture builds a repository whose latest tag is v2.2.0 and whose VERSION
+// is version, with the given notes.
+func releaseFixture(t *testing.T, version, migration, changelog string) string {
+	t.Helper()
+	root := t.TempDir()
+	for rel, content := range map[string]string{"VERSION": version + "\n", "CHANGELOG.md": changelog, "docs/MIGRATION.md": migration} {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(root, rel)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, rel), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
+	for _, args := range [][]string{{"init", "-q"}, {"add", "-A"}, {"-c", "user.name=t", "-c", "user.email=t@example.test", "commit", "-qm", "init"}, {"tag", "v2.2.0"}} {
+		if out, err := exec.Command("git", append([]string{"-C", root}, args...)...).CombinedOutput(); err != nil {
+			t.Skipf("git unavailable: %v: %s", err, out)
+		}
+	}
+	return root
+}
+
+func TestReleaseDisciplineFixtureRepositories(t *testing.T) {
+	moved := strings.Replace(migrationFixtureOK, "## Next release (unreleased)\n\n### Deprecated\n\nNone.\n\n", "", 1)
+	noDeprecated := strings.Replace(changelogFixtureOK, "### Deprecated\n\nNone\n\n", "", 1)
+
+	// The release-please PR: VERSION bumped, no tag yet, the maintainer has not
+	// added ### Deprecated to the CHANGELOG entry.
+	if got := releaseProblems(t, releaseFixture(t, "2.3.0", moved, noDeprecated)); len(got) == 0 || !strings.Contains(strings.Join(got, "\n"), "CHANGELOG.md: entry 2.3.0 has no ### Deprecated") {
+		t.Fatalf("a bumped VERSION without ### Deprecated must fail before the tag: %v", got)
+	}
+	// The MIGRATION content was not moved under the version either.
+	if got := releaseProblems(t, releaseFixture(t, "2.3.0", migrationFixtureOK, changelogFixtureOK)); len(got) == 0 || !strings.Contains(strings.Join(got, "\n"), "still carries content") {
+		t.Fatalf("an unreleased heading with content must fail before the tag: %v", got)
+	}
+	// Both done.
+	if got := releaseProblems(t, releaseFixture(t, "2.3.0", moved, changelogFixtureOK)); len(got) != 0 {
+		t.Fatalf("a complete release PR must pass: %v", got)
+	}
+	// Normal development: VERSION equals the latest tag, unreleased notes allowed.
+	if got := releaseProblems(t, releaseFixture(t, "2.2.0", migrationFixtureOK, changelogFixtureOK)); len(got) != 0 {
+		t.Fatalf("normal development must pass: %v", got)
+	}
+}
+
+// pendingVersion returns version when it is past the cutoff and greater than
+// every tag (the release-please PR, before the tag exists), else "".
+func pendingVersion(version string, tags []string) string {
+	semver := regexp.MustCompile(`^\d+\.\d+\.\d+$`)
+	if !semver.MatchString(version) || !pastCutoff(version) || len(tags) == 0 {
+		return ""
+	}
+	for _, tag := range tags {
+		if semver.MatchString(tag) && compareSemver(version, tag) <= 0 {
+			return ""
+		}
+	}
+	return version
+}
+
+// declaredVersion is the version of the next release: the VERSION file, else
+// the root entry of .release-please-manifest.json.
+func declaredVersion(root string) string {
+	if data, err := os.ReadFile(filepath.Join(root, "VERSION")); err == nil {
+		return strings.TrimSpace(string(data))
+	}
+	data, err := os.ReadFile(filepath.Join(root, ".release-please-manifest.json"))
+	if err != nil {
+		return ""
+	}
+	var manifest map[string]string
+	if json.Unmarshal(data, &manifest) != nil {
+		return ""
+	}
+	return strings.TrimSpace(manifest["."])
+}
+
+// allTags lists every vX.Y.Z tag (without the v); empty when git is missing.
+func allTags(root string) []string {
+	out, err := exec.Command("git", "-C", root, "tag", "--list", "v*").Output()
+	if err != nil {
+		return nil
+	}
+	var tags []string
+	for _, tag := range strings.Fields(string(out)) {
+		if m := regexp.MustCompile(`^v(\d+\.\d+\.\d+)$`).FindStringSubmatch(tag); m != nil {
+			tags = append(tags, m[1])
+		}
+	}
+	return tags
 }

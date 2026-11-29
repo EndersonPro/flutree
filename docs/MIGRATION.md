@@ -25,6 +25,12 @@ changes" in `CONTRIBUTING.md`).
   `--repair` is not deprecated and still overwrites existing entries. Removal of
   the combination: next major version.
 
+`list` (and `flutree://workspaces`) now counts the package repositories of a
+workspace from the whole registry, so `package_count` is no longer `0` when you
+run it inside the root repository and the packages live in other ones. A
+workspace with a repository whose packages live in subfolders also gets an
+additive `member_count` (the number of packages); it is omitted otherwise.
+
 No flag, command, JSON field or MCP argument was removed or renamed. The items
 below change what existing commands report or do, so scripts that depended on the
 old behavior may notice.
@@ -40,8 +46,9 @@ old behavior may notice.
   (`pubspec.lock`, else the hub's cached or cloned `pubspec.yaml`); when that
   graph cannot be detected `link-remote` now stops instead of skipping the
   package. `--package-overrides graph|all|none` (profile key
-  `link_remote.package_overrides`) chooses: `all` links every sibling, `none`
-  only the root. (3) A workspace with packages where nothing would be linked
+  `link_remote.package_overrides`) chooses: `all` links every sibling package (never the root app), `none`
+  only the root; a sibling of the same repository declared by git URL also gets
+  an override to the ticket branch. (3) A workspace with packages where nothing would be linked
   exits non-zero with an explanation. (4) If origin cannot be queried
   `link-remote` stops with `could not check branches on origin: <reason>` before
   planning, also with `--on-unpushed continue`; `--offline` plans without the
@@ -140,7 +147,7 @@ old behavior may notice.
   `base_candidates[{base, compared_to, merged, merge_method}]` (additive, in
   `prune --json`, `unregistered[]` and `doctor --json` merged_branches items).
   Merged into every tied base keeps the merged verdict; merged into only some of
-  them counts as unverified (`unmerged_commits: -1`, never safe, so `--yes` does
+  them counts as unverified (never safe, so `--yes` does
   not remove it); merged into none is only reported. `doctor` reports a merge
   into one of the tied bases with the tie and acts on nothing. Two bases on the
   same commit are one base, not a tie. `complete` does not infer bases and is

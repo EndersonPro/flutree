@@ -163,7 +163,7 @@ over whatever a hub pins; ` + "`root_only_graph: true`" + ` limits it to what it
 repository gets an entry for every sibling in its own resolved graph (pub ignores the overrides of a
 package's dependencies, and a package's CI resolves that package alone), detected from its
 ` + "`pubspec.lock`" + `, else from the hub's pubspec.yaml in the pub cache or a local clone; when neither exists the tool stops
-(run pub get there, or ask the user for ` + "`package_overrides: all|none`" + `). A package inside a repository gets its own
+(run pub get there, or ask the user for ` + "`package_overrides: all|none`" + `). A sibling of the same repository that a package declares by git URL also gets an entry to the ticket branch (relative path: siblings are left alone); package_overrides all never links the root app. A package inside a repository gets its own
 block in its own pubspec.yaml. Each entry says why: ` + "`reason`" + ` is ` + "`direct`" + `, ` + "`lockfile`" + `, ` + "`hub`" + ` or ` + "`all`" + `. Comments, order and every
 other entry stay untouched and ` + "`unlink_remote`" + ` restores the file byte for byte. flutree never
 commits or pushes; ` + "`pubspec_overrides.yaml`" + ` is regenerated so a local ` + "`pub get`" + ` still resolves to the

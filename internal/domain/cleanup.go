@@ -72,7 +72,8 @@ type PruneWorktree struct {
 	// distance (only with base_source "closest"). BaseCandidates then lists every
 	// one with its own merged state, and BaseBranch is just the first of them.
 	// Merged into some but not all of them is never safe: the worktree counts as
-	// unverified (unmerged_commits -1) until a base is forced with --base.
+	// unverified (never safe; unmerged_commits keeps the real count against the
+	// first candidate) until a base is forced with --base.
 	BaseAmbiguous  bool            `json:"base_ambiguous"`
 	BaseCandidates []BaseCandidate `json:"base_candidates,omitempty"`
 	// MergeMethod says how Merged was established: ancestor, squash or forge_pr.

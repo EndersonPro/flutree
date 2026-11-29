@@ -120,6 +120,8 @@ flutree follows semantic versioning; release-please computes the version from Co
 
 The release jobs (`release-please.yml` and `release.yml`) run the check with `HEAD` at the tag before goreleaser publishes anything.
 
+The check also runs in PR CI, before the tag exists. When `VERSION` (or `.release-please-manifest.json` when there is no `VERSION`) is greater than the latest `vX.Y.Z` tag and than the v2.2.0 cutoff, which is what the release-please PR looks like, `go test ./...` requires: a `## X.Y.Z` section in `docs/MIGRATION.md` with `### Deprecated`; no "Next release (unreleased)" heading that still carries content; and a `CHANGELOG.md` entry for X.Y.Z with `### Deprecated`. **The release-please PR therefore fails its tests until the maintainer adds `### Deprecated` to the CHANGELOG entry and moves the "Next release (unreleased)" content under `## X.Y.Z` in `docs/MIGRATION.md`** (steps below); push those edits to the release PR branch and the check goes green. When `VERSION` equals the latest tag (normal development) nothing is pending and the rules above apply as before. The check needs the tags, so the job that runs `go test ./...` must check out with `fetch-depth: 0`; without tags it cannot tell a release PR from normal development and skips the pending rule.
+
 Maintainer step at release time, in the release-please PR: (1) add `### Deprecated` to the new CHANGELOG entry; (2) in `docs/MIGRATION.md`, rename "Next release (unreleased)" to `## X.Y.Z` (the version being released), keeping its `### Deprecated` and items; (3) merge. Start a new "Next release (unreleased)" section (with `### Deprecated`) when the next change needs a migration note.
 
 ## Style Guides
