@@ -59,6 +59,18 @@ type GitPort interface {
 	RevParseGitDir(path string) error
 }
 
+// RepoPackagePort is the optional git capability behind packages that live in
+// subfolders of a repository that has no pubspec.yaml at its root. A git adapter
+// without it only knows repositories with a root package.
+type RepoPackagePort interface {
+	// InspectRepoPackage reports whether <repoRoot>/<subpath> is a package of
+	// the git repository at repoRoot (a pubspec.yaml with a name).
+	InspectRepoPackage(repoRoot, subpath string) (domain.DiscoveredFlutterRepo, bool, error)
+	// DetectRepoPackages lists the packages exactly one level below repoRoot
+	// when it has no pubspec.yaml of its own; each carries its Subpath.
+	DetectRepoPackages(repoRoot string) ([]domain.DiscoveredFlutterRepo, error)
+}
+
 // LinkRemoteGitPort is the git capability behind link-remote.
 type LinkRemoteGitPort interface {
 	// CurrentBranch returns the branch checked out in the worktree ("" when

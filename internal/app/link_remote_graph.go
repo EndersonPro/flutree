@@ -17,12 +17,50 @@ type linkMember struct {
 	rec      domain.RegistryRecord
 	role     string
 	repoName string
-	pkgName  string
-	path     string
-	pubspec  string
-	branch   string
-	url      string
-	base     string
+	// pkgName and pubspec are the package at the repository root. A repository
+	// whose packages live in subfolders has none (both are empty); members lists
+	// its packages instead, and the one worktree, branch and push entry belong
+	// to the repository.
+	pkgName string
+	members []domain.RepoPackage
+	path    string
+	pubspec string
+	branch  string
+	url     string
+	base    string
+}
+
+// label names the member in messages: its root package, else its repository.
+func (m linkMember) label() string {
+	if m.pkgName != "" {
+		return m.pkgName
+	}
+	return m.repoName
+}
+
+// packageNodes lists the workspace packages the member holds (index i in the
+// graph): the one at its root, or each package in a subfolder.
+func (m linkMember) packageNodes(i int) []pkgNode {
+	if len(m.members) == 0 {
+		return []pkgNode{{name: m.pkgName, member: i}}
+	}
+	nodes := make([]pkgNode, 0, len(m.members))
+	for _, p := range m.members {
+		nodes = append(nodes, pkgNode{name: p.Name, member: i, sub: p.Subpath})
+	}
+	return nodes
+}
+
+// memberPubspecs lists the pubspec.yaml files of the packages the member holds.
+func (m linkMember) memberPubspecs() []string {
+	if len(m.members) == 0 {
+		return []string{m.pubspec}
+	}
+	files := make([]string, 0, len(m.members))
+	for _, p := range m.members {
+		files = append(files, filepath.Join(m.path, filepath.FromSlash(p.Subpath), "pubspec.yaml"))
+	}
+	return files
 }
 
 // pkgNode is a package that belongs to the workspace: the package at the root
@@ -49,7 +87,9 @@ type linkGraph struct {
 func buildLinkGraph(members []linkMember) (*linkGraph, error) {
 	g := &linkGraph{members: members, nodes: map[string]pkgNode{}}
 	for i, m := range members {
-		g.nodes[m.pkgName] = pkgNode{name: m.pkgName, member: i}
+		for _, node := range m.packageNodes(i) {
+			g.nodes[node.name] = node
+		}
 	}
 	byRemote := map[string]int{}
 	for i, m := range members {
@@ -67,7 +107,9 @@ func buildLinkGraph(members []linkMember) (*linkGraph, error) {
 	}
 	queue := []source{}
 	for _, m := range members {
-		queue = append(queue, source{m.pubspec, []string{"dependencies", "dev_dependencies", "dependency_overrides"}, false})
+		for _, pubspec := range m.memberPubspecs() {
+			queue = append(queue, source{pubspec, []string{"dependencies", "dev_dependencies", "dependency_overrides"}, false})
+		}
 	}
 	for len(queue) > 0 {
 		src := queue[0]
@@ -198,14 +240,26 @@ func (g *linkGraph) nodeDeps(node pkgNode, withDev bool) []string {
 	return names
 }
 
+// memberDeps lists the dependency names of every package a member holds.
+func (g *linkGraph) memberDeps(member int, withDev bool) []string {
+	var names []string
+	for _, node := range g.members[member].packageNodes(member) {
+		names = append(names, g.nodeDeps(node, withDev)...)
+	}
+	return names
+}
+
 // closure returns the workspace packages of other repositories that member
 // `from` depends on, directly or transitively, ordered by name. When hub is a
 // member index (>= 0) the search does not descend into the hub's own
 // dependencies: the hub stands for them.
 func (g *linkGraph) closure(from, hub int) []pkgNode {
 	own := g.members[from]
-	queue := g.nodeDeps(pkgNode{name: own.pkgName, member: from}, true)
-	seen := map[string]bool{own.pkgName: true}
+	queue := g.memberDeps(from, true)
+	seen := map[string]bool{}
+	for _, node := range own.packageNodes(from) {
+		seen[node.name] = true
+	}
 	var out []pkgNode
 	for len(queue) > 0 {
 		name := queue[0]
@@ -244,7 +298,7 @@ func (g *linkGraph) detectHub() (int, error) {
 			continue
 		}
 		deps := map[int]bool{}
-		for _, name := range g.nodeDeps(pkgNode{name: m.pkgName, member: i}, false) {
+		for _, name := range g.memberDeps(i, false) {
 			if node, ok := g.nodes[name]; ok && node.member != i {
 				deps[node.member] = true
 			}
@@ -263,13 +317,13 @@ func (g *linkGraph) detectHub() (int, error) {
 		if found[i].deps != found[j].deps {
 			return found[i].deps > found[j].deps
 		}
-		return g.members[found[i].member].pkgName < g.members[found[j].member].pkgName
+		return g.members[found[i].member].label() < g.members[found[j].member].label()
 	})
 	if len(found) > 1 && found[0].deps == found[1].deps {
 		var names []string
 		for _, c := range found {
 			if c.deps == found[0].deps {
-				names = append(names, g.members[c.member].pkgName)
+				names = append(names, g.members[c.member].label())
 			}
 		}
 		return -1, domain.NewError(domain.CategoryPrecondition, 3,
@@ -284,7 +338,7 @@ func (g *linkGraph) dependedUpon(member int) bool {
 		if i == member {
 			continue
 		}
-		for _, name := range g.nodeDeps(pkgNode{name: m.pkgName, member: i}, m.role == "root") {
+		for _, name := range g.memberDeps(i, m.role == "root") {
 			if node, ok := g.nodes[name]; ok && node.member == member {
 				return true
 			}

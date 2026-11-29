@@ -8,6 +8,7 @@ const serverInstructions = `flutree manages multi-repository Flutter workspaces 
 MODEL
 - A workspace is one ROOT worktree plus zero or more PACKAGE worktrees, all created from local Flutter repositories (a folder with .git and a pubspec.yaml that has a name).
 - Layout: ~/Documents/worktrees/<name>/root/<root-repo>/ and ~/Documents/worktrees/<name>/packages/<package-repo>/. <name> is lowercased and slugified.
+- PACKAGES IN SUBFOLDERS: a git repo with NO pubspec.yaml at its root but packages exactly one level below it (a "hub" with pkg_a/ and pkg_b/) is listed by discover_repos once per package, each with subpath and selector ("<repo>:<subpath>", for example "hub:pkg_a"). Select them one package at a time in plan_create/create_workspace packages and add_repo repos using that exact selector; a bare repository name for such a repo is an input error that lists the candidates (ask the user which packages, never guess), and it can never be the root_repo. The repository gets ONE worktree (packages/<repo>) and ONE branch; every selected package is a workspace member with its own package name, its own pubspec_overrides.yaml in its own subfolder when it needs one, and an override entry in the root that points at its subfolder of the worktree. package_base has ONE entry per repository ({"hub": "main"}, not "hub:pkg_a"). The result lists the member names in selected_packages and plan_create lists them in packages[].members ([{name, subpath}]); add_repo reports added_repos (new worktrees) and added_packages ("<repo>:<subpath>"); a later add_repo of another package of an attached hub joins the same worktree. link_remote links such a repo with one branch, one push step and one git override per member (with path: <subpath>), and a managed block in each member that needs one. Older registry records are unaffected: a record gets subpaths only for these repositories.
 - Every worktree gets the same new branch, feature/<name> by default (override with branch). Each one starts from its own base branch.
 - Your original repositories are never modified apart from the new branch and the git worktree entries.
 - pubspec_overrides.yaml is generated in the root worktree when at least one package is selected. It points every package to its package worktree, and it also carries the dependency_overrides of the root pubspec.yaml and the plain path dependencies of the repos (relative paths rebased), so the whole graph resolves from the worktrees. pubspec.yaml is never edited by create_workspace, add_repo or any other tool except the opt-in link_remote (see REMOTE LINK), which only runs when the user asks for it.
@@ -22,7 +23,7 @@ MODEL
 
 RECOMMENDED FLOW
 1. Understand: read flutree://guide if you need details; call list_worktrees to see existing workspaces and get_config for scope.root.
-2. Discover: discover_repos(scope) lists Flutter repos in a folder. inspect_repo(path) shows one repo (branch, SDK pin, path dependencies). list_branches(repo_path) lists local and origin/* branches.
+2. Discover: discover_repos(scope) lists Flutter repos in a folder (a repo whose packages live in subfolders appears once per package with its selector "<repo>:<subpath>"). inspect_repo(path) shows one repo (branch, SDK pin, path dependencies). list_branches(repo_path) lists local and origin/* branches.
 3. ASK THE USER, never guess: the workspace name, which repo is the root, which repos are packages, and the base branch of the root and of EVERY package. Offer the branches from list_branches.
 4. Plan: plan_create with those answers. It changes nothing and returns worktree paths, branches, the pubspec_overrides.yaml content and the workspace file.
 5. Show the plan to the user and get an explicit yes.
@@ -64,7 +65,7 @@ STATUS IS CHECKED, NOT ASSUMED
 - Fetching from a remote that cannot be reached (network, auth, unknown host) is an error with category git whose message says "fetch failed", never "the branch does not exist". A branch that is absent on a reachable remote is reported as not found.
 
 RULES
-- Paths in results are absolute. Repo selectors accept a repo folder name, a package name or a path (absolute, ~ or relative to the server's cwd); a path may be outside scope.
+- Paths in results are absolute. Repo selectors accept a repo folder name, a package name or a path (absolute, ~ or relative to the server's cwd); a path may be outside scope. A package of a repo that has no pubspec.yaml at its root is selected as "<repo>:<subpath>" (the repo part is a name or a path).
 - complete_worktree is destructive: it removes every worktree of the workspace and refuses dirty ones unless force=true. Check workspace_status first and ask the user before using force; it needs confirm=true (after you asked the user) when the client cannot elicit.
 - create_worktree is the older one-shot create (no confirmation step); prefer plan_create + create_workspace.
 - Errors are tool results with isError=true and a JSON body {category, message, hint, code}. Follow the hint; categories are input, precondition, git, persistence and unexpected.
@@ -285,6 +286,41 @@ Example:
 (absolute, ` + "`~/x`" + ` or relative to the server's working directory). A path to a
 Flutter repo outside ` + "`scope`" + ` is accepted, so repositories may live in unrelated
 folders. ` + "`package_base`" + ` keys are the repo folder names (or repo paths).
+
+### Packages in subfolders (` + "`<repo>:<subpath>`" + `)
+
+A git repo with **no** ` + "`pubspec.yaml`" + ` at its root but packages exactly one level
+below it (a hub with ` + "`pkg_a/`" + ` and ` + "`pkg_b/`" + `) cannot be selected by name alone:
+` + "`discover_repos`" + ` lists it once per package with ` + "`subpath`" + ` and ` + "`selector`" + `
+(` + "`hub:pkg_a`" + `), and ` + "`inspect_repo`" + ` on its path answers ` + "`is_flutter: false`" + ` with
+` + "`packages: [{name, subpath}]`" + `. Pass those selectors one by one:
+
+` + "```json" + `
+// plan_create / create_workspace
+{"name": "feature-login", "root_repo": "app", "packages": ["hub:pkg_a", "hub:pkg_b", "core"],
+ "base_branch": "develop", "package_base": {"hub": "main", "core": "main"}, "scope": "/Users/me/code"}
+// add_repo
+{"workspace_name": "feature-login", "repos": ["hub:pkg_a"], "package_base": {"hub": "main"}, "scope": "/Users/me/code"}
+` + "```" + `
+
+- The bare repository (` + "`\"hub\"`" + `) is an ` + "`input`" + ` error that lists the candidates: ask the
+  user which packages, never guess. A root repository needs its own ` + "`pubspec.yaml`" + `.
+- The repository gets **one** worktree (` + "`packages/hub`" + `) and **one** branch. Each selected
+  package is a workspace member with its own name. ` + "`plan_create`" + ` lists them in
+  ` + "`packages[].members`" + ` and the result in ` + "`selected_packages`" + `.
+- ` + "`package_base`" + ` has one entry per repository (` + "`hub`" + `), never per package.
+- The root's ` + "`pubspec_overrides.yaml`" + ` points every member at its own subfolder
+  (` + "`pkg_a: path: ../../packages/hub/pkg_a`" + `); a member that needs overrides gets its own
+  file next to its own ` + "`pubspec.yaml`" + ` (git-excluded as ` + "`/pkg_a/pubspec_overrides.yaml`" + `).
+- ` + "`add_repo`" + ` with another package of an attached hub joins the same worktree: no new
+  branch, ` + "`added_repos`" + ` stays empty and ` + "`added_packages`" + ` lists ` + "`hub:pkg_b`" + `.
+- ` + "`pubget`" + ` runs in each member's folder, and ` + "`workspace_status`" + ` lists the members of
+  the repository under ` + "`members`" + ` with each member's overrides.
+- ` + "`link_remote`" + ` treats the repository as one member: one branch, one push step, and one
+  git override per package with ` + "`path: <subpath>`" + `. A member that needs overrides of its own
+  gets its own managed block in its own ` + "`pubspec.yaml`" + `; ` + "`unlink_remote`" + ` removes them all.
+- Older workspaces are unaffected: the registry record of such a repository (and only
+  of it) gains an optional ` + "`subpaths`" + ` list.
 
 ## Errors
 
