@@ -289,7 +289,12 @@ func (s *LinkRemoteService) Run(input domain.LinkRemoteInput) (domain.LinkRemote
 		}
 		for _, e := range p.entries {
 			node := p.nodes[e.Package]
-			include[node.member], deps[p.member][node.member] = true, true
+			include[node.member] = true
+			// An override that only --package-overrides all adds, and a sibling
+			// of the same repository, order nothing and make no cycle.
+			if p.reasons[e.Package] != domain.LinkReasonAll && node.member != p.member {
+				deps[p.member][node.member] = true
+			}
 			planNodes[p.member][node.name] = node
 			repo.Entries = append(repo.Entries, domain.LinkRemoteEntry{Package: e.Package, URL: e.URL, Ref: e.Ref,
 				Path: e.Path, Repo: members[node.member].repoName, TookOver: p.takeOver[e.Package], Reason: p.reasons[e.Package]})

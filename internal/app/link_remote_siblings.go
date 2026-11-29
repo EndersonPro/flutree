@@ -98,16 +98,25 @@ func (r *siblingResolver) siblingsOf(req siblingRequest, mode string) ([]sibling
 	case domain.PackageOverridesNone:
 		return nil, nil
 	case domain.PackageOverridesAll:
-		var out []sibling
-		for _, node := range r.graph.nodes {
-			if node.member != req.member {
-				out = append(out, sibling{node: node, reason: domain.LinkReasonAll})
-			}
-		}
-		sortSiblings(out)
-		return out, nil
+		return r.allSiblings(req), nil
 	}
 	return r.graphSiblings(req, true)
+}
+
+// sameRepoByGit reports whether spec reaches node, a package of the same
+// repository as req, through a git dependency on that repository's origin. A
+// path dependency inside the repository already follows its branch; a git one
+// resolves the default branch in the package's own CI, so it needs an override.
+func (r *siblingResolver) sameRepoByGit(req siblingRequest, node pkgNode, spec *yaml.Node) bool {
+	if node.member != req.member || node.name == req.name {
+		return false
+	}
+	url, _, ok := gitSpec(spec)
+	if !ok {
+		return false
+	}
+	own := r.graph.members[req.member].url
+	return own != "" && normalizeRemote(url) == normalizeRemote(own)
 }
 
 // declaredSiblings is the strict graph: what the pubspec.yaml files of the
@@ -117,8 +126,10 @@ func (r *siblingResolver) declaredSiblings(req siblingRequest) []sibling {
 	return out
 }
 
-// allSiblings links every workspace package of other repositories; the reason is
-// direct or hub when the declared graph reaches it, all otherwise.
+// allSiblings links every workspace package of other repositories, never the
+// root application (a package does not depend on the app that consumes it), and
+// the same-repository siblings it declares by git URL; the reason is direct or
+// hub when the declared graph reaches it, all otherwise.
 func (r *siblingResolver) allSiblings(req siblingRequest) []sibling {
 	reached := map[string]string{}
 	for _, s := range r.declaredSiblings(req) {
@@ -126,11 +137,14 @@ func (r *siblingResolver) allSiblings(req siblingRequest) []sibling {
 	}
 	var out []sibling
 	for _, node := range r.graph.nodes {
-		if node.member == req.member {
+		reason, declared := reached[node.name]
+		if node.member == req.member && !declared {
 			continue
 		}
-		reason, ok := reached[node.name]
-		if !ok {
+		if r.graph.members[node.member].role == "root" && !declared {
+			continue
+		}
+		if !declared {
 			reason = domain.LinkReasonAll
 		}
 		out = append(out, sibling{node: node, reason: reason})
@@ -174,7 +188,7 @@ func (r *siblingResolver) graphSiblings(req siblingRequest, detect bool) ([]sibl
 		}
 		seen[it.name] = true
 		if node, ok := g.nodes[it.name]; ok {
-			if node.member != req.member {
+			if node.member != req.member || r.sameRepoByGit(req, node, it.spec) {
 				reason := domain.LinkReasonHub
 				if it.depth == 0 {
 					reason = domain.LinkReasonDirect

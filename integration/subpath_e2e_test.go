@@ -593,3 +593,89 @@ func TestRepositoriesWithARootPubspecKeepTheirPreviousBehavior(t *testing.T) {
 	}
 	requireContains(t, "root overrides", readFileT(t, filepath.Join(s.wt["root-app"], "pubspec_overrides.yaml")), "extra_pkg:\n    path: ../../packages/extra")
 }
+
+// declareSiblingByGit rewrites pkg_a in the hub worktree so it reaches its
+// same-repository sibling pkg_b by a git dependency (what its own CI resolves
+// from the default branch) instead of a path dependency.
+func (s *subpathScenario) declareSiblingByGit(t *testing.T) {
+	t.Helper()
+	writeFile(t, filepath.Join(s.hubWT(), "pkg_a", "pubspec.yaml"),
+		"name: pkg_a\n"+subSDK+"\ndependencies:\n  pkg_b:\n    git:\n      url: "+s.hubOrigin+"\n      ref: main\n      path: pkg_b\n"+
+			"  solo_pkg:\n    git:\n      url: "+s.soloOrigin+"\n      ref: main\n")
+}
+
+func TestLinkRemoteGivesAPackageAnOverrideForASameRepositorySiblingDeclaredByGit(t *testing.T) {
+	s := newSubpathScenario(t, false)
+	s.create(t).requireCode(t, 0)
+	s.declareSiblingByGit(t)
+	for _, wt := range []string{s.rootWT(), s.hubWT(), s.soloWT()} {
+		runGit(t, wt, "push", "-u", "origin", "HEAD")
+	}
+	pkgA := filepath.Join(s.hubWT(), "pkg_a", "pubspec.yaml")
+	original := readFileT(t, pkgA)
+
+	for _, mode := range []string{"graph", "all"} {
+		res := s.run(t, "link-remote", s.name, "--package-overrides", mode, "--dry-run", "--json")
+		res.requireCode(t, 0)
+		var out domain.LinkRemoteResult
+		decodeJSONInto(t, res.stdout, &out)
+		entry := entryOf(t, out, "hub", "pkg_b")
+		if entry.Repo != "hub" || entry.Path != "pkg_b" || entry.Ref != s.branch || entry.URL != s.hubOrigin || entry.Reason != domain.LinkReasonDirect {
+			t.Fatalf("%s: pkg_a must override pkg_b to the ticket branch of its own repository: %+v", mode, entry)
+		}
+	}
+
+	s.run(t, "link-remote", s.name, "--json").requireCode(t, 0)
+	requireContains(t, "pkg_a pubspec", readFileT(t, pkgA), "# flutree:managed-begin "+s.name, "ref: "+s.branch, "path: pkg_b")
+	s.run(t, "unlink-remote", s.name, "--json").requireCode(t, 0)
+	if got := readFileT(t, pkgA); got != original {
+		t.Fatalf("pkg_a must be byte-identical after unlink-remote:\n%s", got)
+	}
+}
+
+func TestLinkRemotePathSiblingInTheSameRepositoryStaysUntouched(t *testing.T) {
+	s := newSubpathScenario(t, false)
+	s.create(t).requireCode(t, 0)
+	for _, wt := range []string{s.rootWT(), s.hubWT(), s.soloWT()} {
+		runGit(t, wt, "push", "-u", "origin", "HEAD")
+	}
+	res := s.run(t, "link-remote", s.name, "--dry-run", "--json")
+	res.requireCode(t, 0)
+	var out domain.LinkRemoteResult
+	decodeJSONInto(t, res.stdout, &out)
+	for _, r := range out.Repos {
+		if r.Repo != "hub" {
+			continue
+		}
+		for _, e := range r.Entries {
+			if e.Package == "pkg_b" {
+				t.Fatalf("a path dependency inside the same repository already follows the branch: %+v", e)
+			}
+		}
+	}
+}
+
+func TestLinkRemotePackageOverridesAllNeverLinksTheRootAppNorReportsAFalseCycle(t *testing.T) {
+	s := newSubpathScenario(t, false)
+	s.create(t).requireCode(t, 0)
+	for _, wt := range []string{s.rootWT(), s.hubWT(), s.soloWT()} {
+		runGit(t, wt, "push", "-u", "origin", "HEAD")
+	}
+	res := s.run(t, "link-remote", s.name, "--package-overrides", "all", "--dry-run", "--json")
+	res.requireCode(t, 0)
+	var out domain.LinkRemoteResult
+	decodeJSONInto(t, res.stdout, &out)
+	for _, r := range out.Repos {
+		if r.Role == "root" {
+			continue
+		}
+		for _, e := range r.Entries {
+			if e.Package == "root_app" {
+				t.Fatalf("a package never gets an override for the root application: %s -> %+v", r.Repo, e)
+			}
+		}
+	}
+	if len(out.Cycles) != 0 {
+		t.Fatalf("no package depends on a sibling that depends on it back: %v", out.Cycles)
+	}
+}

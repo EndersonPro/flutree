@@ -40,8 +40,9 @@ old behavior may notice.
   (`pubspec.lock`, else the hub's cached or cloned `pubspec.yaml`); when that
   graph cannot be detected `link-remote` now stops instead of skipping the
   package. `--package-overrides graph|all|none` (profile key
-  `link_remote.package_overrides`) chooses: `all` links every sibling, `none`
-  only the root. (3) A workspace with packages where nothing would be linked
+  `link_remote.package_overrides`) chooses: `all` links every sibling package (never the root app), `none`
+  only the root; a sibling of the same repository declared by git URL also gets
+  an override to the ticket branch. (3) A workspace with packages where nothing would be linked
   exits non-zero with an explanation. (4) If origin cannot be queried
   `link-remote` stops with `could not check branches on origin: <reason>` before
   planning, also with `--on-unpushed continue`; `--offline` plans without the
