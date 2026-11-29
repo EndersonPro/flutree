@@ -25,6 +25,12 @@ changes" in `CONTRIBUTING.md`).
   `--repair` is not deprecated and still overwrites existing entries. Removal of
   the combination: next major version.
 
+`list` (and `flutree://workspaces`) now counts the package repositories of a
+workspace from the whole registry, so `package_count` is no longer `0` when you
+run it inside the root repository and the packages live in other ones. A
+workspace with a repository whose packages live in subfolders also gets an
+additive `member_count` (the number of packages); it is omitted otherwise.
+
 No flag, command, JSON field or MCP argument was removed or renamed. The items
 below change what existing commands report or do, so scripts that depended on the
 old behavior may notice.

@@ -198,7 +198,7 @@ Options:
 - `--global`: force global registry scope from any current directory.
 
 Scope behavior:
-- `flutree list`: repo-scoped when running inside a repository, global fallback outside repositories.
+- `flutree list`: repo-scoped when running inside a repository, global fallback outside repositories. Each row carries `package_count` (package repositories of the workspace, counted from every repository) and, when a repository holds several packages in subfolders, `member_count` (the packages themselves).
 - `flutree list --global`: always global scope, independent of CWD.
 - `flutree list --global --all`: global scope plus unmanaged rows across all selected repositories.
 

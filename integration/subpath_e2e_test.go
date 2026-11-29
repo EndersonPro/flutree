@@ -679,3 +679,24 @@ func TestLinkRemotePackageOverridesAllNeverLinksTheRootAppNorReportsAFalseCycle(
 		t.Fatalf("no package depends on a sibling that depends on it back: %v", out.Cycles)
 	}
 }
+
+func TestListCountsTheMembersOfAHubWorkspace(t *testing.T) {
+	s := newSubpathScenario(t, false)
+	s.create(t).requireCode(t, 0)
+	res := s.run(t, "list", "--json")
+	res.requireCode(t, 0)
+	t.Log(res.stdout)
+	var rows []map[string]any
+	decodeJSONInto(t, res.stdout, &rows)
+	if len(rows) != 1 {
+		t.Fatalf("one workspace row: %v", rows)
+	}
+	// Repositories: the hub and solo (package_count keeps its documented meaning);
+	// members: pkg_a, pkg_b and solo_pkg.
+	if got := rows[0]["package_count"]; got != float64(2) {
+		t.Errorf("package_count counts package repositories: %v", rows[0])
+	}
+	if got := rows[0]["member_count"]; got != float64(3) {
+		t.Errorf("member_count counts the packages of every package repository: %v", rows[0])
+	}
+}

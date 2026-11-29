@@ -86,7 +86,7 @@ user and calls the tool again with the answers or `confirm=true`. `complete_work
 | URI | MIME | Content |
 | --- | --- | --- |
 | `flutree://guide` | `text/markdown` | Layout, branches, `pubspec_overrides.yaml`, registry, SDK setup, config, flow and examples. |
-| `flutree://workspaces` | `application/json` | Array of `{name, branch, path, repo_root, status, reason?, package_count}` (same rows as `list_worktrees` with `global_scope=true`). |
+| `flutree://workspaces` | `application/json` | Array of `{name, branch, path, repo_root, status, reason?, package_count, member_count?}` (same rows as `list_worktrees` with `global_scope=true`). |
 | `flutree://workspace/{name}` | `application/json` | The `workspace_status` object for `{name}`. An unknown name is a JSON-RPC error. |
 | `flutree://config` | `application/json` | `{"scope.root", "workspace.generate", "sdk.manager", "cleanup.stale_days", "sync.update_local_base"}` as strings (effective values; `scope.root` is empty when unset). |
 
@@ -246,7 +246,7 @@ Names and arguments are unchanged apart from the new optional `confirm` on `comp
 
 | Tool | Notes |
 | --- | --- |
-| `list_worktrees` | `show_all`, `global_scope`. Read-only. Rows are `{name, branch, path, repo_root, status, reason?, package_count}`; `status` is `active`, `missing`, `broken` (with `reason`) or `completed`, validated for every worktree of the workspace. |
+| `list_worktrees` | `show_all`, `global_scope`. Read-only. Rows are `{name, branch, path, repo_root, status, reason?, package_count, member_count?}` (`package_count` is the number of package repositories, counted from every repository, not only the one you ran it in; `member_count` appears when a repository holds several packages in subfolders and is the number of packages); `status` is `active`, `missing`, `broken` (with `reason`) or `completed`, validated for every worktree of the workspace. |
 | `create_worktree` | Legacy one-shot create without a confirmation step; prefer `plan_create` + `create_workspace`. |
 | `add_repo` | `workspace_name`, `repos`, `scope`, `package_branch_source`, `package_base`, `sync_policy`, `reuse_existing_branch`, `copy_root_files`. `repos` entries are selectors, or `<repo>:<subpath>` for a package of a repository with no root `pubspec.yaml` (the first one creates its single worktree, later ones join it); the result lists `added_repos` (new worktrees) and `added_packages` (`<repo>:<subpath>`, present only for those repositories). `workspace_status` lists the members of such a repository under `members`, and `pubget` runs once per member. |
 | `complete_worktree` | Destructive: removes the worktrees (branches stay). Refuses dirty worktrees unless `force`. Asks the user first (elicitation), or needs `confirm=true` after the agent asked. Check `workspace_status` first. Optional `delete_merged_branches=true` also deletes, after the worktrees are removed, each workspace branch merged into `origin/<base>` (`git branch -d`, never `-D`); the result adds `branches: [{repo_root, branch, status: deleted|kept, reason?, compared_to?}]`. |

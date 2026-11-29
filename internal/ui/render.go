@@ -409,8 +409,8 @@ func RenderList(rows []domain.ListRow, includeUnmanaged bool) {
 	tableRows := make([][]string, 0, len(rows))
 	for _, row := range rows {
 		displayName := row.Name
-		if row.PackageCount > 0 {
-			displayName = fmt.Sprintf("%s (+%d packages)", row.Name, row.PackageCount)
+		if n := max(row.PackageCount, row.MemberCount); n > 0 {
+			displayName = fmt.Sprintf("%s (+%d packages)", row.Name, n)
 		}
 		tableRows = append(tableRows, []string{displayName, row.Branch, statusWithReason(row.Status, row.Reason), listSize(row), listAge(row), row.Path})
 	}
