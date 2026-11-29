@@ -258,10 +258,10 @@ These cases cannot be automated until the expected behavior is chosen.
 
 | ID | Tag | Status | Test(s) | Note |
 | --- | --- | --- | --- | --- |
-| PSH-01 | untagged | needs decision |  | [NEW] coordinated push is optional and not specified. |
-| PSH-02 | untagged | needs decision |  | [NEW] coordinated push is optional and not specified. |
-| PSH-03 | untagged | needs decision |  | [NEW] coordinated push is optional and not specified. |
-| PSH-04 | untagged | needs decision |  | [NEW] coordinated push is optional and not specified. |
+| PSH-01 | [NEW] | covered | `TestACC_PSH01_DryRunPrintsThePushPlanInOrderAndPushesNothing` in `integration/acceptance_push_test.go`<br>`TestACC_PSH_MCPPushWorkspaceNeverPushesWithoutConfirm` in `integration/acceptance_push_test.go` | Decision (L25): `flutree push` without `--yes` prints the ordered plan; MCP `push_workspace` always asks the user. |
+| PSH-02 | [NEW] | covered | `TestACC_PSH02_ConfirmedPushGoesLeafFirstAndStopsAtTheFirstFailure` in `integration/acceptance_push_test.go`<br>`TestACC_PSH02_AFailureStopsTheRunAndReportsPushedFailedNotAttempted` in `integration/acceptance_push_test.go`<br>`TestACC_PSH_OfflinePlansFromLocalRefsAndANonOriginFailureIsTyped` in `integration/acceptance_push_test.go` | Order from `WorkspacePushOrder`; stops at the first failure and reports `pushed`, `failed`, `not_attempted` (exit 1); typed errors rejected/network/credentials/git. |
+| PSH-03 | [NEW] | covered | `TestACC_PSH03_NeverForcePushes` in `integration/acceptance_push_test.go`<br>`TestPushBranchPushesWithUpstreamAndNeverForces` in `internal/infra/git/push_test.go`<br>`TestACC_PSH_RefusesTheBaseBranchAndADetachedHead` in `integration/acceptance_push_test.go` | No force flag and no `+` refspec exist; a non-fast-forward rejection hints `flutree sync`; the base branch and a detached HEAD are refused. |
+| PSH-04 | [NEW] | covered | `TestACC_PSH04_RepositoriesWithNothingToPushAreSkipped` in `integration/acceptance_push_test.go` | Skipped repositories carry a reason. |
 
 ### 15 complete
 

@@ -10,6 +10,17 @@ Each item states what changed, who is affected and what to do.
 
 ## Next release (unreleased)
 
+### New: `push` and `ready_to_push`
+
+- **What changed:** all additive. New command `flutree push <workspace> [--dry-run] [--yes] [--offline]` and
+  MCP tool `push_workspace` (31 tools with it): pushes the workspace branches in dependency order (leaves
+  first, root last), only `git push [-u] origin <branch>`, never forced, stopping at the first failure; without
+  `--yes` it prints the plan. `status --json` and `workspace_status` gain `ready_to_push` (unpushed commits and
+  branches missing on origin, from local refs, no fetch); `status --remote` / `remote=true` asks origin.
+- **Who is affected:** consumers that validate JSON against a closed schema, and MCP clients that allow-list
+  tools by name (add `push_workspace`).
+- **What to do:** nothing, unless you adopt `push`.
+
 ### Changed behavior
 
 - `flutree mcp doctor --fix` without a terminal and without `--yes` now prints the plan and then

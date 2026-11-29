@@ -66,7 +66,7 @@ Install and set up flutree (https://github.com/EndersonPro/flutree) for me:
 
 ## Features
 
-- **AI-native (MCP)**: a built-in MCP server (`flutree mcp serve`) with 30 tools, resources and prompts. The agent discovers your repos, plans a workspace, asks you for the missing decisions and creates it only after you confirm.
+- **AI-native (MCP)**: a built-in MCP server (`flutree mcp serve`) with 31 tools, resources and prompts. The agent discovers your repos, plans a workspace, asks you for the missing decisions and creates it only after you confirm.
 - **Interactive create**: a wizard that works from any directory, with a folder navigator, filter-as-you-type lists and a dry plan before anything is written.
 - **Overrides and dependency graph**: a `pubspec_overrides.yaml` in the root worktree and in every package worktree that depends on other selected packages. They keep the overrides already in your `pubspec.yaml` and resolve the whole dependency graph from the selected worktrees.
 - **Remote-linked overrides (opt-in)**: `link-remote` / `unlink-remote` write and remove a marked block of git overrides in every `pubspec.yaml` (real branch per repository, origin URL, `path:` for subfolders, transitive and hub dependencies), and `check-unlinked` stops them from being merged.
@@ -308,6 +308,7 @@ Detection never makes network calls: a client counts as present when its binary 
 | `verify_remote` | Check that a workspace resolves (and with `analyze=true` compiles) without its local overrides, in a temporary copy. Read-only for the workspace, but it runs network commands and needs git credentials. |
 | `link_remote` | Opt-in: write temporary git overrides (ticket branches) into the `pubspec.yaml` of the root (every workspace package) and of each package that needs siblings for its own CI, so CI resolves them. Edits `pubspec.yaml`, so it always asks the user first; `dry_run=true` only reports. Conflicts with manual overrides and unpushed branches come back as questions (`on_conflict`, `on_unpushed`); `root_only_graph`, `package_overrides` and `offline` tune the plan, and an unreachable origin stops it (`could not check branches on origin`). |
 | `unlink_remote` | Remove exactly what `link_remote` wrote (byte-identical restore) and regenerate `pubspec_overrides.yaml`; `pin` replaces a managed override with a pinned tag, branch or sha (a tag or branch is checked on origin; a sha is accepted with a warning; `offline` skips the check); `force` removes a hand-edited block. Asks the user first. |
+| `push_workspace` | Pushes the workspace branches to origin in dependency order (leaves first, root last), never forced; `dry_run` returns the plan, the user is always asked before it pushes. `workspace_status` shows what is ready to push (`ready_to_push`). |
 | `check_unlinked` | Read-only: report the `pubspec.yaml` files under a path that still hold a flutree managed block (what CI and hooks run through `flutree check-unlinked`). |
 | `clean_worktree` | Clean the managed worktree that contains the server's working directory. |
 | `get_config` | Read `scope.root`, `workspace.generate`, `sdk.manager`, `cleanup.stale_days` or `sync.update_local_base`. With `project` (a root repository path) it also reads the per-project keys and returns the value with its `source`. |
@@ -680,16 +681,19 @@ flutree list --global --all
 Shows the validated state of one workspace: its root and package worktrees with their status, dirtiness and ahead/behind.
 
 ```
-flutree status <workspace> [--json]
+flutree status <workspace> [--remote] [--json]
 ```
 
 Statuses and reasons are the ones described in [list](#list); the workspace status rolls up from its worktrees. Ahead/behind are measured against `origin/<base>` when that remote-tracking ref exists (`compared_to` names the ref used). `local_base_behind` says how far the local `<base>` branch is behind `origin/<base>`, with a `base_warning` such as `local develop is 270 commits behind origin/develop; ahead/behind is measured against origin/develop`. Without an `origin/<base>` ref the local base is used, as before. Nothing is fetched: run `git fetch` yourself to refresh the refs.
 
 `linked` (and `linked_files`, the `pubspec.yaml` paths) tell whether the workspace holds a [`link-remote`](#link-remote) block; the text output adds a `Linked` line. `stale_overrides[{file, package, ref, branch}]` lists block overrides whose `ref` no longer matches the branch checked out in the repository they point to (re-run `link-remote`); the text output adds a `Stale override:` line.
 
+`ready_to_push{repos[{repo, role, branch, unpushed_commits, on_origin: true|false|"unknown", new_branch}], total_unpushed, missing_on_origin[], remote_checked}` says what [`push`](#push) would send. It comes from local refs only (status never fetches); `--remote` asks origin with `git ls-remote` instead.
+
 ```bash
 flutree status feature-login
 flutree status feature-login --json
+flutree status feature-login --remote
 ```
 
 ### complete
@@ -941,6 +945,27 @@ flutree unlink-remote feature-login --force
 ```
 
 With `--json` it prints `flutree.unlink_remote/v1`: `{schema, workspace, unlinked, files[{repo, pubspec, status, pinned?, restored?}], overrides[], warnings?, pins?[{package, ref, kind, checked}], remote_checked}`; `remote_checked` is `true` only when origin was asked about at least one pin (`false` without `--pin`, with `--offline`, or when every pin is a sha). Pinning a package that has no managed override is an input error (exit `2`) and changes nothing.
+
+### push
+
+Pushes the workspace branch of every repository, leaves first and the root last (the order `link-remote` reports), so the CI of each repository finds the sibling branches it points to. Without `--yes` it only prints the plan.
+
+```
+flutree push <workspace> [--dry-run] [--yes] [--offline] [--json]
+```
+
+| Flag | Type | Default | Description |
+|------|------|---------|-------------|
+| `--dry-run` | bool | `false` | Print the ordered plan (`{order, repo, branch, commits, set_upstream, action: push\|skip, reason}`) and push nothing |
+| `--yes` | bool | `false` | Push in order with `git push [-u] origin <branch>`; stops at the first failure and reports `pushed`, `failed` and `not_attempted` (exit 1) |
+| `--offline` | bool | `false` | Plan from local refs without asking origin which branches exist |
+
+It never forces: there is no force option and no `+` refspec, and a non-fast-forward rejection stops with a hint to run `flutree sync`. Repositories with nothing to push are skipped; the base branch and a detached HEAD are refused; uncommitted changes and uncommitted `link-remote` blocks are warned about because push sends commits only. If the dependency graph cannot be detected the packages go before the root, with a warning. MCP: `push_workspace` (the user is always asked before it pushes).
+
+```bash
+flutree push feature-login --dry-run
+flutree push feature-login --yes
+```
 
 ### check-unlinked
 
