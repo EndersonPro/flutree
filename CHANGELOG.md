@@ -27,6 +27,10 @@ All notable changes to this project will be documented in this file.
 * **mcp:** treat an existing file as executable on Windows ([6139f94](https://github.com/EndersonPro/flutree/commit/6139f94f55df1a6e979cef03cb448cd91d1e5353))
 * **prune:** accept a merged pull request only when it covers the branch tip ([ad54bde](https://github.com/EndersonPro/flutree/commit/ad54bde9dfc20c5f517bb9a5e2decd0bb4473d3e))
 
+### Deprecated
+
+None.
+
 ## [2.2.0](https://github.com/EndersonPro/flutree/compare/v2.1.0...v2.2.0) (2026-11-28)
 
 

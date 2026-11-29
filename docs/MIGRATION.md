@@ -87,30 +87,11 @@ Each item states what changed, who is affected and what to do.
   branch (the output prints `git branch -d <branch>`). **Who is affected:** MCP clients that
   allow-list tools by name need `remove_repo` added. **What to do:** nothing, unless you adopt it.
 
-### Deprecated
-
-Every release lists its deprecations here (see "Release cadence for breaking
-changes" in `CONTRIBUTING.md`).
-
-- `flutree mcp doctor --force` is deprecated and has no effect: `--fix` edits
-  the `command` value in place and keeps comments, so nothing needs forcing. The
-  flag is still accepted and prints a warning on stderr (never on `--json`
-  stdout). Replacement: none, just drop the flag. Removal: next major version.
-- `flutree mcp install --repair --force` is deprecated in that combination for
-  the same reason: it prints a warning on stderr and the repair is unchanged.
-  Replacement: none, drop `--force`. `flutree mcp install --force` without
-  `--repair` is not deprecated and still overwrites existing entries. Removal of
-  the combination: next major version.
-
 `list` (and `flutree://workspaces`) now counts the package repositories of a
 workspace from the whole registry, so `package_count` is no longer `0` when you
 run it inside the root repository and the packages live in other ones. A
 workspace with a repository whose packages live in subfolders also gets an
 additive `member_count` (the number of packages); it is omitted otherwise.
-
-No flag, command, JSON field or MCP argument was removed or renamed. The items
-below change what existing commands report or do, so scripts that depended on the
-old behavior may notice.
 
 ### MCP `link_remote` asks its decisions through elicitation
 
@@ -200,31 +181,6 @@ old behavior may notice.
   repository one base (`--package-base hub=main`); read `subpath` / `selector`
   from discovery instead of building the selector yourself. Nothing else changes.
 
-### `prune`, `complete` and `doctor` clean up more consistently
-
-- **What changed:** (1) `prune --stale-days 0` is accepted and means "everything is
-  stale"; it used to be rejected with exit code `2` (a negative value still is).
-  (2) `prune` and `complete` remove an entry whose folders are gone whatever its
-  folder layout, like `doctor --fix`; before, a legacy entry not at
-  `<container>/root/<repo>` failed with "Cannot determine worktree container for
-  root completion". A legacy layout whose folder still exists is still refused.
-  (3) A record without `base_branch` is no longer skipped by `doctor` and `prune`:
-  its base is inferred (configured default base, `origin/HEAD`, closest of
-  `develop`, `main`, `master`; `base_inferred: true` marks it), and squash or
-  rebase merges (and branches deleted on origin whose pull request `gh` reports
-  as merged) now count as merged. (4) `prune --json` gains `unregistered`,
-  `summary.unregistered` and per-worktree `base_branch`, `base_inferred`,
-  `base_source`, `merge_method`, `warning`; `doctor --json` items gain `kind`,
-  `base_branch`, `base_inferred`, `merge_method`. Orphan folders are now listed
-  by `prune` too, classified; nothing is removed without `prune
-  --include-unregistered`.
-- **Who is affected:** scripts that relied on `--stale-days 0` failing, on the
-  "Cannot determine worktree container" error, or on `doctor` skipping
-  worktrees without a recorded base; and anything that treats a not-yet-ancestor
-  branch as unmerged (a squash-merged workspace is now a safe `prune` candidate).
-- **What to do:** nothing for most users. Pass `--base <branch>` to force a base,
-  and review the report before `--yes`: more workspaces can be candidates.
-
 ### `prune` and `doctor` resolve orphan worktrees, report removals honestly and flag base ties
 
 - **What changed:** (1) A live worktree under `~/Documents/worktrees` whose `.git`
@@ -269,6 +225,123 @@ old behavior may notice.
   before removing an orphan, read `removed[].git_metadata` instead of the message,
   and pass `--base <branch>` (MCP `base`) to decide a `base_ambiguous` worktree.
 
+### `doctor` items carry `base_source`; `link_remote` errors name tool arguments
+
+- **What changed:** `doctor --json` (and the `doctor` MCP tool) `merged_branches`
+  items now carry `base_source` (`recorded`, `flag`, `config`, `origin_head` or
+  `closest`) next to `base_branch` and `base_inferred`, as `prune` already did.
+  Unregistered live worktrees in `prune --include-unregistered --json` (and the
+  `prune` MCP tool) carry `base_source` next to `base_inferred` too.
+  The `link_remote` MCP tool now words its errors with the tool arguments
+  (`package_overrides`, `root_only_graph`, `via_hub`, `hub`, `on_conflict`,
+  `on_unpushed`, `offline`) instead of the CLI flags; for example the
+  no-detection-source error says to pass `package_overrides` `all` or `none`.
+  The CLI keeps its flag wording.
+- **Who is affected:** consumers that compare the exact doctor item field set,
+  and clients that match on the `--package-overrides` text of a `link_remote`
+  error.
+- **What to do:** ignore unknown fields; read the `package_overrides` argument
+  name instead of the flag. Nothing was renamed or removed.
+
+### `complete --delete-merged-branches` deletes proven squash merges, infers bases and lists what is at risk
+
+- **What changed:** (1) `complete --delete-merged-branches` now uses the same
+  merge detector as `prune` and `doctor`. A branch merged into `origin/<base>` is
+  still deleted with `git branch -d`; a branch whose squash or rebase merge is
+  proven (its content is already in `origin/<base>`) is now deleted with
+  `git branch -D`. Before, such a branch was kept as "not merged". `-D` is used
+  only with that proof; anything unproven is kept with a reason. Each outcome in
+  `branches[]` gains `merge_method` (`ancestor` or `squash`). (2) A record without
+  `base_branch` no longer keeps its branch with "no base branch recorded": the
+  base is inferred like `prune` does (configured default base, then `origin/HEAD`,
+  then the closest of `develop`, `main`, `master`) and the outcome shows
+  `base_branch`, `base_inferred`, `base_source`. On a tie the branch is kept and
+  `base_ambiguous` and `base_candidates` are reported (`complete` has no `--base`: the
+  message says to record `base_branch` with `config set --project`). Records with a recorded base
+  behave as before. (3) A branch with commits on no origin ref (unpushed) is never
+  deleted (`unpushed_commits` says how many); a squash-merged branch you never
+  pushed is therefore kept. (4) A refused dirty worktree now lists, per
+  repository, the uncommitted files and the unpushed commits in the message and in
+  `error.details.at_risk` (`--json`, MCP tool error); a completed result gains
+  `at_risk` when there are dirty files or unpushed commits (it is absent
+  otherwise). Unpushed commits warn but never block.
+- **Who is affected:** scripts and agents that relied on a squash-merged branch
+  surviving `complete --delete-merged-branches`, or that parsed the old "no base
+  branch recorded" reason. Output without the flag is unchanged except for the
+  additive `at_risk` field when something is dirty or unpushed.
+- **What to do:** nothing to keep the safe behavior. To keep a squash-merged
+  branch, do not pass `--delete-merged-branches` (branches are kept by default) or
+  recover it from the reflog. Push the branch first if you want it deleted.
+
+### `mcp install --repair` edits only the command in place
+
+- **What changed:** `flutree mcp install --repair` (and `mcp doctor --fix` /
+  `doctor --fix`, which share it) now replaces only the `command` value of the
+  flutree entry inside the original bytes of the client config. Key order,
+  indentation (spaces or tabs), line endings (LF or CRLF), unrelated keys and
+  servers, and comments (JSONC and TOML) stay exactly as they were. Before, JSON
+  files were re-serialized (keys sorted, 2-space indent) and TOML files were
+  re-marshaled, and a config with comments was refused unless `--force`. Repair
+  never adds an entry; `mcp install` without `--repair` is unchanged.
+- **Who is affected:** anyone who version-controls or diffs their client
+  configs (dotfiles), and scripts that passed `--force` to `--repair`/`--fix` to
+  allow comments.
+- **What to do:** nothing. `--force` is still accepted but no longer needed for
+  repair. A config whose flutree entry has a layout that cannot be edited in
+  place (for example a TOML inline table) and that has comments is reported as
+  an error and left untouched: change its `command` by hand.
+
+### Deprecated
+
+Every release lists its deprecations here (see "Release cadence for breaking
+changes" in `CONTRIBUTING.md`).
+
+- `flutree mcp doctor --force` is deprecated and has no effect: `--fix` edits
+  the `command` value in place and keeps comments, so nothing needs forcing. The
+  flag is still accepted and prints a warning on stderr (never on `--json`
+  stdout). Replacement: none, just drop the flag. Removal: next major version.
+- `flutree mcp install --repair --force` is deprecated in that combination for
+  the same reason: it prints a warning on stderr and the repair is unchanged.
+  Replacement: none, drop `--force`. `flutree mcp install --force` without
+  `--repair` is not deprecated and still overwrites existing entries. Removal of
+  the combination: next major version.
+
+## 2.3.0
+
+### Deprecated
+
+None. Every release lists its deprecations here (see "Release cadence for
+breaking changes" in `CONTRIBUTING.md`).
+
+No flag, command, JSON field or MCP argument was removed or renamed. The items
+below change what existing commands report or do, so scripts that depended on the
+old behavior may notice.
+
+### `prune`, `complete` and `doctor` clean up more consistently
+
+- **What changed:** (1) `prune --stale-days 0` is accepted and means "everything is
+  stale"; it used to be rejected with exit code `2` (a negative value still is).
+  (2) `prune` and `complete` remove an entry whose folders are gone whatever its
+  folder layout, like `doctor --fix`; before, a legacy entry not at
+  `<container>/root/<repo>` failed with "Cannot determine worktree container for
+  root completion". A legacy layout whose folder still exists is still refused.
+  (3) A record without `base_branch` is no longer skipped by `doctor` and `prune`:
+  its base is inferred (configured default base, `origin/HEAD`, closest of
+  `develop`, `main`, `master`; `base_inferred: true` marks it), and squash or
+  rebase merges (and branches deleted on origin whose pull request `gh` reports
+  as merged) now count as merged. (4) `prune --json` gains `unregistered`,
+  `summary.unregistered` and per-worktree `base_branch`, `base_inferred`,
+  `base_source`, `merge_method`, `warning`; `doctor --json` items gain `kind`,
+  `base_branch`, `base_inferred`, `merge_method`. Orphan folders are now listed
+  by `prune` too, classified; nothing is removed without `prune
+  --include-unregistered`.
+- **Who is affected:** scripts that relied on `--stale-days 0` failing, on the
+  "Cannot determine worktree container" error, or on `doctor` skipping
+  worktrees without a recorded base; and anything that treats a not-yet-ancestor
+  branch as unmerged (a squash-merged workspace is now a safe `prune` candidate).
+- **What to do:** nothing for most users. Pass `--base <branch>` to force a base,
+  and review the report before `--yes`: more workspaces can be candidates.
+
 ### Statuses are verified, and `broken` exists
 
 - **What changed:** `list`, `status`, `doctor` and the MCP tools `list_worktrees`
@@ -307,24 +380,6 @@ old behavior may notice.
   compare the exact field set.
 - **What to do:** ignore unknown fields. Nothing was renamed or removed.
 
-### `doctor` items carry `base_source`; `link_remote` errors name tool arguments
-
-- **What changed:** `doctor --json` (and the `doctor` MCP tool) `merged_branches`
-  items now carry `base_source` (`recorded`, `flag`, `config`, `origin_head` or
-  `closest`) next to `base_branch` and `base_inferred`, as `prune` already did.
-  Unregistered live worktrees in `prune --include-unregistered --json` (and the
-  `prune` MCP tool) carry `base_source` next to `base_inferred` too.
-  The `link_remote` MCP tool now words its errors with the tool arguments
-  (`package_overrides`, `root_only_graph`, `via_hub`, `hub`, `on_conflict`,
-  `on_unpushed`, `offline`) instead of the CLI flags; for example the
-  no-detection-source error says to pass `package_overrides` `all` or `none`.
-  The CLI keeps its flag wording.
-- **Who is affected:** consumers that compare the exact doctor item field set,
-  and clients that match on the `--package-overrides` text of a `link_remote`
-  error.
-- **What to do:** ignore unknown fields; read the `package_overrides` argument
-  name instead of the flag. Nothing was renamed or removed.
-
 ### `mcp install` writes a stable binary path
 
 - **What changed:** `flutree mcp install` and `mcp doctor` write and check a
@@ -348,36 +403,6 @@ old behavior may notice.
 - **Who is affected:** people who relied on `complete` to clean up unrelated
   stale worktree entries as a side effect.
 - **What to do:** run `git worktree prune` yourself in those repos when wanted.
-
-### `complete --delete-merged-branches` deletes proven squash merges, infers bases and lists what is at risk
-
-- **What changed:** (1) `complete --delete-merged-branches` now uses the same
-  merge detector as `prune` and `doctor`. A branch merged into `origin/<base>` is
-  still deleted with `git branch -d`; a branch whose squash or rebase merge is
-  proven (its content is already in `origin/<base>`) is now deleted with
-  `git branch -D`. Before, such a branch was kept as "not merged". `-D` is used
-  only with that proof; anything unproven is kept with a reason. Each outcome in
-  `branches[]` gains `merge_method` (`ancestor` or `squash`). (2) A record without
-  `base_branch` no longer keeps its branch with "no base branch recorded": the
-  base is inferred like `prune` does (configured default base, then `origin/HEAD`,
-  then the closest of `develop`, `main`, `master`) and the outcome shows
-  `base_branch`, `base_inferred`, `base_source`. On a tie the branch is kept and
-  `base_ambiguous` and `base_candidates` are reported (`complete` has no `--base`: the
-  message says to record `base_branch` with `config set --project`). Records with a recorded base
-  behave as before. (3) A branch with commits on no origin ref (unpushed) is never
-  deleted (`unpushed_commits` says how many); a squash-merged branch you never
-  pushed is therefore kept. (4) A refused dirty worktree now lists, per
-  repository, the uncommitted files and the unpushed commits in the message and in
-  `error.details.at_risk` (`--json`, MCP tool error); a completed result gains
-  `at_risk` when there are dirty files or unpushed commits (it is absent
-  otherwise). Unpushed commits warn but never block.
-- **Who is affected:** scripts and agents that relied on a squash-merged branch
-  surviving `complete --delete-merged-branches`, or that parsed the old "no base
-  branch recorded" reason. Output without the flag is unchanged except for the
-  additive `at_risk` field when something is dirty or unpushed.
-- **What to do:** nothing to keep the safe behavior. To keep a squash-merged
-  branch, do not pass `--delete-merged-branches` (branches are kept by default) or
-  recover it from the reflog. Push the branch first if you want it deleted.
 
 ### Cleanup flow changes workspace behavior
 
@@ -443,24 +468,6 @@ old behavior may notice.
   repository: share the exported file (`flutree profile export`) in a wiki, gist or tooling
   repository and import it with `flutree profile import <file|https-url>`. flutree never fetches
   automatically, accepts only `https://` URLs and shows the diff before changing anything.
-
-### `mcp install --repair` edits only the command in place
-
-- **What changed:** `flutree mcp install --repair` (and `mcp doctor --fix` /
-  `doctor --fix`, which share it) now replaces only the `command` value of the
-  flutree entry inside the original bytes of the client config. Key order,
-  indentation (spaces or tabs), line endings (LF or CRLF), unrelated keys and
-  servers, and comments (JSONC and TOML) stay exactly as they were. Before, JSON
-  files were re-serialized (keys sorted, 2-space indent) and TOML files were
-  re-marshaled, and a config with comments was refused unless `--force`. Repair
-  never adds an entry; `mcp install` without `--repair` is unchanged.
-- **Who is affected:** anyone who version-controls or diffs their client
-  configs (dotfiles), and scripts that passed `--force` to `--repair`/`--fix` to
-  allow comments.
-- **What to do:** nothing. `--force` is still accepted but no longer needed for
-  repair. A config whose flutree entry has a layout that cannot be edited in
-  place (for example a TOML inline table) and that has comments is reported as
-  an error and left untouched: change its `command` by hand.
 
 ## 2.0.0
 
