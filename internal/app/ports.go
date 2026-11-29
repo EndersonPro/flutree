@@ -189,3 +189,30 @@ type UpdatePort interface {
 	CheckOutdated(packageName string) (bool, string, string, error)
 	Upgrade(packageName string) (string, error)
 }
+
+// PushStatusPort is the optional git capability behind the ready-to-push
+// summary of status and the push plan. A git adapter without it reports every
+// branch as "unknown" and plans nothing. It reads local refs only.
+type PushStatusPort interface {
+	// OriginBranchTracked reports whether refs/remotes/origin/<branch> exists.
+	// known is false when the repository has no origin remote-tracking ref at
+	// all, so the missing ref proves nothing.
+	OriginBranchTracked(repoRoot, branch string) (tracked, known bool, err error)
+	// UpstreamIsOrigin reports whether branch already tracks origin/<branch>.
+	UpstreamIsOrigin(repoRoot, branch string) bool
+}
+
+// RemoteHeadPort is the optional git capability behind `status --remote`: it
+// asks origin (ls-remote, no fetch) whether a branch exists. An unreachable
+// origin is a typed fetch error (domain.ErrFetchFailed).
+type RemoteHeadPort interface {
+	RemoteHeadExists(repoRoot, branch string) (bool, error)
+}
+
+// PushPort is the git capability behind `flutree push`: it pushes one branch
+// with `git push [-u] origin <branch>` and never forces.
+type PushPort interface {
+	// PushBranch returns git's combined output; a non-nil error means the push
+	// did not happen and the output says why.
+	PushBranch(repoRoot, branch string, setUpstream bool) (output string, err error)
+}

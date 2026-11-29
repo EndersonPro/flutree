@@ -12,7 +12,8 @@ import (
 )
 
 func newStatusCmd() *cobra.Command {
-	return &cobra.Command{
+	var remote bool
+	cmd := &cobra.Command{
 		Use:   "status <workspace>",
 		Short: "Show the validated state of a workspace",
 		Long: "Show a workspace's worktrees with their validated status, dirtiness and ahead/behind.\n\n" +
@@ -22,11 +23,13 @@ func newStatusCmd() *cobra.Command {
 			"worst status of its worktrees.\n\n" +
 			"When origin/<base> exists, ahead/behind are measured against it and a warning says how far the local " +
 			"<base> is behind. Nothing is fetched: refs are used as they are.\n\n" +
-			"When the workspace is linked (link-remote), each managed-block override is compared with the branch actually checked out in the repository it points to: a mismatch is listed as a stale override (JSON: stale_overrides[{file, package, ref, branch}], always present, empty when none) and 'flutree link-remote <workspace>' refreshes it. Read-only.",
+			"When the workspace is linked (link-remote), each managed-block override is compared with the branch actually checked out in the repository it points to: a mismatch is listed as a stale override (JSON: stale_overrides[{file, package, ref, branch}], always present, empty when none) and 'flutree link-remote <workspace>' refreshes it.\n\n" +
+			"It also summarizes what is ready to push (JSON: ready_to_push{repos[{repo, role, branch, unpushed_commits, on_origin: true|false|\"unknown\", new_branch}], total_unpushed, missing_on_origin[], remote_checked}), " +
+			"computed from local refs only: status stays fetch-free. With --remote, origin is asked with git ls-remote whether each branch exists (an origin that cannot be queried is a typed fetch error). 'flutree push <workspace>' pushes it. Read-only.",
 		Args: requireName("Missing workspace name.", "Usage: flutree status <workspace> [--json]"),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			service := app.NewInspectService(&infraGit.Gateway{}, &infraSDK.Gateway{}, registry.NewDefault())
-			status, err := service.WorkspaceStatus(args[0])
+			status, err := service.WorkspaceStatusWithRemote(args[0], remote)
 			if err != nil {
 				return err
 			}
@@ -42,4 +45,6 @@ func newStatusCmd() *cobra.Command {
 			return nil
 		},
 	}
+	cmd.Flags().BoolVar(&remote, "remote", false, "Ask origin (git ls-remote) which workspace branches exist instead of reading local refs")
+	return cmd
 }

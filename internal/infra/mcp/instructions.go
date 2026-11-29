@@ -62,6 +62,7 @@ ASKING THE USER
 STATUS IS CHECKED, NOT ASSUMED
 - list_worktrees, workspace_status and flutree://workspace/{name} validate every worktree: the folder exists, git accepts it (rev-parse --git-dir), the source repository exists and lists the worktree in git worktree list. status is active, missing (folder gone), broken or completed; broken carries a reason: source_repo_missing, gitdir_missing or not_registered_in_source. A workspace takes the worst status of its worktrees (broken, then missing, then active).
 - When origin/<base> exists, workspace_status measures ahead/behind against it (compared_to) and reports local_base_behind plus a base_warning when the local base branch is stale. flutree never fetches on its own; it uses the refs as they are.
+- workspace_status also returns ready_to_push{repos[{repo, branch, unpushed_commits, on_origin: true|false|"unknown", new_branch}], total_unpushed, missing_on_origin[]} from local refs only (never fetches). Tell the user what is ready to push; with remote=true origin is asked with ls-remote (network; an unreachable origin is a git error: ask the user whether to fix access).
 - Fetching from a remote that cannot be reached (network, auth, unknown host) is an error with category git whose message says "fetch failed", never "the branch does not exist". A branch that is absent on a reachable remote is reported as not found.
 
 RULES

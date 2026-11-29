@@ -174,7 +174,7 @@ These cases cannot be automated until the expected behavior is chosen.
 | STA-03 | [2.3.0] | covered | `TestStateAheadBehindIsMeasuredAgainstOriginWhenTheLocalBaseIsStale` in `integration/state_e2e_test.go` |  |
 | STA-04 | [2.3.0] | covered | `TestE2EMCPWorkspaceStatusReportsDirtyWorktrees` in `integration/mcp_server_e2e_test.go` |  |
 | STA-05 | [2.3.0] | covered | `TestACC_STA05_StatusListsEveryLinkedRepository` in `integration/acceptance_setup_test.go`<br>`TestACC_STA05_StatusAndDoctorMarkAStaleBlockOverride` in `integration/acceptance_setup_test.go`<br>`TestStatusAndDoctorShowWhetherAWorkspaceIsLinked` in `integration/link_remote_e2e_test.go`<br>`TestACC_STA05_RenamingThePackageBranchMarksItsOverridesStale` in `integration/acceptance_regressions_test.go` | Decision: a block override whose ref differs from the real branch of its repository is a stale override (`stale_overrides`, text, JSON, MCP, doctor item); read-only. Renaming the branch of a package repository (not the root) is stale too. |
-| STA-06 | [NEW] | needs decision |  | [NEW] |
+| STA-06 | [NEW] | covered | `TestACC_STA06_StatusReportsUnpushedCommitsAndBranchesMissingOnOrigin` in `integration/acceptance_push_test.go`<br>`TestACC_STA06_StatusStaysFetchFreeAndRemoteAsksOrigin` in `integration/acceptance_push_test.go`<br>`TestACC_STA06_RemoteWithAnUnreachableOriginIsATypedError` in `integration/acceptance_push_test.go` | Decision (D7): `ready_to_push` in `status --json` and `workspace_status` from local refs (`on_origin: unknown` when the refs cannot tell), status stays fetch-free; opt-in `--remote` / `remote=true` uses ls-remote with typed errors. |
 | STA-07 | untagged | untested |  |  |
 | STA-08 | untagged | untested |  |  |
 
