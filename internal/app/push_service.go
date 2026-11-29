@@ -93,7 +93,10 @@ func (s *PushService) Run(input domain.PushInput) (domain.PushResult, error) {
 		}
 	}
 
-	ordered, source, warnings := s.orderMembers(root.Name, members)
+	ordered, source, warnings, err := s.orderMembers(root.Name, members)
+	if err != nil {
+		return result, err
+	}
 	result.OrderSource = source
 	result.Warnings = append(result.Warnings, warnings...)
 
@@ -117,9 +120,11 @@ func (s *PushService) Run(input domain.PushInput) (domain.PushResult, error) {
 	return result, nil
 }
 
-// orderMembers sorts members by the dependency order of link-remote. When the
-// graph cannot be detected the packages go before the root, with a warning.
-func (s *PushService) orderMembers(ws string, members []pushMember) ([]pushMember, string, []string) {
+// orderMembers sorts members by the dependency order of link-remote. Only an
+// undetectable graph (domain.IsNoDetectionSource) or a workspace with nothing to link
+// puts the packages before the root, with a warning; any other error from the
+// order source stops the plan.
+func (s *PushService) orderMembers(ws string, members []pushMember) ([]pushMember, string, []string, error) {
 	byPath := map[string]pushMember{}
 	for _, m := range members {
 		byPath[m.rec.Path] = m
@@ -129,6 +134,9 @@ func (s *PushService) orderMembers(ws string, members []pushMember) ([]pushMembe
 	var orderErr error
 	if s.order != nil {
 		steps, warnings, orderErr = s.order.WorkspacePushOrder(ws)
+	}
+	if orderErr != nil && !domain.IsNoDetectionSource(orderErr) {
+		return nil, "", nil, orderErr
 	}
 	source := "link_graph"
 	if s.order == nil || orderErr != nil || len(steps) == 0 {
@@ -142,7 +150,7 @@ func (s *PushService) orderMembers(ws string, members []pushMember) ([]pushMembe
 			out = append(out, m)
 		}
 		out = append(out, members[0])
-		return out, source, []string{"The dependency order could not be detected (" + reason + "), so the packages are pushed before the root. Run 'flutree link-remote " + ws + " --dry-run' to see why."}
+		return out, source, []string{"The dependency order could not be detected (" + reason + "), so the packages are pushed before the root. Run 'flutree link-remote " + ws + " --dry-run' to see why."}, nil
 	}
 	var out []pushMember
 	seen := map[string]bool{}
@@ -164,7 +172,7 @@ func (s *PushService) orderMembers(ws string, members []pushMember) ([]pushMembe
 			kept = append(kept, w)
 		}
 	}
-	return out, source, kept
+	return out, source, kept, nil
 }
 
 // planStep decides, for one repository, whether there is something to push.

@@ -105,14 +105,7 @@ func hasArgument(req mcplib.CallToolRequest, name string) bool {
 // without changing anything.
 const linkChoiceCancel = "cancel"
 
-// noDetectionSourcePrefix starts the precondition error link_remote reports when
-// a package's dependency graph cannot be detected.
-const noDetectionSourcePrefix = "Cannot tell which sibling packages"
-
-func isNoDetectionSource(err error) bool {
-	var appErr *domain.AppError
-	return errors.As(err, &appErr) && appErr.Category == domain.CategoryPrecondition && strings.HasPrefix(appErr.Message, noDetectionSourcePrefix)
-}
+func isNoDetectionSource(err error) bool { return domain.IsNoDetectionSource(err) }
 
 func describeLink(plan domain.LinkRemoteResult) string {
 	var b strings.Builder

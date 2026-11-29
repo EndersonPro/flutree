@@ -39,7 +39,10 @@ func TestPushOrderFallsBackToPackagesBeforeTheRoot(t *testing.T) {
 		{rec: domain.RegistryRecord{Path: "/a"}, role: "package", repo: "a"},
 		{rec: domain.RegistryRecord{Path: "/b"}, role: "package", repo: "b"},
 	}
-	ordered, source, warnings := s.orderMembers("ws", members)
+	ordered, source, warnings, err := s.orderMembers("ws", members)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if source != "fallback" || len(warnings) != 1 {
 		t.Fatalf("source=%q warnings=%v", source, warnings)
 	}
@@ -51,5 +54,5 @@ func TestPushOrderFallsBackToPackagesBeforeTheRoot(t *testing.T) {
 type failingOrder struct{}
 
 func (failingOrder) WorkspacePushOrder(string) ([]domain.LinkRemotePushStep, []string, error) {
-	return nil, nil, errors.New("graph not detectable")
+	return nil, nil, domain.NewError(domain.CategoryPrecondition, 3, domain.NoDetectionSourcePrefix+" pkg_a reaches: nothing.", "", nil)
 }

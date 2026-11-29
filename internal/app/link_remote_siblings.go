@@ -220,7 +220,7 @@ func (r *siblingResolver) graphSiblings(req siblingRequest, detect bool) ([]sibl
 	}
 	if len(missing) > 0 {
 		return nil, domain.NewError(domain.CategoryPrecondition, 3,
-			fmt.Sprintf("Cannot tell which sibling packages %s reaches: it depends on %s, there is no pubspec.lock for it and no copy of that dependency was found in the pub cache or in a local clone with the same origin URL. Nothing was changed.",
+			fmt.Sprintf(domain.NoDetectionSourcePrefix+" %s reaches: it depends on %s, there is no pubspec.lock for it and no copy of that dependency was found in the pub cache or in a local clone with the same origin URL. Nothing was changed.",
 				req.name, strings.Join(missing, ", ")),
 			"Run 'dart pub get' (or 'flutter pub get') in "+filepath.Dir(req.pubspec)+" so pubspec.lock lists its graph, or pass --package-overrides all (an override for a package outside the graph has no effect, it only adds lines) or --package-overrides none (link only the root).", nil)
 	}
