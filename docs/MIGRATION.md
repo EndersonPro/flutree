@@ -10,6 +10,25 @@ Each item states what changed, who is affected and what to do.
 
 ## Next release (unreleased)
 
+### Changed behavior
+
+- `flutree unlink-remote` (MCP `unlink_remote`) now refuses to remove a managed block whose
+  content differs from what `link-remote` wrote. It lists the changed lines per file, exits `3`
+  (MCP: `precondition` error) and changes nothing in any repository. New blocks carry
+  `# flutree:sum` fingerprint comment lines before `# flutree:managed-end`; blocks written by
+  older versions have none, are never checked and unlink as before. **Who is affected:** scripts
+  that edit a block by hand and then run `unlink-remote`. **What to do:** review the listed
+  lines, or pass `--force` (MCP `force: true`) to remove the block anyway. An unedited block
+  unlinks byte-identically as before, and an older flutree still removes a block written by
+  this version (it removes every line between the markers).
+- `unlink-remote --pin <package>=<tag>` (MCP `pin`) now looks the tag up on the package's
+  origin (`git ls-remote --tags`) before writing anything: a missing tag fails (exit `2`), an
+  origin that cannot be asked is a `git` error `could not check tag <tag> of <package> on
+  origin: <reason>`; nothing is written in either case. **What to do:** push the tag first, or
+  pass `--offline` (MCP `offline: true`) to skip the check. `--json` gains `remote_checked`.
+- `status` and `doctor` (and MCP `workspace_status` / `doctor`) report stale block overrides
+  (`stale_overrides[{file, package, ref, branch}]`, additive). Read-only.
+
 ### Deprecated
 
 Every release lists its deprecations here (see "Release cadence for breaking

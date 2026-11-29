@@ -82,6 +82,9 @@ type LinkRemoteGitPort interface {
 	// branch exists, without fetching. An unreachable origin is a typed fetch
 	// error (domain.ErrFetchFailed).
 	RemoteHeadExists(repoRoot, branch string) (bool, error)
+	// RemoteTagExists asks origin with `git ls-remote --tags` whether the tag
+	// exists, without fetching. Errors are typed like RemoteHeadExists.
+	RemoteTagExists(repoRoot, tag string) (bool, error)
 	// TracksFile reports whether file (relative to the worktree root) is tracked.
 	TracksFile(worktreePath, file string) (bool, error)
 	// EnsureLocalExclude adds pattern to the repository's local ignore file.

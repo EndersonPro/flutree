@@ -220,13 +220,13 @@ Notes:
 
 `flutree status WORKSPACE [--json]` prints one row per worktree (root and packages) with its status (and reason when `broken`), dirty state and ahead/behind, plus warnings.
 
-- `--json` prints the same object as the MCP `workspace_status` tool: `{name, branch, status, reason?, container_path, workspace_file?, root, packages[], pubspec_overrides, linked, linked_files[]}` (`linked` is true when a `pubspec.yaml` of the workspace holds a `link-remote` block); each worktree has `{name, role, path, repo_root, branch, status, reason?, exists, dirty, dirty_error?, base_branch?, ahead?, behind?, ahead_behind_note?, compared_to?, local_base_behind?, base_warning?}`. A repository whose packages live in subfolders (one worktree, several members) also has `members: [{package, subpath, path, pubspec_overrides: {path, exists, entries}}]` and no `pubspec_overrides` of its own.
+- `--json` prints the same object as the MCP `workspace_status` tool: `{name, branch, status, reason?, container_path, workspace_file?, root, packages[], pubspec_overrides, linked, linked_files[], stale_overrides[]}` (`linked` is true when a `pubspec.yaml` of the workspace holds a `link-remote` block; `stale_overrides` is `[{file, package, ref, branch}]`, empty when none, see [link-remote](#link-remote)); each worktree has `{name, role, path, repo_root, branch, status, reason?, exists, dirty, dirty_error?, base_branch?, ahead?, behind?, ahead_behind_note?, compared_to?, local_base_behind?, base_warning?}`. A repository whose packages live in subfolders (one worktree, several members) also has `members: [{package, subpath, path, pubspec_overrides: {path, exists, entries}}]` and no `pubspec_overrides` of its own.
 - When `refs/remotes/origin/<base>` exists, `ahead`/`behind` are measured against it (`compared_to`), `local_base_behind` says how far the local `<base>` is behind it and `base_warning` explains it, for example `local develop is 270 commits behind origin/develop; ahead/behind is measured against origin/develop`. Without that ref the local base is used. flutree never fetches; run `git fetch` to refresh the refs.
 - The exit code is `0` whenever the workspace is registered, whatever its status; an unknown workspace is a `precondition` error.
 
 ## doctor
 
-`flutree doctor [--json] [--fix] [--yes] [--prune-worktrees] [--base BRANCH]` is a read-only health report grouped by check with `[OK]`, `[WARN]` and `[ERR]`: `registry_vs_disk` (entries without a folder `[ERR]`, unregistered folders under `~/Documents/worktrees` `[WARN]` with their `kind`: `live_worktree`, `dead_git`, `empty_or_non_git` or `foreign_git`; remove them with `flutree prune --include-unregistered`), `worktree_health` (broken worktrees), `prunable_worktrees` (per source repo, from `git worktree list --porcelain`), `source_repos` (source clone gone), `merged_branches` (merged into `origin/<base>`, or the local base without an origin ref: ancestors, squash or rebase merges and, with `gh`, branches origin deleted after a merged pull request; a record without a recorded base gets an inferred one marked `base_inferred`, and `--base BRANCH` forces one; a tie between equally close bases is listed with `base_ambiguous` and `base_candidates` and never acted on; a branch whose reflog is gone is reported as "merge state unknown: reflog unavailable", never as unmerged), `dirty_worktrees`, `disk_usage` (per workspace, symlinks skipped), `linked_overrides` (only when a workspace holds a `link-remote` block: `[WARN]` with the `unlink-remote` command) and `mcp_binary` (path, live handshake, client entries).
+`flutree doctor [--json] [--fix] [--yes] [--prune-worktrees] [--base BRANCH]` is a read-only health report grouped by check with `[OK]`, `[WARN]` and `[ERR]`: `registry_vs_disk` (entries without a folder `[ERR]`, unregistered folders under `~/Documents/worktrees` `[WARN]` with their `kind`: `live_worktree`, `dead_git`, `empty_or_non_git` or `foreign_git`; remove them with `flutree prune --include-unregistered`), `worktree_health` (broken worktrees), `prunable_worktrees` (per source repo, from `git worktree list --porcelain`), `source_repos` (source clone gone), `merged_branches` (merged into `origin/<base>`, or the local base without an origin ref: ancestors, squash or rebase merges and, with `gh`, branches origin deleted after a merged pull request; a record without a recorded base gets an inferred one marked `base_inferred`, and `--base BRANCH` forces one; a tie between equally close bases is listed with `base_ambiguous` and `base_candidates` and never acted on; a branch whose reflog is gone is reported as "merge state unknown: reflog unavailable", never as unmerged), `dirty_worktrees`, `disk_usage` (per workspace, symlinks skipped), `linked_overrides` (only when a workspace holds a `link-remote` block: `[WARN]` with the `unlink-remote` command, and one `[WARN]` per stale override) and `mcp_binary` (path, live handshake, client entries).
 
 - Exit code `0` when there is no `[ERR]`, `1` otherwise.
 - `--json` prints `{schema: "flutree.doctor/v1", ok, summary: {ok, warn, err}, checks: [{id, title, status, items[]}], fixes[], applied?}`.
@@ -322,7 +322,7 @@ dependency_overrides:
 - `--dry-run` writes nothing (it still checks origin). flutree never commits or pushes: it only changes the files, and `git status` shows them as modified `pubspec.yaml`.
 - `--json` prints `flutree.link_remote/v1`; see the README for the field list. A root-only workspace has nothing to link and reports a warning.
 
-`status` and `doctor` show whether a workspace is linked: `flutree status <ws> --json` has `linked` and `linked_files`, and `doctor` adds a `linked_overrides` warning (only when something is linked).
+`status` and `doctor` show whether a workspace is linked: `flutree status <ws> --json` has `linked` and `linked_files`, and `doctor` adds a `linked_overrides` warning (only when something is linked). Both compare the `ref` of every managed override with the branch actually checked out in the repository it points to: a mismatch (the branch was renamed or switched after `link-remote`) is a stale override, shown as `Stale override:` in `status`, as an extra `[WARN]` of `linked_overrides` in `doctor`, and as `stale_overrides[{file, package, ref, branch}]` in `--json` (also in the MCP results). Re-run `flutree link-remote <workspace>` to refresh it. Read-only.
 
 ```bash
 flutree link-remote feature-login --dry-run
@@ -333,15 +333,19 @@ flutree link-remote feature-login --package-overrides all --offline --dry-run
 
 ## unlink-remote
 
-`flutree unlink-remote <workspace> [--pin <package>=<ref>]... [--json]`
+`flutree unlink-remote <workspace> [--pin <package>=<ref>]... [--offline] [--force] [--json]`
 
 Removes exactly the managed blocks, gives back the manual entries a take-over kept and regenerates `pubspec_overrides.yaml`. If nothing else changed, each `pubspec.yaml` ends up byte-identical to its content before `link-remote` (also without a final newline and with CRLF). Running it on a workspace that is not linked changes nothing.
 
-`--pin <package>=<ref>` (repeatable) replaces that package's managed override with a pinned git override outside the block (same `url` and `path`, the `ref` you give): the step after "merge the package, tag it". A package without a managed override cannot be pinned (input error, nothing changes). The pin stays in `pubspec.yaml`, so it is yours to commit.
+`--pin <package>=<ref>` (repeatable) replaces that package's managed override with a pinned git override outside the block (same `url` and `path`, the `ref` you give): the step after "merge the package, tag it". A package without a managed override cannot be pinned (input error, nothing changes). The pin stays in `pubspec.yaml`, so it is yours to commit. Before anything is written each pinned tag is looked up on the origin of that package (`git ls-remote --tags`, nothing is fetched): a missing tag fails and writes nothing, and an origin that cannot be asked stops with `could not check tag <tag> of <package> on origin: <reason>` (same typed reasons as `link-remote`). `--offline` skips the check with a warning; `--json` always has `remote_checked` (`false` only with `--offline` and a pin).
+
+If somebody edited a managed block by hand (a line changed, added or removed), `unlink-remote` lists the changed lines per file, exits `3` and changes nothing in any repository. `--force` removes the block anyway (the edits are lost). Blocks written by older flutree versions have no fingerprint and are never checked.
 
 ```bash
 flutree unlink-remote feature-login
 flutree unlink-remote feature-login --pin core=v1.4.0
+flutree unlink-remote feature-login --pin core=v1.4.0 --offline
+flutree unlink-remote feature-login --force
 ```
 
 ## check-unlinked

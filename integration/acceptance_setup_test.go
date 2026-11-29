@@ -908,3 +908,122 @@ func TestACC_STA05_StatusListsEveryLinkedRepository(t *testing.T) {
 		t.Errorf("linked_files = %v, want exactly %v", doc.LinkedFiles, want)
 	}
 }
+
+// STA-05 (decision L10): status and doctor compare the ref of every managed
+// override with the real current branch of the repository it points to. A
+// mismatch is reported as stale (text, JSON and MCP) with a hint to re-run
+// link-remote; both stay read-only.
+func TestACC_STA05_StatusAndDoctorMarkAStaleBlockOverride(t *testing.T) {
+	s := newLinkScenario(t)
+	s.env = append(s.env, "GIT_TERMINAL_PROMPT=0", "PUB_CACHE="+t.TempDir())
+	s.pushAll(t)
+	s.link(t)
+
+	type stale struct {
+		File    string `json:"file"`
+		Package string `json:"package"`
+		Ref     string `json:"ref"`
+		Branch  string `json:"branch"`
+	}
+	statusDoc := func() (res e2eResult, doc struct {
+		Stale []stale `json:"stale_overrides"`
+	}) {
+		res = s.run(t, "status", s.name, "--json")
+		res.requireCode(t, 0)
+		decodeJSONInto(t, res.stdout, &doc)
+		return res, doc
+	}
+
+	// A fresh link is not stale, and the field is present (empty) in JSON.
+	res, doc := statusDoc()
+	if len(doc.Stale) != 0 || !strings.Contains(res.stdout, `"stale_overrides": []`) {
+		t.Fatalf("a fresh link has no stale override: %s", res.stdout)
+	}
+	if text := s.run(t, "status", s.name); strings.Contains(text.stdout, "tale override") {
+		t.Errorf("a fresh link prints no stale line:\n%s", text.stdout)
+	}
+
+	// pkg-a moves to another branch: the overrides that point at it are stale.
+	runGit(t, s.wt["pkg-a"], "checkout", "-b", "feature/renamed")
+	before := map[string]string{}
+	for repo := range s.wt {
+		before[repo] = s.read(t, repo, "pubspec.yaml")
+	}
+	_, doc = statusDoc()
+	files := map[string]bool{}
+	for _, st := range doc.Stale {
+		if st.Package != "pkg_a" || st.Ref != s.branch || st.Branch != "feature/renamed" {
+			t.Errorf("unexpected stale entry %+v", st)
+		}
+		files[st.File] = true
+	}
+	for _, repo := range []string{"root-app", "pkg-hub"} {
+		if !files[filepath.Join(s.wt[repo], "pubspec.yaml")] {
+			t.Errorf("%s holds a stale pkg_a override: %+v", repo, doc.Stale)
+		}
+	}
+	if len(doc.Stale) != 2 {
+		t.Errorf("only the two pkg_a overrides are stale: %+v", doc.Stale)
+	}
+	text := s.run(t, "status", s.name)
+	text.requireCode(t, 0)
+	for _, want := range []string{"tale override", "pkg_a", "feature/renamed", "flutree link-remote " + s.name} {
+		if !strings.Contains(text.stdout, want) {
+			t.Errorf("status text lacks %q:\n%s", want, text.stdout)
+		}
+	}
+
+	// doctor: a warn item per stale override, JSON carries the same fields.
+	dr := s.run(t, "doctor", "--json")
+	var report struct {
+		Checks []struct {
+			ID    string `json:"id"`
+			Items []struct {
+				Status  string  `json:"status"`
+				Message string  `json:"message"`
+				Stale   []stale `json:"stale_overrides"`
+			} `json:"items"`
+		} `json:"checks"`
+	}
+	decodeJSONInto(t, dr.stdout, &report)
+	found := 0
+	for _, c := range report.Checks {
+		for _, item := range c.Items {
+			if c.ID == "linked_overrides" && len(item.Stale) == 1 {
+				found++
+				if item.Status != "warn" || !strings.Contains(item.Message, "link-remote") || item.Stale[0].Branch != "feature/renamed" {
+					t.Errorf("doctor item = %+v", item)
+				}
+			}
+		}
+	}
+	if found != 2 {
+		t.Errorf("doctor lists the two stale overrides, got %d:\n%s", found, dr.stdout)
+	}
+	if out := s.run(t, "doctor").stdout; !strings.Contains(out, "stale override") {
+		t.Errorf("doctor text mentions the stale override:\n%s", out)
+	}
+
+	// MCP: workspace_status and doctor carry the same data.
+	st := toolJSON(t, s.root, s.env, "workspace_status", map[string]any{"name": s.name})
+	if len(asSlice(t, st["stale_overrides"])) != 2 {
+		t.Errorf("workspace_status stale_overrides = %v", st["stale_overrides"])
+	}
+	if !strings.Contains(callMCPTool(t, s.root, s.env, "doctor", map[string]any{}).text(t), "stale_overrides") {
+		t.Errorf("MCP doctor lacks stale_overrides")
+	}
+
+	// Read-only: nothing changed.
+	for repo, want := range before {
+		if got := s.read(t, repo, "pubspec.yaml"); got != want {
+			t.Errorf("%s changed:\n%s", repo, got)
+		}
+	}
+
+	// Re-running link-remote is the documented way out.
+	s.run(t, "unlink-remote", s.name).requireCode(t, 0)
+	s.link(t, "--on-unpushed", "continue")
+	if _, doc = statusDoc(); len(doc.Stale) != 0 {
+		t.Errorf("after re-linking nothing is stale: %+v", doc.Stale)
+	}
+}

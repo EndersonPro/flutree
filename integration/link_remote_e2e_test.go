@@ -719,6 +719,8 @@ func TestCheckUnlinkedExitCodes(t *testing.T) {
 func TestUnlinkRemotePinReplacesTheManagedEntryOutsideTheBlock(t *testing.T) {
 	s := newLinkScenario(t)
 	s.pushAll(t)
+	runGit(t, s.wt["pkg-a"], "tag", "v1.0.0")
+	runGit(t, s.wt["pkg-a"], "push", "origin", "v1.0.0")
 	s.link(t)
 
 	if res := s.run(t, "unlink-remote", s.name, "--pin", "nothing=v1"); res.code != 2 || !strings.Contains(res.stderr, "no managed override") {

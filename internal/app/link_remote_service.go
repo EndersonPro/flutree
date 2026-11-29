@@ -883,7 +883,7 @@ func (s *LinkRemoteService) Unlink(input domain.UnlinkRemoteInput) (domain.Unlin
 		return domain.UnlinkRemoteResult{}, err
 	}
 	result := domain.UnlinkRemoteResult{Schema: domain.UnlinkRemoteSchema, Workspace: ws,
-		Files: []domain.UnlinkRemoteFile{}, Overrides: []string{}}
+		Files: []domain.UnlinkRemoteFile{}, Overrides: []string{}, RemoteChecked: !input.Offline}
 
 	type change struct {
 		member  int
@@ -894,11 +894,15 @@ func (s *LinkRemoteService) Unlink(input domain.UnlinkRemoteInput) (domain.Unlin
 	var changes []change
 	pinned := map[string]bool{}
 	removed := map[int][]string{}
+	var edited []string
 	for i, m := range members {
 		for _, pubspec := range workspacePubspecs(m) {
 			raw, err := os.ReadFile(pubspec)
 			if err != nil {
 				return result, err
+			}
+			if edits := managedBlockEdits(string(raw), ws); len(edits) > 0 && !input.Force {
+				edited = append(edited, describeBlockEdits(m.repoName, pubspec, edits))
 			}
 			next, removal, err := stripManagedBlock(string(raw), ws, input.Pin)
 			if err != nil {
@@ -922,11 +926,24 @@ func (s *LinkRemoteService) Unlink(input domain.UnlinkRemoteInput) (domain.Unlin
 			result.Files = append(result.Files, file)
 		}
 	}
+	if len(edited) > 0 {
+		return result, domain.NewError(domain.CategoryPrecondition, 3,
+			"The managed block of workspace '"+ws+"' was edited by hand; nothing was changed.",
+			strings.Join(edited, "\n")+"\nRemoving the block would lose these edits. Review them, or run 'flutree unlink-remote "+ws+" --force' (MCP: force=true) to remove the block anyway.", nil)
+	}
 	for _, name := range sortedPinNames(input.Pin) {
 		if !pinned[name] {
 			return result, domain.NewError(domain.CategoryInput, 2,
 				"Package '"+name+"' has no managed override in workspace '"+ws+"' to pin.",
 				"Run 'flutree status "+ws+"' to see the linked files; --pin takes <package>=<ref>.", nil)
+		}
+	}
+	result.RemoteChecked = !input.Offline
+	if len(pinned) > 0 {
+		if input.Offline {
+			result.Warnings = append(result.Warnings, "Offline: the pinned tags ("+pinList(input.Pin, pinned)+") were not checked on origin (--offline), so a tag that does not exist there is accepted. Make sure each one is pushed before merging.")
+		} else if err := s.checkPinTags(members, input.Pin, pinned); err != nil {
+			return result, err
 		}
 	}
 	for _, c := range changes {
@@ -972,6 +989,67 @@ func (s *LinkRemoteService) Unlink(input domain.UnlinkRemoteInput) (domain.Unlin
 		}
 	}
 	return result, nil
+}
+
+// describeBlockEdits lists the changed lines of one file for the refusal.
+func describeBlockEdits(repo, pubspec string, edits []blockEdit) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s (%s):", repo, pubspec)
+	for _, e := range edits {
+		for _, line := range e.Changed {
+			fmt.Fprintf(&b, "\n  changed or added (block at line %d): %s", e.Line, strings.TrimSpace(line))
+		}
+		if e.Missing > 0 {
+			fmt.Fprintf(&b, "\n  %d line(s) flutree wrote are gone (block at line %d)", e.Missing, e.Line)
+		}
+	}
+	return b.String()
+}
+
+// pinList renders the pins that apply, sorted, as package=tag.
+func pinList(pin map[string]string, applied map[string]bool) string {
+	var parts []string
+	for _, name := range sortedPinNames(pin) {
+		if applied[name] {
+			parts = append(parts, name+"="+pin[name])
+		}
+	}
+	return strings.Join(parts, ", ")
+}
+
+// checkPinTags asks the origin of each pinned package (git ls-remote --tags,
+// no fetch) whether the tag exists. A missing tag is an input error and an
+// origin that cannot be asked is the typed "could not check ... on origin".
+func (s *LinkRemoteService) checkPinTags(members []linkMember, pin map[string]string, pinned map[string]bool) error {
+	for _, name := range sortedPinNames(pin) {
+		if !pinned[name] {
+			continue
+		}
+		var owner *linkMember
+		for i, m := range members {
+			for _, node := range m.packageNodes(i) {
+				if node.name == name {
+					owner = &members[i]
+				}
+			}
+		}
+		if owner == nil {
+			return domain.NewError(domain.CategoryPrecondition, 3,
+				"Cannot find the repository of package '"+name+"' in workspace to check its tag on origin.",
+				"Pass --offline (MCP: offline=true) to pin without checking origin.", nil)
+		}
+		found, err := s.git.RemoteTagExists(owner.path, pin[name])
+		if err != nil {
+			return originLookupError("tag '"+pin[name]+"' of "+name, owner.repoName, err,
+				"Nothing was changed. Fix the network or the credentials and run again, or pass --offline to pin without checking origin.")
+		}
+		if !found {
+			return domain.NewError(domain.CategoryInput, 2,
+				"Tag '"+pin[name]+"' of package '"+name+"' does not exist on origin ("+owner.repoName+"). Nothing was changed.",
+				"Push the tag first ('git push origin "+pin[name]+"' in "+owner.repoName+"), or pass --offline (MCP: offline=true) to pin without checking origin.", nil)
+		}
+	}
+	return nil
 }
 
 // skippedDirs are never searched by check-unlinked: they hold generated or
