@@ -501,6 +501,66 @@ func TestACC_PSH04_RepositoriesWithNothingToPushAreSkipped(t *testing.T) {
 	}
 }
 
+// PSH-04 review finding: a push destination that already exists is compared
+// with its own remote branch. A ticket branch fast-forwarded to a newer
+// origin/main has a tip that origin/main already contains, but
+// origin/<ticket> is behind, so it must still be pushed (and status lists it).
+func TestACC_PSH_AnExistingDestinationBehindItsTipIsPushedEvenWhenAnotherOriginBranchHasIt(t *testing.T) {
+	s := newLinkScenario(t)
+	s.pushAll(t)
+
+	// A teammate advances origin/main; the ticket branch fast-forwards to it.
+	clone := filepath.Join(t.TempDir(), "mate")
+	runGit(t, filepath.Dir(clone), "clone", "-q", "-b", "main", s.origin["pkg-a"], clone)
+	runGit(t, clone, "config", "user.email", "mate@example.com")
+	runGit(t, clone, "config", "user.name", "Mate")
+	accPshCommit(t, clone, "upstream.txt")
+	runGit(t, clone, "push", "-q", "origin", "main")
+	wt := s.wt["pkg-a"]
+	runGit(t, wt, "fetch", "-q", "origin")
+	runGit(t, wt, "merge", "-q", "--ff-only", "origin/main")
+
+	ready := accPshStatus(t, s)
+	unpushed, onOrigin, newBranch := ready.repo(t, "pkg-a")
+	if unpushed != 1 || onOrigin != true || newBranch {
+		t.Errorf("pkg-a ready_to_push: unpushed=%d on_origin=%v new_branch=%v, want 1/true/false (origin/%s is behind)", unpushed, onOrigin, newBranch, s.branch)
+	}
+	if ready.TotalUnpushed != 1 {
+		t.Errorf("total_unpushed = %d, want 1", ready.TotalUnpushed)
+	}
+
+	plan, _ := accPshRun(t, s, 0, "--dry-run")
+	if got := plan.planRepos("push"); len(got) != 1 || got[0] != "pkg-a" {
+		t.Fatalf("pkg-a must be planned for push: %v\n%+v", got, plan.Plan)
+	}
+	if step := plan.step(t, "pkg-a"); step.Commits != 1 {
+		t.Errorf("pkg-a commits = %d, want 1", step.Commits)
+	}
+
+	done, _ := accPshRun(t, s, 0, "--yes")
+	if got := done.pushed(); len(got) != 1 || got[0] != "pkg-a" {
+		t.Fatalf("pushed = %v, want [pkg-a]", got)
+	}
+	if want, got := accSynHead(t, wt), strings.TrimSpace(runGit(t, s.origin["pkg-a"], "rev-parse", s.branch)); got != want {
+		t.Errorf("origin/%s = %s, want the workspace tip %s", s.branch, got, want)
+	}
+}
+
+// A destination that is ahead of the workspace branch (the branch is behind
+// origin) is reported, not pushed.
+func TestACC_PSH_AnExistingDestinationAheadOfTheBranchIsSkippedAsBehindOrigin(t *testing.T) {
+	s := newLinkScenario(t)
+	accPshCommit(t, s.wt["pkg-a"], "mine.txt")
+	s.pushAll(t)
+	runGit(t, s.wt["pkg-a"], "reset", "-q", "--hard", "HEAD~1")
+
+	plan, _ := accPshRun(t, s, 0, "--dry-run")
+	step := plan.step(t, "pkg-a")
+	if step.Action != "skip" || !strings.Contains(step.Reason, "behind origin") {
+		t.Errorf("pkg-a = %+v, want skip with a 'behind origin' reason", step)
+	}
+}
+
 // Safety rules of the plan: the base branch and a detached HEAD are refused,
 // uncommitted work and uncommitted managed blocks are warned about.
 func TestACC_PSH_RefusesTheBaseBranchAndADetachedHead(t *testing.T) {

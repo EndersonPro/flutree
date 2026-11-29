@@ -250,6 +250,17 @@ type PushStatusPort interface {
 	UpstreamIsOrigin(repoRoot, branch string) bool
 }
 
+// OriginBranchDeltaPort compares a branch with its own remote-tracking ref
+// (refs/remotes/origin/<branch>), not with every origin ref: UnpushedCommits
+// excludes whatever any origin branch contains, so it cannot say whether the
+// destination branch itself is current. Local refs only.
+type OriginBranchDeltaPort interface {
+	// OriginBranchDelta counts the commits of branch missing from
+	// origin/<branch> (ahead) and the commits of origin/<branch> missing from
+	// branch (behind). known is false when origin/<branch> does not exist locally.
+	OriginBranchDelta(repoRoot, branch string) (ahead, behind int, known bool, err error)
+}
+
 // RemoteHeadPort is the optional git capability behind `status --remote`: it
 // asks origin (ls-remote, no fetch) whether a branch exists. An unreachable
 // origin is a typed fetch error (domain.ErrFetchFailed).

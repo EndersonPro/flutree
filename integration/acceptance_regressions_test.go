@@ -526,8 +526,8 @@ func TestACC_PSH_MCPDeclineAndCancelPushNothing(t *testing.T) {
 
 // SYN: a pubspec.yaml whose only local difference is the link_remote managed
 // block does not make the worktree dirty: an unrelated origin change syncs and
-// the block stays. When origin changes pubspec.yaml too, the merge would
-// overwrite the local diff: the repository fails (exit 1) and stays untouched.
+// the block stays. When origin changes pubspec.yaml too, the block is set aside
+// while git updates the branch and regenerated on top of the new content.
 func TestACC_SYN_ManagedBlockOnlyPubspecDiffStillSyncs(t *testing.T) {
 	linked := func(t *testing.T) *linkScenario {
 		s := newAccLinkScenario(t)
@@ -551,24 +551,19 @@ func TestACC_SYN_ManagedBlockOnlyPubspecDiffStillSyncs(t *testing.T) {
 			t.Errorf("the upstream change must arrive, got %q", got)
 		}
 	})
-	t.Run("origin also changing pubspec.yaml fails and leaves the worktree untouched", func(t *testing.T) {
+	t.Run("origin also changing pubspec.yaml syncs: the block is set aside and comes back", func(t *testing.T) {
 		s := linked(t)
-		accRegAdvanceOrigin(t, s, "root-app", "pubspec.yaml", "name: root_app\n# changed upstream\n"+linkSDK)
-		before := accLifeSnapshot(t, s)
+		accRegAdvanceOrigin(t, s, "root-app", "pubspec.yaml", "name: root_app\n# changed upstream\n"+linkSDK+"\ndependencies:\n  pkg_hub:\n    git:\n      url: "+s.origin["pkg-hub"]+"\n      ref: main\n")
 		res := s.run(t, "sync", s.name, "--yes", "--json")
-		res.requireCode(t, 1)
+		res.requireCode(t, 0)
 		var out accSynResult
 		decodeJSONInto(t, res.stdout, &out)
-		if root := out.repo(t, "root-app"); root.Action != "failed" || root.Applied {
-			t.Errorf("root = %+v, want a failed, unapplied repository", root)
+		if root := out.repo(t, "root-app"); root.Action == "failed" || !root.Applied {
+			t.Errorf("root = %+v, want an applied repository", root)
 		}
-		after := accLifeSnapshot(t, s)
-		for key, want := range before {
-			if strings.HasPrefix(key, "root-app/") || strings.HasPrefix(key, "root-app@") {
-				if after[key] != want {
-					t.Errorf("%s changed after the failed sync", key)
-				}
-			}
+		got := s.read(t, "root-app", "pubspec.yaml")
+		if !strings.Contains(got, "# changed upstream") || !strings.Contains(got, "flutree:managed-begin") {
+			t.Errorf("the upstream change and the managed block must both be there:\n%s", got)
 		}
 		gitDir := strings.TrimSpace(runGit(t, s.wt["root-app"], "rev-parse", "--absolute-git-dir"))
 		if exists(filepath.Join(gitDir, "MERGE_HEAD")) {

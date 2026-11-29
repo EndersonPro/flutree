@@ -3,7 +3,10 @@ package git
 import (
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
+
+	"github.com/EndersonPro/flutree/internal/domain"
 )
 
 // OriginBranchTracked reports, from local refs only (nothing touches the
@@ -23,6 +26,30 @@ func (g *Gateway) OriginBranchTracked(repoRoot, branch string) (tracked, known b
 		return false, false, nil
 	}
 	return g.refExists(repoRoot, "refs/remotes/origin/"+branch), true, nil
+}
+
+// OriginBranchDelta counts the commits of branch that refs/remotes/origin/<branch>
+// lacks (ahead) and the commits of that ref the branch lacks (behind), from
+// local refs only. known is false when either ref does not exist.
+func (g *Gateway) OriginBranchDelta(repoRoot, branch string) (ahead, behind int, known bool, err error) {
+	branch = strings.TrimSpace(branch)
+	if branch == "" || !g.refExists(repoRoot, "refs/remotes/origin/"+branch+"^{commit}") || !g.refExists(repoRoot, "refs/heads/"+branch+"^{commit}") {
+		return 0, 0, false, nil
+	}
+	out, err := g.run(repoRoot, "rev-list", "--left-right", "--count", "refs/remotes/origin/"+branch+"...refs/heads/"+branch)
+	if err != nil {
+		return 0, 0, false, err
+	}
+	parts := strings.Fields(out)
+	if len(parts) != 2 {
+		return 0, 0, false, domain.NewError(domain.CategoryGit, 1, "Unexpected rev-list output.", out, nil)
+	}
+	behind, errB := strconv.Atoi(parts[0])
+	ahead, errA := strconv.Atoi(parts[1])
+	if errB != nil || errA != nil {
+		return 0, 0, false, domain.NewError(domain.CategoryGit, 1, "Failed to parse the ahead/behind counters.", out, nil)
+	}
+	return ahead, behind, true, nil
 }
 
 // UpstreamIsOrigin reports whether branch already tracks origin/<branch>
