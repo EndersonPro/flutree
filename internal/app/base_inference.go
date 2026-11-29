@@ -183,9 +183,13 @@ func methodIfMerged(v mergeVerdict) string {
 	return ""
 }
 
+// baseChoiceHint says how to choose the base in prune and doctor.
+const baseChoiceHint = "pass --base to choose"
+
 // describeAmbiguousBase explains a tie: which bases are equally close and
-// which of them the branch is merged into.
-func describeAmbiguousBase(candidates []domain.BaseCandidate) string {
+// which of them the branch is merged into. choice says how the user resolves
+// it in the calling command (baseChoiceHint for commands with --base).
+func describeAmbiguousBase(candidates []domain.BaseCandidate, choice string) string {
 	names := make([]string, 0, len(candidates))
 	var merged, open []string
 	for _, c := range candidates {
@@ -209,7 +213,7 @@ func describeAmbiguousBase(candidates []domain.BaseCandidate) string {
 	default:
 		msg += "; not merged into any of them"
 	}
-	return msg + "; pass --base to choose"
+	return msg + "; " + choice
 }
 
 // NewDefaultBaseSource reads the configured default base of a record from the

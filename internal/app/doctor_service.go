@@ -418,7 +418,7 @@ func (s *DoctorService) checkMerged(records []domain.RegistryRecord, states map[
 				anyMerged = anyMerged || c.Merged
 			}
 			if anyMerged {
-				item.Message = "branch '" + rec.Branch + "': " + describeAmbiguousBase(item.BaseCandidates) +
+				item.Message = "branch '" + rec.Branch + "': " + describeAmbiguousBase(item.BaseCandidates, baseChoiceHint) +
 					"; flutree does not act on a guess"
 				items = append(items, item)
 			}

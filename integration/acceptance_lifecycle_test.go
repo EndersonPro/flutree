@@ -1391,6 +1391,33 @@ func TestACC_CMP06_TieBetweenBasesKeepsTheBranchAndReportsTheCandidates(t *testi
 	}
 }
 
+// complete has no --base: its tie message says how to resolve the base there,
+// and following that advice makes the next run decide.
+func TestACC_CMP06_TieMessageOfCompleteNamesAWayThatExists(t *testing.T) {
+	home := t.TempDir()
+	w := tiedWorkspace(t, home, "cmp6-hint")
+	runGit(t, w.wt, "push", "-q", "origin", w.branch)
+
+	out := completeJSON(t, home, w.name, "--delete-merged-branches")
+	b := branchOutcome(t, out, w.branch)
+	reason, _ := b["reason"].(string)
+	if strings.Contains(reason, "--base") || !strings.Contains(reason, "config set --project") || !strings.Contains(reason, "base_branch") {
+		t.Fatalf("complete has no --base; the reason must name a way that exists: %q", reason)
+	}
+	if res := runE2E(t, t.TempDir(), testEnv(home), "complete", w.name, "--base", "main"); res.code == 0 {
+		t.Fatal("complete must not accept --base (the hint must not suggest it)")
+	}
+
+	// The advice works: with the base recorded the same tie is decided.
+	w2 := tiedWorkspace(t, home, "cmp6-hint2")
+	runGit(t, w2.wt, "push", "-q", "origin", w2.branch)
+	runE2E(t, t.TempDir(), testEnv(home), "config", "set", "base_branch", "main", "--project", w2.repo).requireCode(t, 0)
+	out = completeJSON(t, home, w2.name, "--delete-merged-branches")
+	if b := branchOutcome(t, out, w2.branch); w2.branchExists(t) || b == nil || b["status"] != "deleted" {
+		t.Errorf("a configured base_branch resolves the tie: exists=%v outcome=%v", w2.branchExists(t), b)
+	}
+}
+
 // complete without --delete-merged-branches keeps every branch and adds no
 // field to a clean completion.
 func TestACC_CMP02_CompleteWithoutTheFlagIsUnchanged(t *testing.T) {

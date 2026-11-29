@@ -207,7 +207,7 @@ func (s *CompleteService) deleteOne(outcome *domain.BranchOutcome, t domain.Regi
 	if inferred.Ambiguous {
 		outcome.BaseAmbiguous = true
 		outcome.BaseCandidates = evaluateBaseCandidates(s.git, t.RepoRoot, t.Branch, inferred.Candidates)
-		outcome.Reason = describeAmbiguousBase(outcome.BaseCandidates)
+		outcome.Reason = describeAmbiguousBase(outcome.BaseCandidates, "record the base with 'flutree config set --project "+t.RepoRoot+" base_branch <branch>' and run complete again")
 		return
 	}
 	verdict := detectMerge(s.git, t.RepoRoot, t.Branch, inferred.Base)

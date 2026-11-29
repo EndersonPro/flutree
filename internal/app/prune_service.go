@@ -411,7 +411,7 @@ func applyAmbiguousBase(git GitPort, rec domain.RegistryRecord, inferred baseInf
 			merged++
 		}
 	}
-	wt.Warning = describeAmbiguousBase(wt.BaseCandidates)
+	wt.Warning = describeAmbiguousBase(wt.BaseCandidates, baseChoiceHint)
 	if merged > 0 && merged < len(wt.BaseCandidates) {
 		// unmerged_commits keeps the real count against the base that was
 		// picked; worktreeUnverified reads the ambiguity from the candidates.
