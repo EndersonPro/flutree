@@ -349,7 +349,7 @@ Removes exactly the managed blocks, gives back the manual entries a take-over ke
 
 `--pin <package>=<ref>` (repeatable) replaces that package's managed override with a pinned git override outside the block (same `url` and `path`, the `ref` you give): the step after "merge the package, tag it". A package without a managed override cannot be pinned (input error, nothing changes). The pin stays in `pubspec.yaml`, so it is yours to commit. Before anything is written each pinned ref is looked up on the origin of that package (`git ls-remote` over tags and branches, nothing is fetched): a tag or a branch of origin is accepted; a full 40-character commit sha cannot be looked up, so it is accepted with a warning and reported `checked: false`; any other ref fails (`Ref '<ref>' of package '<package>' does not exist on origin`) and writes nothing; an origin that cannot be asked stops with `could not check ref <ref> of <package> on origin: <reason>` (same typed reasons as `link-remote`). `--offline` skips the check with a warning. `--json` has `pins[{package, ref, kind, checked}]` (only with a pin; `kind` is `tag`, `branch`, `sha` or `ref` when not looked up) and `remote_checked`, which is `true` only when origin was asked about at least one pin (`false` without `--pin`, with `--offline`, or when every pin is a sha).
 
-If somebody edited a managed block by hand (a line changed, added or removed), `unlink-remote` lists the changed lines per file, exits `3` and changes nothing in any repository. `--force` removes the block anyway (the edits are lost). If the `# flutree:sum` lines themselves were edited, the refusal says "the checksum lines were edited" (and lists only the lines it can prove changed). Blocks written by older flutree versions have no fingerprint and are never checked.
+If somebody edited a managed block by hand (a line changed, added or removed), `unlink-remote` lists the changed lines per file, fails with a `precondition` error (exit `1`) and changes nothing in any repository. `--force` removes the block anyway (the edits are lost). If the `# flutree:sum` lines themselves were edited, the refusal says "the checksum lines were edited" (and lists only the lines it can prove changed). Blocks written by older flutree versions have no fingerprint and are never checked.
 
 ```bash
 flutree unlink-remote feature-login
@@ -385,7 +385,7 @@ flutree sync feature-login --ff-only --yes --json
 - Without `--yes` (or with `--dry-run`) it only prints the plan and pushes nothing. `--json` prints `{schema: "flutree.push/v1", workspace, dry_run, applied, order_source, plan[{order, repo, role, branch, path, commits, set_upstream, new_branch, action: push|skip, reason}], pushed[{repo, branch, commits, set_upstream}], failed: null | {repo, branch, kind: rejected|network|credentials|git, message, hint, output?}, not_attempted[], warnings[]}`.
 - With `--yes` it runs `git push [-u] origin <branch>` in that order and nothing else. There is no force option and no `+` refspec. It stops at the first failure and exits 1; `pushed`, `failed` and `not_attempted` say where it stopped. A non-fast-forward rejection (`kind: rejected`) comes with a hint to run `flutree sync`.
 - `order_source` is `link_graph` (the dependency graph of `link-remote`) or `fallback`: when the graph cannot be detected the packages go before the root and a warning says so.
-- Repositories with nothing to push are skipped (`action: skip`, with the reason). The base branch and a detached HEAD are refused (precondition error, exit 3). Uncommitted changes and uncommitted `link-remote` managed blocks are warned about: push sends commits only.
+- Repositories with nothing to push are skipped (`action: skip`, with the reason). The base branch and a detached HEAD are refused (`precondition` error, exit `1`). Uncommitted changes and uncommitted `link-remote` managed blocks are warned about: push sends commits only.
 - The plan asks origin with `git ls-remote` which branches exist; an origin that cannot be queried is the typed error `could not check branches on origin: <reason>` (category `git`). `--offline` plans from the local refs without asking.
 - MCP: `push_workspace(name, dry_run, confirm, offline)`; the user is always asked before it pushes. `status` (`ready_to_push`) shows what is waiting.
 
@@ -451,7 +451,9 @@ Exit code contract:
 - `0` success
 - `1` operational/precondition/process/git/update failure
 - `2` input/cancel errors (invalid args, declined confirmation, missing explicit non-interactive confirmation)
-- `3` partial result: `sync` skipped a repository, `unlink-remote` refused an edited block
+- `3` only `sync`, when a repository was skipped and nothing else failed
+
+The exit code comes from the error category: `input` is `2`, every other category (`precondition`, `git`, `persistence`, `unexpected`) is `1`. Refusals such as `unlink-remote` on an edited block, `remove-repo` on dirty work or `push` of the base branch are `precondition` errors and exit `1`. With `--json` the error envelope has `category` and `code` (equal to the exit code); read `category` to tell a refusal from a failure.
 
 Unexpected errors are reported as a concise `[unexpected] Command failed.` message.
 

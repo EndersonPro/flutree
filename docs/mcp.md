@@ -19,7 +19,9 @@ stdout is the JSON-RPC transport: `--json` is rejected and nothing else is writt
 Tool results are JSON in a text content block. The new tools also return the same object as
 `structuredContent`. Errors are tool results with `isError: true` and a JSON body
 `{"category", "message", "hint", "code"}`; categories are `input`, `precondition`, `git`,
-`persistence` and `unexpected`.
+`persistence` and `unexpected`. The CLI maps the category to the process exit code: `input` is `2`,
+any other category `1` (for example a `precondition` refusal); only `flutree sync` exits `3`, when a
+repository was skipped. An MCP tool never exits: read `isError` and `category`.
 
 ## Recommended flow
 

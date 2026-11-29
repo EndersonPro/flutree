@@ -51,8 +51,8 @@ Each item states what changed, who is affected and what to do.
   `2`, nothing changed) in text mode too, like `--json`; it used to end with `Prompt aborted by
   user.` after a prompt nobody could answer. **What to do:** pass `--yes` in scripts.
 - `flutree unlink-remote` (MCP `unlink_remote`) now refuses to remove a managed block whose
-  content differs from what `link-remote` wrote. It lists the changed lines per file, exits `3`
-  (MCP: `precondition` error) and changes nothing in any repository. New blocks carry
+  content differs from what `link-remote` wrote. It lists the changed lines per file, fails with a `precondition` error (process exit `1`; MCP:
+  `isError` with category `precondition`) and changes nothing in any repository. New blocks carry
   `# flutree:sum` fingerprint comment lines before `# flutree:managed-end`; blocks written by
   older versions have none, are never checked and unlink as before. **Who is affected:** scripts
   that edit a block by hand and then run `unlink-remote`. **What to do:** review the listed

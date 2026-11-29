@@ -28,7 +28,7 @@ Without --yes (or with --dry-run) it only prints the ordered plan: for each repo
 
 With --yes it pushes in that order with 'git push [-u] origin <branch>' and nothing else: there is no force option, no '+' refspec and no other git command. It stops at the first failure and reports pushed[], failed and not_attempted[] (--json: schema "flutree.push/v1"; exit 1 on a failure). A non-fast-forward rejection stops with a hint to run 'flutree sync'; origin is never overwritten.
 
-The order is the dependency order link-remote reports (leaf packages first, the root last). When the dependency graph cannot be detected the packages go before the root and a warning says so. Repositories with nothing to push are skipped. The base branch and a detached HEAD are refused (exit 3). Uncommitted changes and uncommitted link-remote managed blocks are warned about: push sends commits only.
+The order is the dependency order link-remote reports (leaf packages first, the root last). When the dependency graph cannot be detected the packages go before the root and a warning says so. Repositories with nothing to push are skipped. The base branch (recorded, or inferred like prune does when none is recorded) and a detached HEAD are refused (precondition error, exit 1). Uncommitted changes and uncommitted link-remote managed blocks are warned about: push sends commits only.
 
 The plan asks origin with 'git ls-remote' which branches exist (an origin that cannot be queried is a typed error "could not check branches on origin"); --offline plans from the local refs without asking.`,
 		Example: `  flutree push feature-login --dry-run

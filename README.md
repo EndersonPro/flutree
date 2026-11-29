@@ -809,7 +809,7 @@ cleanup:
 ```
 
 - **Import validates, shows the diff and asks.** `profile import` checks the schema (`flutree.profile/v1`), rejects unknown keys and wrong types, validates every value, prints what would change against the stored profile of the same name (`+ key = value`, `~ key: old -> new`, `- key (was old)`) and asks before writing. `--yes` skips the question; without a terminal (or with `--json`) and without `--yes` it is refused and nothing is written, so an unattended run never changes your profiles. `--dry-run` only shows the diff. An unchanged profile is reported as already up to date.
-- **Only https, never executed.** A URL must be `https://` (a plain `http://` URL is refused without connecting), redirects to a non-https URL are refused, the download is limited to 1 MiB and times out after 15 seconds. A failed fetch is a typed error (`Failed to fetch the profile from <url>`, exit `3`, the same `fetch failed` family as git) and **leaves the local profile unchanged**. Nothing in the file is ever executed or evaluated.
+- **Only https, never executed.** A URL must be `https://` (a plain `http://` URL is refused without connecting), redirects to a non-https URL are refused, the download is limited to 1 MiB and times out after 15 seconds. A failed fetch is a typed error (`Failed to fetch the profile from <url>`, category `git`, exit `1`, the same `fetch failed` family as git) and **leaves the local profile unchanged**. Nothing in the file is ever executed or evaluated.
 - **Sync on demand.** `FLUTREE_PROFILE_SOURCE` (environment variable, wins) or the config key `profile.source` (`flutree config set profile.source <file|https-url>`) name a file or URL; `flutree profile sync` refreshes the local copy with the same validation, diff and confirmation. flutree never fetches a profile automatically.
 - **What each setting does.** `packages`, `base_branch`, `package_base`, `branch_template`, `copy_root_files`, `sdk.manager` and `sync.update_local_base` behave like the [project config](#project-config-per-root-repository) keys of the same name; `hub` names the hub for `link-remote --via-hub` (consulted before the dependency-graph heuristic); `link_remote.*` are defaults for `link-remote` flags; `cleanup.stale_days` is the stale threshold `prune` uses for workspaces of that root when `--stale-days` is not given (a workspace whose root repository cannot be located keeps the global `cleanup.stale_days`).
 - **Precedence**, decided in one place: CLI flags (or MCP arguments) **>** the user's own project section (`config set --project`) **>** the matching profile **>** the global config **>** built-in defaults. The source of each value is `flag`, `project`, `profile:<name>`, `global` or `default`; `project` and `global` are the "user" layer, and the existing spellings are kept for compatibility. `flutree config show --project <root> --origin` prints every effective value with its source.
@@ -977,7 +977,7 @@ flutree unlink-remote <workspace> [--pin <package>=<ref>]... [--offline] [--forc
 |------|------|---------|-------------|
 | `--pin` | string (repeatable) | none | Replace that package's managed override with a pinned git override **outside** the block (same `url` and `path`, `ref` set to the tag or ref you give): the "merge the package, tag it, pin it" step. The ref is first looked up on that package's origin (`git ls-remote` over tags and branches): a tag or a branch of origin is accepted, a full 40-character commit sha cannot be looked up and is accepted with a warning, anything else fails and writes nothing; an origin that cannot be asked is `could not check ref ... on origin: <reason>` |
 | `--offline` | bool | false | Skip that ref check (warning; `remote_checked` is `false` in `--json`) |
-| `--force` | bool | false | Remove a managed block even if it was edited by hand. Without it, an edited block makes `unlink-remote` list the changed lines per file, exit `3` and change nothing |
+| `--force` | bool | false | Remove a managed block even if it was edited by hand. Without it, an edited block makes `unlink-remote` list the changed lines per file, fail with a `precondition` error (exit `1`) and change nothing |
 
 ```bash
 flutree unlink-remote feature-login
@@ -1283,9 +1283,11 @@ A remote that cannot be reached while syncing (network, authentication, unknown 
 ## Exit Codes
 
 - `0`: success
-- `1`: operational, precondition, process, git or update failure
+- `1`: every failure that is not an input error: `precondition` (for example `unlink-remote` on an edited block, `remove-repo` on dirty work, `push` of the base branch), `git`, `persistence`, `unexpected`, a failed `verify-remote` or `doctor`
 - `2`: input error or user-cancelled flow (including unknown commands)
-- `3`: partial result where the command did part of its work (`sync` skipped a repository; `unlink-remote` refused an edited block)
+- `3`: only `sync`, when a repository was skipped (dirty, detached, mid-merge, no base) and nothing else failed
+
+The process exit code comes from the error category only: `input` is `2`, any other category is `1`. With `--json` the error envelope carries the `category` (for example `precondition`) and `code` equals the process exit code; scripts that need to tell a refusal from a failure read `category`, not the exit code. Only `sync` exits `3` (its dedicated partial-result path).
 
 ## Registry
 
