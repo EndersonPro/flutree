@@ -348,35 +348,11 @@ func (s *AddRepoService) Run(input domain.AddRepoInput) (domain.AddRepoResult, e
 		})
 	}
 
-	overridePackages := []domain.PlannedWorktree{}
-	for _, pkg := range allPackages {
-		overridePackages = append(overridePackages, plannedFromRecord(pkg))
-	}
-
 	overridePath := filepath.Join(rootRecord.Path, overrideFileName)
-	if err := writeOverrideFile(overridePath, rootRecord.Path, rootRecord.RepoRoot, overridePackages); err != nil {
-		rollback()
-		return domain.AddRepoResult{}, domain.NewError(domain.CategoryPersistence, 5, "Failed to update pubspec_overrides.yaml.", err.Error(), err)
-	}
-	if err := s.git.EnsureLocalExclude(rootRecord.Path, overrideExcludePattern); err != nil {
-		rollback()
-		return domain.AddRepoResult{}, domain.NewError(domain.CategoryPersistence, 5, "Failed to ignore pubspec_overrides.yaml in .git/info/exclude.", err.Error(), err)
-	}
-
-	packageOverrideResults, err := writePackageOverrides(s.git, overridePackages)
+	packageOverrideResults, err := regenerateWorkspaceOverrides(s.git, rootRecord, allPackages, containerPath)
 	if err != nil {
 		rollback()
-		return domain.AddRepoResult{}, domain.NewError(domain.CategoryPersistence, 5, "Failed to update package pubspec_overrides.yaml.", err.Error(), err)
-	}
-
-	workspacePackages := make([]domain.PlannedWorktree, 0, len(allPackages))
-	for _, pkg := range allPackages {
-		workspacePackages = append(workspacePackages, domain.PlannedWorktree{Path: pkg.Path})
-	}
-	workspacePath := filepath.Join(containerPath, rootRecord.Name+".code-workspace")
-	if err := updateWorkspaceIfExists(workspacePath, rootRecord.Path, workspacePackages, containerPath); err != nil {
-		rollback()
-		return domain.AddRepoResult{}, domain.NewError(domain.CategoryPersistence, 5, "Failed to update VSCode workspace file.", workspacePath, err)
+		return domain.AddRepoResult{}, err
 	}
 
 	added := make([]string, 0, len(newPlans))

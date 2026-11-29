@@ -347,3 +347,26 @@ func TestBuildLinkGraphMapsEveryPackageOfARepositoryWithoutARootPubspec(t *testi
 		t.Fatalf("a repository without a root pubspec.yaml has no root file to unlink: %v", files)
 	}
 }
+
+func TestPushStepsListLeavesFirstAndTheRootLast(t *testing.T) {
+	members := []linkMember{
+		{role: "root", repoName: "root", branch: "feat", path: "/wt/root"},
+		{role: "package", repoName: "hub", branch: "feat", path: "/wt/hub"},
+		{role: "package", repoName: "solo", branch: "feat", path: "/wt/solo"},
+	}
+	deps := map[int]map[int]bool{0: {1: true, 2: true}, 1: {2: true}}
+	got := pushSteps(members, deps, map[int]bool{0: true, 1: true, 2: true})
+	want := []domain.LinkRemotePushStep{
+		{Order: 1, Repo: "solo", Role: "package", Branch: "feat", Path: "/wt/solo"},
+		{Order: 2, Repo: "hub", Role: "package", Branch: "feat", Path: "/wt/hub"},
+		{Order: 3, Repo: "root", Role: "root", Branch: "feat", Path: "/wt/root"},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("steps = %+v", got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("step %d = %+v, want %+v", i, got[i], want[i])
+		}
+	}
+}

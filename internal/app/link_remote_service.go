@@ -170,6 +170,30 @@ type linkPlan struct {
 	kept      []string
 }
 
+// pushSteps turns the dependency graph of the members into the ordered push
+// steps link-remote reports: leaves first, dependents next, the root last.
+func pushSteps(members []linkMember, deps map[int]map[int]bool, include map[int]bool) []domain.LinkRemotePushStep {
+	var steps []domain.LinkRemotePushStep
+	for n, i := range pushOrder(members, deps, include) {
+		m := members[i]
+		steps = append(steps, domain.LinkRemotePushStep{Order: n + 1, Repo: m.repoName, Role: m.role, Branch: m.branch, Path: m.path})
+	}
+	return steps
+}
+
+// WorkspacePushOrder returns the order in which the repositories of a workspace
+// must be pushed (leaves first, the root last), exactly as link-remote reports
+// it with its default options. It is meant for a push command: it runs the
+// link-remote plan as an offline dry run, so it writes nothing and does not
+// contact origin. The warnings are the plan's (cycles, tracked lockfiles, ...).
+func (s *LinkRemoteService) WorkspacePushOrder(name string) ([]domain.LinkRemotePushStep, []string, error) {
+	result, err := s.Run(domain.LinkRemoteInput{Name: name, DryRun: true, Offline: true})
+	if err != nil {
+		return nil, nil, err
+	}
+	return result.PushOrder, result.Warnings, nil
+}
+
 // Run links the workspace (or, with DryRun, reports what it would do).
 func (s *LinkRemoteService) Run(input domain.LinkRemoteInput) (domain.LinkRemoteResult, error) {
 	for _, v := range []struct {
@@ -323,10 +347,7 @@ func (s *LinkRemoteService) Run(input domain.LinkRemoteInput) (domain.LinkRemote
 			result.Repos = append(result.Repos, repo)
 		}
 	}
-	for n, i := range pushOrder(members, deps, include) {
-		m := members[i]
-		result.PushOrder = append(result.PushOrder, domain.LinkRemotePushStep{Order: n + 1, Repo: m.repoName, Role: m.role, Branch: m.branch, Path: m.path})
-	}
+	result.PushOrder = append(result.PushOrder, pushSteps(members, deps, include)...)
 	for _, cycle := range dependencyCycles(members, deps) {
 		result.Cycles = append(result.Cycles, cycle)
 		result.Warnings = append(result.Warnings, "Cycle: "+strings.Join(cycle, " and ")+" override each other, so all of them must be pushed before either CI can pass.")
