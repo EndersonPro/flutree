@@ -19,7 +19,7 @@ func newCompleteCmd() *cobra.Command {
 			"then, once the worktrees are gone, each workspace branch is checked with the merge detector prune and doctor use. A branch merged into origin/<base> " +
 			"(the local base when there is no origin ref) is deleted with `git branch -d`; a squash or rebase merge whose content is proven to be in origin/<base> is deleted with `git branch -D` " +
 			"(merge_method says which); anything unproven is kept and `-D` is never used otherwise. A record without a recorded base gets an inferred one like prune does " +
-			"(base_inferred, base_source); on a tie between bases the branch is kept and base_candidates lists them. A branch with commits on no origin ref (unpushed) is never deleted, " +
+			"(base_inferred, base_source); on a tie between bases the branch is kept and base_candidates lists them (complete has no --base: record the base with 'flutree config set --project <root> base_branch <branch>' and run it again). A branch with commits on no origin ref (unpushed) is never deleted, " +
 			"and one that is not merged, is checked out elsewhere or that git refuses to delete is kept; the output (and the `branches` field of --json) says why. " +
 			"When a dirty worktree is refused (no --force) the error lists, per repository, the uncommitted files and the unpushed commits (`details.at_risk` with --json); " +
 			"unpushed commits warn but never block, because the branch is kept (`at_risk` in the --json result).",
