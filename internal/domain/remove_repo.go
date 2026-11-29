@@ -100,3 +100,14 @@ type RemoveRepoResult struct {
 	AgentDir       string `json:"agent_dir,omitempty"`
 	AgentDirReason string `json:"agent_dir_reason,omitempty"`
 }
+
+// RemoveRepoRefusal is the precondition error of a removal that would lose work:
+// the worktree has uncommitted files or commits on no origin ref and force was
+// not given. Details carry at_risk for agents.
+func RemoveRepoRefusal(repo string, atRisk []WorktreeAtRisk) *AppError {
+	err := NewError(CategoryPrecondition, 3,
+		"Repository '"+repo+"' has uncommitted changes or unpushed commits.",
+		"Commit, stash or push them, or use force to remove the worktree anyway (uncommitted files are lost; unpushed commits stay on the kept branch).", nil)
+	err.Details = map[string]any{"at_risk": atRisk}
+	return err
+}

@@ -56,6 +56,7 @@ func newRootCmd(state *cliState) *cobra.Command {
 	root.AddCommand(
 		newCreateCmd(),
 		newAddRepoCmd(),
+		newRemoveRepoCmd(),
 		newConfigCmd(),
 		newProfileCmd(),
 		newListCmd(),

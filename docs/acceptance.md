@@ -48,7 +48,7 @@ test that covers a catalog ID.
 
 These cases cannot be automated until the expected behavior is chosen.
 
-- Every `[NEW]` case: INS-11, JON-01..06, RMV-01, RMV-02, STA-06, SYN-01..04, UNL-08, VER-05, PSH-01..04, CMP-07, ROB-10.
+- Every `[NEW]` case: INS-11, JON-01..06, STA-06, SYN-01..04, UNL-08, VER-05, PSH-01..04, CMP-07, ROB-10.
 
 ## Status by ID
 
@@ -154,8 +154,8 @@ These cases cannot be automated until the expected behavior is chosen.
 | ADD-03 | untagged | untested |  |  |
 | ADD-04 | [H2] | covered | `TestAddRepoAcceptsSubpathsAndExtendsTheSameWorktree` in `integration/subpath_e2e_test.go` |  |
 | ADD-05 | untagged | partial | `TestCreateWithoutASubpathListsTheCandidatesAndCreatesNothing` in `integration/subpath_e2e_test.go` | Covers create; the add-repo error is not asserted. |
-| RMV-01 | [NEW] | needs decision |  | [NEW] remove-repo does not exist yet. |
-| RMV-02 | [NEW] | needs decision |  | [NEW] |
+| RMV-01 | [NEW] | covered | `TestACC_RMV01_RemovesAPackageFromAnUnlinkedWorkspace`, `TestACC_RMV01_RemovesAPackageOfALinkedWorkspaceAndRefreshesTheBlocks`, `TestACC_RMV01_NoRelinkKeepsTheBlocksAndSaysSo`, `TestACC_RMV01_RelinkFailureIsAPartialReportAndExitsOne`, `TestACC_RMV01_RemovingTheLastPackageUnlinksTheRoot`, `TestACC_RMV01_RefusesDirtyOrUnpushedWorkUnlessForced`, `TestACC_RMV01_DryRunAndMissingConfirmationChangeNothing`, `TestACC_RMV01_RemovesAWholeRepositoryWithPackagesInSubfolders` and `TestACC_RMV01_MCPRemoveRepoNeedsConfirmAndHonoursDryRunAndRelink` in `integration/acceptance_remove_test.go` | Decision D6 (L27): the branch is kept and `git branch -d` printed; `--force` removes despite dirty or unpushed work. The refusal is a precondition error (process exit `1`, like `complete`). |
+| RMV-02 | [NEW] | covered | `TestACC_RMV02_TheRootCannotBeRemoved` and `TestACC_RMV02_UnknownSelectorAndSubpathMembersAreRefused` in `integration/acceptance_remove_test.go` | Root refused with exit `2` and the `complete` hint; `<repo>:<subpath>` refused in v1. |
 
 ### 7 pub get and SDK
 

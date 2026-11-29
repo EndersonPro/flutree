@@ -112,6 +112,7 @@ func finishWorkspaceFlowPrompt(_ context.Context, req mcplib.GetPromptRequest) (
 	text := fmt.Sprintf(`You are finishing the flutree workspace %[1]q. This DELETES its worktree folders from disk (the local branches are kept), so be careful and never skip the user's approval.
 
 1. Inspect. Call workspace_status(name=%[1]q). List for the user every worktree path and branch, and flag each one with dirty=true (uncommitted changes).
+1b. Only one package? If the user wants to take a single package repository out of the workspace and keep working in it, do not complete it: ask which package, call remove_repo(name=%[1]q, repo=<package>, dry_run=true), show the plan (its branch is kept), and after an explicit yes call remove_repo again with confirm=true. The root cannot be removed that way.
 2. Dirty worktrees. If any is dirty, tell the user exactly what is at risk and ask whether to commit or stash first. Never use force=true unless the user explicitly says to discard those changes.
 2b. Remote link. If workspace_status shows linked=true, the pubspec.yaml files in linked_files hold temporary link_remote overrides (committed or not): tell the user they must be removed before merging and offer unlink_remote(name=%[1]q) (it asks the user; pin={package: tag} keeps a merged, tagged package pinned).
 3. Branches. Remind the user that the branches (%[2]s by default) stay in the original repositories; unpushed work lives there.

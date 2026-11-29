@@ -64,6 +64,7 @@ func newMCPServeCmd() *cobra.Command {
 				LinkRemote:   newLinkRemoteService(),
 				Project:      newProjectLoader(configRepo),
 				Profile:      newProfileService(configRepo),
+				RemoveRepo:   newRemoveRepoService(),
 			}
 			srv, err := infraMCP.BuildServer(displayVersion(), services)
 			if err != nil {

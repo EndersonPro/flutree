@@ -46,6 +46,12 @@ Each item states what changed, who is affected and what to do.
   who linked a workspace and then ran `add-repo`; the managed blocks used to stay as they were.
   **What to do:** nothing; pass `--no-relink` (MCP `relink: false`) to keep the old behavior and
   run `link-remote` yourself. A workspace that is not linked is unchanged.
+- New: `flutree remove-repo <workspace> --repo <selector> [--force] [--dry-run] [--yes]
+  [--no-relink]` and the MCP tool `remove_repo` (31 tools in total; additive, nothing existing
+  changes). It removes one package repository from a workspace (worktree, registry entry,
+  override entries, `.code-workspace` folder, managed blocks of a linked workspace) and keeps the
+  branch (the output prints `git branch -d <branch>`). **Who is affected:** MCP clients that
+  allow-list tools by name need `remove_repo` added. **What to do:** nothing, unless you adopt it.
 
 ### Deprecated
 

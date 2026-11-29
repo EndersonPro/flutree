@@ -93,6 +93,9 @@ type MCPServices struct {
 	// Profile serves the team profile tools. Optional: without it they answer
 	// with a precondition error.
 	Profile profileRunner
+	// RemoveRepo serves remove_repo. Optional: without it the tool answers with
+	// a precondition error.
+	RemoveRepo removeRepoRunner
 }
 
 // projectConfigReader reads a root repository's project section (nil when absent).
@@ -155,6 +158,7 @@ func BuildServer(version string, services MCPServices) (*mcpserver.MCPServer, er
 	s.AddTool(buildListWorktreesTool(), makeListWorktreesHandler(services))
 	s.AddTool(buildCreateWorktreeTool(), makeCreateWorktreeHandler(services))
 	s.AddTool(buildAddRepoTool(), makeAddRepoHandler(services))
+	s.AddTool(buildRemoveRepoTool(), makeRemoveRepoHandler(services))
 	s.AddTool(buildCompleteWorktreeTool(), makeCompleteWorktreeHandler(services))
 	s.AddTool(buildPubGetTool(), makePubGetHandler(services))
 	s.AddTool(buildCleanWorktreeTool(), makeCleanWorktreeHandler(services))
