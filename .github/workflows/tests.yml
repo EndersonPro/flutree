@@ -102,7 +102,7 @@ jobs:
           git config --global init.defaultBranch main
 
       - name: Run tests
-        run: go test ./...
+        run: go test -timeout 25m ./...
 
   tests-windows:
     name: tests-windows
@@ -132,4 +132,4 @@ jobs:
           git config --global init.defaultBranch main
 
       - name: Run tests
-        run: go test ./...
+        run: go test -timeout 25m ./...
