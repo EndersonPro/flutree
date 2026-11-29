@@ -3,7 +3,9 @@
 package integration_test
 
 import (
+	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -394,5 +396,226 @@ func TestACC_STA05_RenamingThePackageBranchMarksItsOverridesStale(t *testing.T) 
 		if st.Package != "pkg_a" || st.Ref != s.branch || st.Branch != "feature/renamed-pkg" {
 			t.Errorf("unexpected stale entry %+v", st)
 		}
+	}
+}
+
+// ------------------------------------------------------------------ T13 probes
+
+// accRegGitLog puts a git wrapper first on the scenario PATH that appends the
+// argv of every git call whose arguments match the shell pattern to the
+// returned log file.
+func accRegGitLog(t *testing.T, s *linkScenario, pattern string) string {
+	t.Helper()
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	log := filepath.Join(t.TempDir(), "git.log")
+	writeFile(t, filepath.Join(bin, "git"), "#!/bin/sh\ncase \"$*\" in "+pattern+") echo \"$@\" >> '"+log+"';; esac\nexec '"+realGit+"' \"$@\"\n")
+	if err := osChmodExec(filepath.Join(bin, "git")); err != nil {
+		t.Fatal(err)
+	}
+	s.env = append(s.env, "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return log
+}
+
+// accRegLogged returns the lines the wrapper recorded (none when it never ran).
+func accRegLogged(t *testing.T, log string) []string {
+	t.Helper()
+	raw, err := os.ReadFile(log)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Split(strings.TrimSpace(string(raw)), "\n")
+}
+
+// accRegAdvanceOrigin pushes one commit to origin/main of repo from a throwaway
+// clone, as a teammate would.
+func accRegAdvanceOrigin(t *testing.T, s *linkScenario, repo, file, content string) {
+	t.Helper()
+	clone := filepath.Join(t.TempDir(), "mate")
+	runGit(t, filepath.Dir(clone), "clone", "-q", "-b", "main", s.origin[repo], clone)
+	runGit(t, clone, "config", "user.email", "mate@example.com")
+	runGit(t, clone, "config", "user.name", "Mate")
+	writeFile(t, filepath.Join(clone, file), content)
+	runGit(t, clone, "add", "-A")
+	runGit(t, clone, "commit", "-q", "-m", "upstream "+file)
+	runGit(t, clone, "push", "-q", "origin", "main")
+}
+
+// PSH: a record without base_branch infers its base like prune and complete;
+// the worktree on that inferred base is refused, nothing is pushed.
+func TestACC_PSH_RefusesABaseBranchInferredFromARecordWithoutBaseBranch(t *testing.T) {
+	s := newLinkScenario(t)
+	log := accRegGitLog(t, s, "*push*")
+	// pkg-a's worktree sits on main (the source moves to another branch first,
+	// so git lets the worktree take main) and its record has no base_branch.
+	runGit(t, filepath.Join(s.root, "..", "pkg-a"), "checkout", "-q", "-b", "elsewhere")
+	runGit(t, s.wt["pkg-a"], "checkout", "-q", "main")
+	registryFile := filepath.Join(s.home, "Documents", "worktrees", ".worktrees_registry.json")
+	raw, err := os.ReadFile(registryFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Version int              `json:"version"`
+		Records []map[string]any `json:"records"`
+	}
+	decodeJSONInto(t, string(raw), &doc)
+	for _, rec := range doc.Records {
+		if rec["name"] == s.name+"__pkg__pkg-a" {
+			delete(rec, "base_branch")
+		}
+	}
+	edited, _ := json.Marshal(doc)
+	if err := os.WriteFile(registryFile, edited, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, args := range [][]string{{"--dry-run"}, {"--yes"}} {
+		res := s.run(t, append([]string{"push", s.name, "--json"}, args...)...)
+		if res.code != 1 || !strings.Contains(res.stderr, "Refusing to push the base branch 'main'") || !strings.Contains(res.stderr, `"category": "precondition"`) {
+			t.Fatalf("push %v: the inferred base branch is refused (precondition, exit 1), got %d\n%s", args, res.code, res.stderr)
+		}
+	}
+	if lines := accRegLogged(t, log); len(lines) != 0 {
+		t.Errorf("a refused push must run no git push: %v", lines)
+	}
+}
+
+// PSH / MCP: a declined or cancelled confirmation pushes nothing, with or
+// without confirm=true in the arguments.
+func TestACC_PSH_MCPDeclineAndCancelPushNothing(t *testing.T) {
+	for name, answer := range map[string]map[string]any{"decline": declineAnswer, "cancel": cancelAnswer} {
+		for _, withConfirm := range []bool{false, true} {
+			t.Run(name+map[bool]string{false: "", true: " with confirm=true"}[withConfirm], func(t *testing.T) {
+				s := newAccLinkScenario(t)
+				accPshWorkWithCommits(t, s, s.repos...)
+				log := accRegGitLog(t, s, "*push*")
+				c := startMCPClient(t, s.root, s.env, true, confirmScript(answer))
+				args := map[string]any{"name": s.name}
+				if withConfirm {
+					args["confirm"] = true
+				}
+				_, out := c.callTool("push_workspace", args)
+				if len(c.asked) != 1 {
+					t.Errorf("the user is asked exactly once, got %d", len(c.asked))
+				}
+				if out["user_declined"] != true && out["applied"] == true {
+					t.Errorf("a %s must not apply: %v", name, out)
+				}
+				if pushed, _ := out["pushed"].([]any); len(pushed) != 0 {
+					t.Errorf("pushed = %v, want nothing", pushed)
+				}
+				if lines := accRegLogged(t, log); len(lines) != 0 {
+					t.Errorf("git push ran after a %s: %v", name, lines)
+				}
+				for _, repo := range s.repos {
+					if accPshOriginHasBranch(t, s, repo) {
+						t.Errorf("%s: origin has the branch after a %s", repo, name)
+					}
+				}
+			})
+		}
+	}
+}
+
+// SYN: a pubspec.yaml whose only local difference is the link_remote managed
+// block does not make the worktree dirty: an unrelated origin change syncs and
+// the block stays. When origin changes pubspec.yaml too, the merge would
+// overwrite the local diff: the repository fails (exit 1) and stays untouched.
+func TestACC_SYN_ManagedBlockOnlyPubspecDiffStillSyncs(t *testing.T) {
+	linked := func(t *testing.T) *linkScenario {
+		s := newAccLinkScenario(t)
+		s.pushAll(t)
+		s.link(t)
+		if !strings.Contains(s.read(t, "root-app", "pubspec.yaml"), "dependency_overrides") {
+			t.Fatalf("precondition: the root pubspec.yaml must carry the managed block:\n%s", s.read(t, "root-app", "pubspec.yaml"))
+		}
+		return s
+	}
+	t.Run("unrelated origin change succeeds and keeps the block", func(t *testing.T) {
+		s := linked(t)
+		withBlock := s.read(t, "root-app", "pubspec.yaml")
+		accRegAdvanceOrigin(t, s, "root-app", "other.txt", "other\n")
+		res := s.run(t, "sync", s.name, "--yes", "--json")
+		res.requireCode(t, 0)
+		if got := s.read(t, "root-app", "pubspec.yaml"); got != withBlock {
+			t.Errorf("the managed block must survive the sync\n--- want\n%s\n--- got\n%s", withBlock, got)
+		}
+		if got := readFileT(t, filepath.Join(s.wt["root-app"], "other.txt")); got != "other\n" {
+			t.Errorf("the upstream change must arrive, got %q", got)
+		}
+	})
+	t.Run("origin also changing pubspec.yaml fails and leaves the worktree untouched", func(t *testing.T) {
+		s := linked(t)
+		accRegAdvanceOrigin(t, s, "root-app", "pubspec.yaml", "name: root_app\n# changed upstream\n"+linkSDK)
+		before := accLifeSnapshot(t, s)
+		res := s.run(t, "sync", s.name, "--yes", "--json")
+		res.requireCode(t, 1)
+		var out accSynResult
+		decodeJSONInto(t, res.stdout, &out)
+		if root := out.repo(t, "root-app"); root.Action != "failed" || root.Applied {
+			t.Errorf("root = %+v, want a failed, unapplied repository", root)
+		}
+		after := accLifeSnapshot(t, s)
+		for key, want := range before {
+			if strings.HasPrefix(key, "root-app/") || strings.HasPrefix(key, "root-app@") {
+				if after[key] != want {
+					t.Errorf("%s changed after the failed sync", key)
+				}
+			}
+		}
+		gitDir := strings.TrimSpace(runGit(t, s.wt["root-app"], "rev-parse", "--absolute-git-dir"))
+		if exists(filepath.Join(gitDir, "MERGE_HEAD")) {
+			t.Error("the worktree must not be left in a merge")
+		}
+	})
+}
+
+// STA-06: a workspace whose branches have no commits of their own has nothing
+// to push: status (JSON and text) and push say the same thing, and the new
+// branches stay visible per repository.
+func TestACC_STA06_ReadyToPushAgreesWithPushOnAZeroCommitWorkspace(t *testing.T) {
+	s := newAccLinkScenario(t)
+	ready := accPshStatus(t, s)
+	if len(ready.MissingOnOrigin) != 0 || ready.TotalUnpushed != 0 {
+		t.Errorf("missing_on_origin=%v total_unpushed=%d, want none", ready.MissingOnOrigin, ready.TotalUnpushed)
+	}
+	for _, repo := range s.repos {
+		if unpushed, onOrigin, newBranch := ready.repo(t, repo); unpushed != 0 || onOrigin != false || !newBranch {
+			t.Errorf("%s: unpushed=%d on_origin=%v new_branch=%v, want 0/false/true", repo, unpushed, onOrigin, newBranch)
+		}
+	}
+	text := s.run(t, "status", s.name)
+	text.requireCode(t, 0)
+	if strings.Contains(text.stdout, "branch not on origin") || !strings.Contains(text.stdout, "nothing to push") {
+		t.Errorf("status text must say nothing to push:\n%s", text.stdout)
+	}
+	doc, _ := accPshRun(t, s, 0, "--dry-run")
+	if got := doc.planRepos("push"); len(got) != 0 {
+		t.Errorf("push must agree there is nothing to push, plans %v", got)
+	}
+}
+
+// STA-06: status without --remote runs no fetch and no ls-remote; --remote
+// does ask origin (which also proves the wrapper sees those calls).
+func TestACC_STA06_StatusWithoutRemoteRunsNoFetchOrLsRemote(t *testing.T) {
+	s := newAccLinkScenario(t)
+	log := accRegGitLog(t, s, "*fetch*|*ls-remote*")
+	for _, args := range [][]string{{"status", s.name}, {"status", s.name, "--json"}} {
+		s.run(t, args...).requireCode(t, 0)
+	}
+	toolJSON(t, s.root, s.env, "workspace_status", map[string]any{"name": s.name})
+	if lines := accRegLogged(t, log); len(lines) != 0 {
+		t.Fatalf("status without --remote must stay fetch-free, git ran: %v", lines)
+	}
+	s.run(t, "status", s.name, "--json", "--remote").requireCode(t, 0)
+	if lines := accRegLogged(t, log); len(lines) == 0 {
+		t.Error("--remote must ask origin with ls-remote (the wrapper saw nothing)")
 	}
 }
