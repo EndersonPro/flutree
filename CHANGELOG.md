@@ -51,6 +51,11 @@ All notable changes to this project will be documented in this file.
 * **unlink-remote:** accept a branch or sha pin and report what was checked ([3354c9a](https://github.com/EndersonPro/flutree/commit/3354c9ac34cded1a32dfdc3dc1b74117d9c19917))
 * **unlink-remote:** report edited checksum lines as such instead of every block line ([b653368](https://github.com/EndersonPro/flutree/commit/b653368c8a5558409964b9775c1d67531c45673c))
 
+### Deprecated
+
+* `flutree mcp doctor --force` is deprecated and has no effect: `--fix` edits the `command` value in place and keeps comments. The flag is still accepted and prints a warning on stderr. Replacement: none, drop the flag. Removal: next major version.
+* `flutree mcp install --repair --force` is deprecated in that combination: it prints a warning on stderr and the repair is unchanged. Replacement: none, drop `--force`. `flutree mcp install --force` without `--repair` is not deprecated. Removal of the combination: next major version.
+
 ## [2.3.0](https://github.com/EndersonPro/flutree/compare/v2.2.0...v2.3.0) (2026-11-28)
 
 
