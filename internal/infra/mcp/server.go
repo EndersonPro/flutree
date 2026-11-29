@@ -93,6 +93,9 @@ type MCPServices struct {
 	// Profile serves the team profile tools. Optional: without it they answer
 	// with a precondition error.
 	Profile profileRunner
+	// Sync serves sync_workspace. Optional: without it the tool answers with a
+	// precondition error.
+	Sync syncRunner
 }
 
 // projectConfigReader reads a root repository's project section (nil when absent).
@@ -176,6 +179,7 @@ func BuildServer(version string, services MCPServices) (*mcpserver.MCPServer, er
 	s.AddTool(buildLinkRemoteTool(), makeLinkRemoteHandler(services))
 	s.AddTool(buildUnlinkRemoteTool(), makeUnlinkRemoteHandler(services))
 	s.AddTool(buildCheckUnlinkedTool(), makeCheckUnlinkedHandler(services))
+	s.AddTool(buildSyncWorkspaceTool(), makeSyncWorkspaceHandler(services))
 
 	s.AddTool(buildListProfilesTool(), makeListProfilesHandler(services))
 	s.AddTool(buildGetProfileTool(), makeGetProfileHandler(services))

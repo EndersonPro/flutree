@@ -14,7 +14,7 @@ stdout is the JSON-RPC transport: `--json` is rejected and nothing else is writt
 | Resources | `flutree://guide`, `flutree://workspaces`, `flutree://config` and the template `flutree://workspace/{name}`. |
 | Prompts | `create_workspace_flow(name?, root_path?)`, `add_package_flow(workspace)`, `finish_workspace_flow(workspace)`. |
 | Elicitation | Asks the user directly when the client declares the `elicitation` capability; see [Asking the user](#asking-the-user). |
-| Tools | 30 tools: 9 original ones plus `discover_repos`, `inspect_repo`, `list_branches`, `plan_create`, `create_workspace`, `workspace_status`, `doctor`, `prune`, `verify_remote`, `unset_config`, `list_config`, `link_remote`, `unlink_remote`, `check_unlinked`, `list_profiles`, `get_profile`, `import_profile`, `export_profile`, `sync_profile`, `remove_profile`, `show_config`. |
+| Tools | 31 tools: 9 original ones plus `discover_repos`, `inspect_repo`, `list_branches`, `plan_create`, `create_workspace`, `workspace_status`, `doctor`, `prune`, `verify_remote`, `unset_config`, `list_config`, `link_remote`, `unlink_remote`, `check_unlinked`, `sync_workspace`, `list_profiles`, `get_profile`, `import_profile`, `export_profile`, `sync_profile`, `remove_profile`, `show_config`. |
 
 Tool results are JSON in a text content block. The new tools also return the same object as
 `structuredContent`. Errors are tool results with `isError: true` and a JSON body
@@ -224,6 +224,17 @@ Removes exactly the managed blocks `link_remote` wrote, gives back the manual en
 - It only reads files, needs no registry, skips `.git`, `.dart_tool`, `build` and `node_modules` and never follows symlinks.
 - Result: `{schema: "flutree.check_unlinked/v1", path, ok, checked, linked: [{file, workspace, line}]}`. `ok: false` is a normal result: show the files and tell the user to run `unlink_remote` with the workspace name.
 - Errors: `input` when the path does not exist.
+
+### sync_workspace
+
+**Changes worktrees.** Brings `origin/<base>` into every repository of a workspace (root and packages), the MCP counterpart of `flutree sync`. Only the remote-tracking ref is fetched; the local `<base>` branch is never moved.
+
+- Arguments: `name` (required), `strategy` (`merge` default: fast-forward when the branch has no own commits, else `git merge --no-edit origin/<base>`; `ff-only`; `rebase`, ask the user first because it rewrites commits), `repo` (one repository folder name), `dry_run`, `offline`, `confirm`.
+- Flow: call with `dry_run=true` (changes no worktree, only fetches `origin/<base>`), show the plan, then call again without `dry_run` and with `confirm=true` after the user agreed. A client that can elicit asks the user itself; any other client gets `needs_user_input` (`status: "confirmation_required"`, `plan`) and nothing changes. A plan where nothing would change is returned as is, with nothing to confirm.
+- A repository is skipped with a `reason` (uncommitted changes, detached HEAD, merge/rebase in progress, no base, no origin); never commit, stash or force for the user. A conflict is aborted and the worktree verified clean (`action: "conflict"`, `conflicts[]`) while the other repositories still sync; ask the user whether to resolve it by hand.
+- When a `pubspec.yaml` changed, the overrides are regenerated (`pubspec_changed`, `overrides_regenerated`), and a linked workspace gets its managed blocks refreshed (`link_refresh`).
+- Result: `{schema: "flutree.sync/v1", workspace, dry_run, offline, strategy, repos: [{repo, role, path, branch, base, action: up_to_date|fast_forward|merge|rebase|skipped|conflict|failed, applied, reason?, ahead, behind, conflicts[], pubspec_changed, overrides_regenerated[]}], summary: {repos, up_to_date, updated, skipped, conflicts, failed}, overrides_regenerated, overrides_error?, link_refresh?, warnings?}`. Read `summary`: skipped, conflicts or failed above zero is a partial sync (the CLI exits `3` for skipped, `1` for conflicts and failures).
+- Errors: `precondition` when the workspace is not registered, `input` for an unknown `repo` or `strategy`; an unreachable origin is reported per repository (`action: "failed"`, typed git message).
 
 ### Team profiles
 

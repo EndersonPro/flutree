@@ -849,6 +849,12 @@ var accMutatingTools = map[string]struct {
 				}
 			}}
 	}},
+	"sync_workspace": {gated: true, setup: func(t *testing.T) accMCPCase {
+		ws := createWorkspace(t, "feature-acc-sync", []string{"core-pkg"}, "")
+		accSynAdvanceOrigin(t, ws, "core-pkg", "upstream.txt", "new\n")
+		return accMCPCase{cwd: t.TempDir(), env: accLifeHarden(t, testEnv(ws.home)), args: map[string]any{"name": ws.name},
+			roots: []string{ws.home, ws.scope}, repos: []string{ws.rootRepo, filepath.Join(ws.scope, "core-pkg")}}
+	}},
 	"link_remote": {gated: true, setup: func(t *testing.T) accMCPCase {
 		s := newAccLinkScenario(t)
 		s.pushAll(t)
