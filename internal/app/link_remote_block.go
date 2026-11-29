@@ -319,11 +319,29 @@ func blockSumLines(lines []string, indent int, eol string) []string {
 
 // blockEdit is one file's difference between a managed block and what flutree
 // wrote: Changed are lines present now that flutree did not write, Missing the
-// number of lines flutree wrote that are gone.
+// number of lines flutree wrote that are gone. SumEdited is true when a
+// "# flutree:sum" line itself is not what flutree writes (a malformed hash). A
+// hash that cannot be read then matches any one line, and when the number of
+// hashes no longer matches the number of lines nothing can be compared, so no
+// line is listed.
 type blockEdit struct {
-	Line    int // 1-based line of the begin marker
-	Changed []string
-	Missing int
+	Line      int // 1-based line of the begin marker
+	Changed   []string
+	Missing   int
+	SumEdited bool
+}
+
+// wellFormedHash reports whether token looks like a lineHash (8 hex digits).
+func wellFormedHash(token string) bool {
+	if len(token) != 8 {
+		return false
+	}
+	for _, c := range token {
+		if !strings.ContainsRune("0123456789abcdef", c) {
+			return false
+		}
+	}
+	return true
 }
 
 // managedBlockEdits compares every managed block of workspace in content with
@@ -342,12 +360,23 @@ func managedBlockEdits(content, workspace string) []blockEdit {
 			continue
 		}
 		var expected, actual []string
-		hasSum := false
+		hasSum, sumEdited := false, false
 		for n := b.begin; n < b.end; n++ {
 			text := strings.TrimSpace(lineBody(lines[n]))
 			if strings.HasPrefix(text, domain.ManagedBlockSum) {
 				hasSum = true
-				expected = append(expected, strings.Fields(strings.TrimPrefix(text, domain.ManagedBlockSum))...)
+				tokens := strings.Fields(strings.TrimPrefix(text, domain.ManagedBlockSum))
+				if len(tokens) == 0 || len(tokens) > sumsPerLine {
+					sumEdited = true
+				}
+				for _, token := range tokens {
+					if !wellFormedHash(token) {
+						// An unreadable hash matches any one line, so the
+						// lines around it are still compared.
+						sumEdited, token = true, ""
+					}
+					expected = append(expected, token)
+				}
 				continue
 			}
 			actual = append(actual, lineBody(lines[n]))
@@ -359,11 +388,15 @@ func managedBlockEdits(content, workspace string) []blockEdit {
 		for i, line := range actual {
 			hashes[i] = lineHash(line)
 		}
-		changed, missing := diffHashes(expected, hashes)
-		if len(changed) == 0 && missing == 0 {
+		var changed []int
+		missing := 0
+		if !sumEdited || len(expected) == len(hashes) {
+			changed, missing = diffHashes(expected, hashes)
+		}
+		if len(changed) == 0 && missing == 0 && !sumEdited {
 			continue
 		}
-		edit := blockEdit{Line: b.begin + 1, Missing: missing}
+		edit := blockEdit{Line: b.begin + 1, Missing: missing, SumEdited: sumEdited}
 		for _, i := range changed {
 			edit.Changed = append(edit.Changed, actual[i])
 		}
@@ -375,6 +408,7 @@ func managedBlockEdits(content, workspace string) []blockEdit {
 // diffHashes aligns the hashes flutree wrote (want) with the hashes of the
 // lines found (got) by their longest common subsequence and returns the indexes
 // of the found lines that are not in it, and how many written lines are gone.
+// An empty want entry is a hash that could not be read: it matches any line.
 func diffHashes(want, got []string) (changed []int, missing int) {
 	n, m := len(want), len(got)
 	lcs := make([][]int, n+1)
@@ -383,7 +417,7 @@ func diffHashes(want, got []string) (changed []int, missing int) {
 	}
 	for i := n - 1; i >= 0; i-- {
 		for j := m - 1; j >= 0; j-- {
-			if want[i] == got[j] {
+			if want[i] == got[j] || want[i] == "" {
 				lcs[i][j] = lcs[i+1][j+1] + 1
 			} else if lcs[i+1][j] >= lcs[i][j+1] {
 				lcs[i][j] = lcs[i+1][j]
@@ -395,7 +429,7 @@ func diffHashes(want, got []string) (changed []int, missing int) {
 	i, j := 0, 0
 	for i < n && j < m {
 		switch {
-		case want[i] == got[j]:
+		case want[i] == got[j] || want[i] == "":
 			i++
 			j++
 		case lcs[i+1][j] >= lcs[i][j+1]:

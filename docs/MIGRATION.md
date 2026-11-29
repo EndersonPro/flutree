@@ -20,7 +20,9 @@ Each item states what changed, who is affected and what to do.
   that edit a block by hand and then run `unlink-remote`. **What to do:** review the listed
   lines, or pass `--force` (MCP `force: true`) to remove the block anyway. An unedited block
   unlinks byte-identically as before, and an older flutree still removes a block written by
-  this version (it removes every line between the markers).
+  this version (it removes every line between the markers). When the `# flutree:sum` lines
+  themselves were edited the refusal says "the checksum lines were edited" instead of
+  listing every line of the block.
 - `unlink-remote --pin <package>=<ref>` (MCP `pin`) now looks the ref up on the package's
   origin (`git ls-remote` over tags and branches) before writing anything: a tag or a branch
   that exists on origin is accepted; a full 40-character commit sha cannot be looked up, so it

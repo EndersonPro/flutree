@@ -3,6 +3,8 @@
 package integration_test
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -124,5 +126,78 @@ func TestACC_UNL04_RemoteCheckedIsFalseWhenNothingWasChecked(t *testing.T) {
 	res.requireCode(t, 0)
 	if doc["remote_checked"] != true {
 		t.Errorf("a checked tag pin: remote_checked = %v", doc["remote_checked"])
+	}
+}
+
+// accRegEditSums rewrites every "# flutree:sum" line of the pubspec of repo.
+func accRegEditSums(t *testing.T, s *linkScenario, repo, replacement string) {
+	t.Helper()
+	path := filepath.Join(s.wt[repo], "pubspec.yaml")
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	edited := false
+	for _, line := range strings.SplitAfter(string(b), "\n") {
+		if strings.Contains(line, "# flutree:sum") {
+			indent := line[:len(line)-len(strings.TrimLeft(line, " "))]
+			line = indent + replacement + "\n"
+			edited = true
+		}
+		out = append(out, line)
+	}
+	if !edited {
+		t.Fatalf("%s has no sum line:\n%s", repo, b)
+	}
+	writeFile(t, path, strings.Join(out, ""))
+}
+
+// UNL-03: when the checksum lines themselves were edited, the refusal says so
+// instead of listing every line of the block as changed; a real edit next to
+// it is still listed. Nothing is touched, and --force removes the block.
+func TestACC_UNL03_TamperedChecksumLineIsReportedAsSuch(t *testing.T) {
+	s := newAccLinkScenario(t)
+	s.pushAll(t)
+	s.link(t)
+	accRegEditSums(t, s, "root-app", "# flutree:sum zzzzzzzz not-a-hash")
+	before := accLifeSnapshot(t, s)
+
+	res := s.run(t, "unlink-remote", s.name)
+	if res.code == 0 {
+		t.Fatalf("a block with edited checksum lines must stop unlink-remote:\n%s", res.stdout)
+	}
+	if !strings.Contains(res.stderr, "checksum lines were edited") || !strings.Contains(res.stderr, "--force") {
+		t.Errorf("the refusal says the checksum lines were edited:\n%s", res.stderr)
+	}
+	if strings.Contains(res.stderr, "changed or added") {
+		t.Errorf("no block line was edited, none may be listed:\n%s", res.stderr)
+	}
+	accLifeRequireSameSnapshot(t, "tampered sums", before, accLifeSnapshot(t, s))
+
+	s.run(t, "unlink-remote", s.name, "--force").requireCode(t, 0)
+	if got := s.read(t, "root-app", "pubspec.yaml"); strings.Contains(got, "flutree:") {
+		t.Errorf("--force removes the block:\n%s", got)
+	}
+
+	// One hash garbled in place plus a real edit: the checksum edit is
+	// reported, and so is the edited line, and only that one.
+	g := newAccLinkScenario(t)
+	g.pushAll(t)
+	g.link(t)
+	path := filepath.Join(g.wt["root-app"], "pubspec.yaml")
+	raw, _ := os.ReadFile(path)
+	sumAt := strings.Index(string(raw), "# flutree:sum ") + len("# flutree:sum ")
+	writeFile(t, path, string(raw[:sumAt])+"zzzzzzzz"+string(raw[sumAt+8:]))
+	accUnlEdit(t, g, "root-app", "ref: "+g.branch, "ref: hacked-by-hand")
+	res = g.run(t, "unlink-remote", g.name)
+	if res.code == 0 {
+		t.Fatal("must refuse")
+	}
+	if !strings.Contains(res.stderr, "checksum lines were edited") || !strings.Contains(res.stderr, "ref: hacked-by-hand") {
+		t.Errorf("both the checksum edit and the real edit are reported:\n%s", res.stderr)
+	}
+	if n := strings.Count(res.stderr, "changed or added"); n != 1 {
+		t.Errorf("exactly the one edited line is listed, got %d:\n%s", n, res.stderr)
 	}
 }

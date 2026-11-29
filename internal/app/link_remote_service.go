@@ -1010,6 +1010,9 @@ func describeBlockEdits(repo, pubspec string, edits []blockEdit) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s (%s):", repo, pubspec)
 	for _, e := range edits {
+		if e.SumEdited {
+			fmt.Fprintf(&b, "\n  the checksum lines were edited (# flutree:sum, block at line %d)", e.Line)
+		}
 		for _, line := range e.Changed {
 			fmt.Fprintf(&b, "\n  changed or added (block at line %d): %s", e.Line, strings.TrimSpace(line))
 		}
