@@ -10,6 +10,7 @@ import (
 	"github.com/EndersonPro/flutree/internal/domain"
 	"github.com/EndersonPro/flutree/internal/infra/mcpinstall"
 	"github.com/EndersonPro/flutree/internal/infra/prompt"
+	"github.com/mattn/go-isatty"
 	"github.com/spf13/cobra"
 )
 
@@ -217,8 +218,11 @@ func runMCPFix(cmd *cobra.Command, installer *mcpinstall.Installer, opts mcpinst
 		}
 		fmt.Fprintf(out, "Each file is copied to <file>%s<timestamp> before it is rewritten.\n", mcpinstall.BackupInfix)
 	}
-	// A prompt on stdout would corrupt --json output.
-	ok, err := prompt.New().Confirm("Apply these changes?", fo.nonInteractive || asJSON, fo.yes)
+	// A prompt on stdout would corrupt --json output, and a prompt nobody can
+	// answer (stdin is not a terminal) must say what is needed instead of
+	// failing with "Prompt aborted".
+	noTerminal := !isatty.IsTerminal(os.Stdin.Fd()) && !isatty.IsCygwinTerminal(os.Stdin.Fd())
+	ok, err := prompt.New().Confirm("Apply these changes?", fo.nonInteractive || asJSON || noTerminal, fo.yes)
 	if err != nil {
 		return nil, err
 	}

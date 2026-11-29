@@ -411,3 +411,30 @@ func TestMCPInstallForceWithoutRepairDoesNotWarnAndOverwrites(t *testing.T) {
 		t.Fatalf("--force must still overwrite the entry: command = %q, want %q", got, b.shim)
 	}
 }
+
+// Without a terminal and without --yes, the text mode says the same as the
+// JSON mode, keeps the diff and exits 2 without changing the file.
+func TestMCPDoctorFixWithoutTerminalAndYesAsksForConfirmationInText(t *testing.T) {
+	b := newBrewLayout(t)
+	seedRepairCursor(t, b, b.cellar)
+	before, _ := os.ReadFile(b.cursorFile())
+	for _, args := range [][]string{
+		{"mcp", "doctor", "--client", "cursor", "--fix"},
+		{"mcp", "doctor", "--client", "cursor", "--fix", "--json"},
+	} {
+		res := b.run(t, args...)
+		res.requireCode(t, 2)
+		if !strings.Contains(res.stderr, "Confirmation required in non-interactive mode") || !strings.Contains(res.stderr, "--yes") {
+			t.Errorf("%v must ask for --yes:\n%s", args, res.stderr)
+		}
+		if strings.Contains(res.stdout+res.stderr, "Prompt aborted") || strings.Contains(res.stdout, "[y/N]") {
+			t.Errorf("%v must not show the interactive prompt:\n%s\n%s", args, res.stdout, res.stderr)
+		}
+		if len(args) == 5 && !strings.Contains(res.stdout, "Planned changes") {
+			t.Errorf("the text mode keeps the diff:\n%s", res.stdout)
+		}
+	}
+	if after, _ := os.ReadFile(b.cursorFile()); string(after) != string(before) {
+		t.Error("nothing may change without confirmation")
+	}
+}
