@@ -21,7 +21,7 @@ Delivery strategy: ask-on-risk (no push/PR unless the user asks). Test runner: `
 | T3 | S4 docs/acceptance.md index + L4 small agent-surface fixes | delegated writer, parent checkout | done (RED observed for both fixes) | 4e1511f, 498b9ff, 242bf62, 3fa7288 |
 | T4 | L6, L13, L14 (CMP-02, CMP-03, CMP-06) | delegated writer, worktree ../flutree-worktrees/dec-complete | in progress | |
 | T5 | L7, L8, L10 (UNL-03, UNL-04, STA-05) | delegated writer, worktree ../flutree-worktrees/dec-unlink | in progress | |
-| T6 | L9, L11, L12 (INS-05, PRN-09, MCP-02) | delegated writer, worktree ../flutree-worktrees/dec-mcp | in progress | |
+| T6 | L9, L11, L12 (INS-05, PRN-09, MCP-02) | delegated writer, worktree ../flutree-worktrees/dec-mcp | done (RED observed for MCP-02 and INS-05 help) | 47a5e70, 20506ca, 5effa8e |
 
 Route evidence: L2 "Recuerda delegar toda la implementación." (gaps-2-3 L2) still applies. T1 and T2 have disjoint new test files and disjoint product code areas (create/config/mcpinstall vs link-remote/prune/doctor/mcp tools).
 
@@ -42,3 +42,5 @@ Route evidence: L2 "Recuerda delegar toda la implementación." (gaps-2-3 L2) sti
 - L13 (2026-11-28, user, verbatim choice): CMP-03 → "Listar lo que se pierde (Recommended)": on refusal (or --dry-run) the report lists per repo dirty files and unpushed commits (text and JSON); unpushed commits warn but do not block (branch kept); with --delete-merged-branches an unpushed branch is never deleted.
 - L14 (2026-11-28, user, verbatim choice): CMP-06 → "Inferir solo sin base registrada (Recommended)": with --delete-merged-branches and no recorded base_branch, complete uses the prune inference (base_ambiguous, base_candidates); on a tie it keeps the branch and reports it; recorded bases unchanged.
 - L15 (2026-11-28, parent): implementing L6–L14 on branch feat/acceptance-decisions (from test/acceptance-catalog) with three parallel writers in worktrees: T4 complete (CMP-02, CMP-03, CMP-06), T5 unlink and stale block (UNL-03, UNL-04, STA-05), T6 MCP elicitation and repair docs (MCP-02, INS-05, PRN-09 wording).
+- L16 (2026-11-28, user, verbatim choice, multi-select): [NEW] groups to specify and implement after this batch: "PSH: push coordinado, SYN + STA-06: sincronizar base, ADD-02 + RMV: añadir/quitar con enlace, JON: unirse a un ticket". Not chosen: INS-11, UNL-08, VER-05, CMP-07, ROB-10.
+- L17 (2026-11-28, parent): T6 merged (ff). Finding: `mcp doctor --fix` without a terminal and without --yes prints "Prompt aborted by user" and exits 0, while docs say it requires --yes; INV-03 says blocked must exit non-zero. Pre-existing; to fix with the next batch. Spot check: TestACC_MCP02|INS05|PRN09 ok.
