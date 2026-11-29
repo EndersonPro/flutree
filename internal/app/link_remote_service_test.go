@@ -230,3 +230,67 @@ func TestOriginCheckErrorNamesTheTypedReasonAndStaysAFetchError(t *testing.T) {
 		t.Error("an error that is not a fetch failure passes through unchanged")
 	}
 }
+
+func newFakeCloneRegistry(root, other string) fakeCloneRegistryWithRoots {
+	return fakeCloneRegistryWithRoots{root: root, other: other}
+}
+
+type fakeCloneRegistryWithRoots struct {
+	RegistryPort
+	root, other string
+}
+
+func (f fakeCloneRegistryWithRoots) ListRecords() ([]domain.RegistryRecord, error) {
+	return []domain.RegistryRecord{{RepoRoot: f.root}, {RepoRoot: f.other}}, nil
+}
+
+type fakeOriginGit struct {
+	LinkRemoteGitPort
+	origins map[string]string
+}
+
+func (f fakeOriginGit) OriginURL(repoRoot string) (string, error) { return f.origins[repoRoot], nil }
+
+// A package without a lockfile and with an empty pub cache finds the hub's
+// pubspec.yaml in a local clone that has the same origin URL (and ignores a clone
+// of another repository).
+func TestSiblingsAreDetectedFromALocalCloneOfTheHubWithTheSameOriginURL(t *testing.T) {
+	dir := t.TempDir()
+	write := func(rel, body string) {
+		p := filepath.Join(dir, rel)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hubURL := "https://example.com/team/hub.git"
+	write("a/pubspec.yaml", "name: pkg_a\ndependencies:\n  hub_pkg:\n    git:\n      url: "+hubURL+"\n      path: hubsub\n")
+	write("b/pubspec.yaml", "name: pkg_b\n")
+	write("clone/hubsub/pubspec.yaml", "name: hub_pkg\ndependencies:\n  pkg_b:\n    path: ../../b\n")
+	write("decoy/hubsub/pubspec.yaml", "name: hub_pkg\ndependencies:\n  pkg_a:\n    path: ../../a\n")
+	members := []linkMember{
+		{role: "root", repoName: "app", pkgName: "app", path: filepath.Join(dir, "app"), pubspec: filepath.Join(dir, "app", "pubspec.yaml")},
+		{role: "package", repoName: "a", pkgName: "pkg_a", path: filepath.Join(dir, "a"), pubspec: filepath.Join(dir, "a", "pubspec.yaml")},
+		{role: "package", repoName: "b", pkgName: "pkg_b", path: filepath.Join(dir, "b"), pubspec: filepath.Join(dir, "b", "pubspec.yaml")},
+	}
+	g := &linkGraph{members: members, nodes: map[string]pkgNode{"pkg_a": {name: "pkg_a", member: 1}, "pkg_b": {name: "pkg_b", member: 2}}}
+	r := &siblingResolver{graph: g, hub: -1, cache: t.TempDir(),
+		registry: newFakeCloneRegistry(filepath.Join(dir, "clone"), filepath.Join(dir, "decoy")),
+		git: fakeOriginGit{origins: map[string]string{
+			filepath.Join(dir, "clone"): "git@example.com:team/hub",
+			filepath.Join(dir, "decoy"): "git@example.com:team/other.git",
+		}}}
+
+	got, err := r.siblingsOf(siblingRequest{member: 1, name: "pkg_a", pubspec: members[1].pubspec}, domain.PackageOverridesGraph)
+	if err != nil || len(got) != 1 || got[0].node.name != "pkg_b" || got[0].reason != domain.LinkReasonHub {
+		t.Fatalf("siblings = %+v, %v; want pkg_b through the hub", got, err)
+	}
+
+	r.registry, r.git = nil, nil
+	if _, err := r.siblingsOf(siblingRequest{member: 1, name: "pkg_a", pubspec: members[1].pubspec}, domain.PackageOverridesGraph); err == nil ||
+		!strings.Contains(err.Error(), "pkg_a") || !strings.Contains(err.Error(), "hub_pkg") {
+		t.Errorf("without any source the graph is not assumed empty: %v", err)
+	}
+}

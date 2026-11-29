@@ -19,6 +19,39 @@ No flag, command, JSON field or MCP argument was removed or renamed. The items
 below change what existing commands report or do, so scripts that depended on the
 old behavior may notice.
 
+### `link-remote`: the root overrides every workspace package, packages get their own overrides
+
+- **What changed:** (1) By default the ROOT now gets a git override for EVERY
+  workspace package, not only for the ones its `pubspec.yaml` reaches. Before, a
+  root that reached the packages through a hub that is not a workspace member got
+  an empty plan and exit code `0`. `--root-only-graph` (or the profile key
+  `link_remote.root_only_graph: true`) brings back the strict graph rule. (2)
+  Package repositories get overrides for the siblings in their own resolved graph
+  (`pubspec.lock`, else the hub's cached or cloned `pubspec.yaml`); when that
+  graph cannot be detected `link-remote` now stops instead of skipping the
+  package. `--package-overrides graph|all|none` (profile key
+  `link_remote.package_overrides`) chooses: `all` links every sibling, `none`
+  only the root. (3) A workspace with packages where nothing would be linked
+  exits non-zero with an explanation. (4) If origin cannot be queried
+  `link-remote` stops with `could not check branches on origin: <reason>` before
+  planning, also with `--on-unpushed continue`; `--offline` plans without the
+  check (`remote_checked: false`). (5) With `--on-conflict take-over` a file
+  holds ONE managed block (the manual entries move into it as `# flutree:was`
+  lines and `unlink-remote` still restores the file byte for byte); nested
+  packages inside a repository get their own block in their own `pubspec.yaml`,
+  and `unlink-remote` / `check-unlinked` handle those files. (6) `--json` and the
+  MCP result gain `root_rule`, `package_overrides`, `remote_checked`, `cycles`,
+  `delivery` and `entries[].reason`; nothing was renamed or removed.
+- **Who is affected:** anyone whose `link-remote` run now writes more overrides
+  (the root rule, package blocks), whose scripts relied on `link-remote` exiting
+  `0` with an empty plan or on a network failure being ignored, and CI that
+  counts the files holding a block.
+- **What to do:** review the plan with `--dry-run`. Pass `--root-only-graph` to
+  keep the old root behavior. When a package's graph cannot be detected, run
+  `pub get` in its worktree or pass `--package-overrides all|none`. Run
+  `unlink-remote` (or `--pin`) before merging every repository that got a block,
+  packages included, and put `check-unlinked` in the CI of every repository.
+
 ### `prune`, `complete` and `doctor` clean up more consistently
 
 - **What changed:** (1) `prune --stale-days 0` is accepted and means "everything is
