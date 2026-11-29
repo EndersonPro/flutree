@@ -23,11 +23,11 @@ Delivery strategy: ask-on-risk (no push/PR unless the user asks). Test runner: `
 | T5 | L7, L8, L10 (UNL-03, UNL-04, STA-05) | delegated writer, worktree ../flutree-worktrees/dec-unlink | done (RED observed for UNL-03, UNL-04, STA-05) | da0035c |
 | T6 | L9, L11, L12 (INS-05, PRN-09, MCP-02) | delegated writer, worktree ../flutree-worktrees/dec-mcp | done (RED observed for MCP-02 and INS-05 help) | 47a5e70, 20506ca, 5effa8e |
 | T7 | verifier corrections (L20) | delegated writer, parent checkout | done (RED observed for items 1–5; probes pass first run) | c8dfa55..ab963a0 |
-| T8 | step 0 of new-groups-plan (extract regenerateWorkspaceOverrides, WorkspacePushOrder; no behavior change) | delegated writer, parent checkout | in progress | |
-| T9 | JON-01..06 (L23) | delegated writer, worktree new-jon | pending | |
-| T10 | SYN-01..04 (L24, D4) | delegated writer, worktree new-syn | pending | |
-| T11 | STA-06 then PSH-01..04 (L25, D7) | delegated writer, worktree new-psh | pending | |
-| T12 | ADD-02 + RMV-01/02 (L26, D6) | delegated writer, worktree new-rmv | pending | |
+| T8 | step 0 of new-groups-plan (extract regenerateWorkspaceOverrides, WorkspacePushOrder; no behavior change) | delegated writer, parent checkout | done (differential identical) | 0c7f7e4 |
+| T9 | JON-01..06 (L23) | delegated writer, worktree new-jon | in progress | |
+| T10 | SYN-01..04 (L24, D4) | delegated writer, worktree new-syn | in progress | |
+| T11 | STA-06 then PSH-01..04 (L25, D7) | delegated writer, worktree new-psh | in progress | |
+| T12 | ADD-02 + RMV-01/02 (L26, D6) | delegated writer, worktree new-rmv | in progress | |
 
 Route evidence: L2 "Recuerda delegar toda la implementación." (gaps-2-3 L2) still applies. T1 and T2 have disjoint new test files and disjoint product code areas (create/config/mcpinstall vs link-remote/prune/doctor/mcp tools).
 
