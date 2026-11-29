@@ -48,7 +48,7 @@ test that covers a catalog ID.
 
 These cases cannot be automated until the expected behavior is chosen.
 
-- Every `[NEW]` case: INS-11, STA-06, UNL-08, VER-05, PSH-01..04, CMP-07, ROB-10.
+- Every remaining `[NEW]` case: INS-11, UNL-08, VER-05, CMP-07, ROB-10. The other `[NEW]` cases (JON-01..06, ADD-02, RMV-01/02, SYN-01..04, STA-06, PSH-01..04) were decided and are `covered` in the table below with their `TestACC_*` tests.
 
 ## Status by ID
 
@@ -333,7 +333,7 @@ These cases cannot be automated until the expected behavior is chosen.
 | E2E-03 | untagged | untested |  | Depends on UNL-08 ([NEW]). |
 | E2E-04 | untagged | untested |  | JON-01 is covered; the second-machine finish is not automated yet. |
 | E2E-05 | untagged | untested |  | No journey test yet; pieces are covered by the per-command rows. |
-| E2E-06 | untagged | untested |  | Depends on ADD-02 and RMV-01 ([NEW]). |
+| E2E-06 | untagged | covered | `TestACC_E2E06_AddOnePackageAndRemoveAnotherWhileLinked` in `integration/acceptance_remove_test.go` | add-repo (ADD-02) then remove-repo (RMV-01) on a linked workspace: the managed blocks, `pubspec_overrides.yaml`, registry and worktree folders follow both, then `unlink-remote` leaves no block. |
 | E2E-07 | untagged | untested |  | No journey test yet; pieces are covered by the per-command rows. |
 | E2E-08 | untagged | untested |  | No journey test yet; pieces are covered by the per-command rows. |
 | E2E-09 | untagged | untested |  | No journey test yet; pieces are covered by the per-command rows. |

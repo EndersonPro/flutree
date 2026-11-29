@@ -631,3 +631,57 @@ func TestACC_ADD02_MCPAddRepoRelinksUnlessAskedNotTo(t *testing.T) {
 		t.Error("relink=false must not link the new package")
 	}
 }
+
+// ------------------------------------------------------------------ E2E-06
+
+// E2E-06: while the workspace is linked, add one package (ADD-02) and remove
+// another (RMV-01); the managed blocks follow both changes and the workspace
+// can still be unlinked cleanly afterwards.
+func TestACC_E2E06_AddOnePackageAndRemoveAnotherWhileLinked(t *testing.T) {
+	s := accRmvLinked(t)
+
+	res := s.run(t, accRmvAddExtra(t, s)...)
+	res.requireCode(t, 0)
+	if lr := accRmvLinkRefresh(t, accRmvObject(t, res.stdout)); lr["applied"] != true || lr["error"] != nil {
+		t.Fatalf("add-repo link_refresh = %v", lr)
+	}
+	block := accRmvBlock(s.read(t, "root-app", "pubspec.yaml"))
+	if !strings.Contains(block, "extra_pkg:") || !strings.Contains(block, "pkg_hub:") {
+		t.Fatalf("after the add the root block holds the new package and the old ones:\n%s", block)
+	}
+
+	res = s.run(t, "remove-repo", s.name, "--repo", "pkg-hub", "--yes", "--json")
+	res.requireCode(t, 0)
+	out := accRmvObject(t, res.stdout)
+	if out["removed"] != true || out["partial"] == true {
+		t.Fatalf("remove-repo result = %v", out)
+	}
+	if lr := accRmvLinkRefresh(t, out); lr["applied"] != true || lr["error"] != nil {
+		t.Fatalf("remove-repo link_refresh = %v", lr)
+	}
+
+	block = accRmvBlock(s.read(t, "root-app", "pubspec.yaml"))
+	if strings.Contains(block, "pkg_hub:") || !strings.Contains(block, "extra_pkg:") || !strings.Contains(block, "pkg_a:") {
+		t.Errorf("the root block must keep the added package, drop the removed one and keep the rest:\n%s", block)
+	}
+	overrides := s.read(t, "root-app", "pubspec_overrides.yaml")
+	if strings.Contains(overrides, "pkg_hub:") || !strings.Contains(overrides, "extra_pkg:") {
+		t.Errorf("pubspec_overrides.yaml must follow both changes:\n%s", overrides)
+	}
+	names := accRmvRegistryNames(t, s.home)
+	if accRmvHas(names, s.name+"__pkg__pkg-hub") || !accRmvHas(names, s.name+"__pkg__extra") {
+		t.Errorf("registry must hold the added package and not the removed one: %v", names)
+	}
+	if exists(s.wt["pkg-hub"]) || !exists(filepath.Join(accRmvContainer(s), "packages", "extra")) {
+		t.Error("worktree folders must follow the registry")
+	}
+	if exec1(t, s, "check-unlinked", s.wt["root-app"]) == 0 {
+		t.Error("the root must stay linked")
+	}
+
+	// Unlinking restores every pubspec.yaml: the journey leaves no block behind.
+	s.run(t, "unlink-remote", s.name).requireCode(t, 0)
+	if code := exec1(t, s, "check-unlinked", s.wt["root-app"]); code != 0 {
+		t.Errorf("after unlink-remote no block may remain, check-unlinked exit %d", code)
+	}
+}
