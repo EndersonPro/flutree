@@ -23,6 +23,11 @@ Delivery strategy: ask-on-risk (no push/PR unless the user asks). Test runner: `
 | T5 | L7, L8, L10 (UNL-03, UNL-04, STA-05) | delegated writer, worktree ../flutree-worktrees/dec-unlink | done (RED observed for UNL-03, UNL-04, STA-05) | da0035c |
 | T6 | L9, L11, L12 (INS-05, PRN-09, MCP-02) | delegated writer, worktree ../flutree-worktrees/dec-mcp | done (RED observed for MCP-02 and INS-05 help) | 47a5e70, 20506ca, 5effa8e |
 | T7 | verifier corrections (L20) | delegated writer, parent checkout | done (RED observed for items 1–5; probes pass first run) | c8dfa55..ab963a0 |
+| T8 | step 0 of new-groups-plan (extract regenerateWorkspaceOverrides, WorkspacePushOrder; no behavior change) | delegated writer, parent checkout | in progress | |
+| T9 | JON-01..06 (L23) | delegated writer, worktree new-jon | pending | |
+| T10 | SYN-01..04 (L24, D4) | delegated writer, worktree new-syn | pending | |
+| T11 | STA-06 then PSH-01..04 (L25, D7) | delegated writer, worktree new-psh | pending | |
+| T12 | ADD-02 + RMV-01/02 (L26, D6) | delegated writer, worktree new-rmv | pending | |
 
 Route evidence: L2 "Recuerda delegar toda la implementación." (gaps-2-3 L2) still applies. T1 and T2 have disjoint new test files and disjoint product code areas (create/config/mcpinstall vs link-remote/prune/doctor/mcp tools).
 
@@ -52,3 +57,7 @@ Route evidence: L2 "Recuerda delegar toda la implementación." (gaps-2-3 L2) sti
 - L21 (2026-11-28, parent): T7 done. `--pin` accepts tag, branch, or full sha (sha not checked, warned); `pins[{package, ref, kind, checked}]`; `remote_checked` is false without a checked pin (link-remote still reports true when not offline: noted difference). complete's tie hint names `config set --project <root> base_branch <branch>`. Edited sum lines reported as such (well-formed hash tampering still lists one line). `mcp doctor --fix` text mode says confirmation is required (stdin TTY check; other prompting commands still say "Prompt aborted"). Writer ran the full five-command verification green; parent spot check TestACC_UNL|TestACC_CMP06|MCPDoctorFix ok.
 - L22 (2026-11-28, parent): read-only Plan agent drafted specs for the chosen [NEW] groups (summary kept in odd/tasks/new-groups-plan.md). Decisions asked one at a time.
 - L23 (2026-11-28, user, verbatim choice): JON shape → "create --from-existing (Recommended)": flag on create and `from_existing` on plan_create/create_workspace; enables origin sync and branch reuse, shows `branch_plan` per repo (local/origin/new, ahead/behind), never creates a branch that exists.
+- L24 (2026-11-29, user, verbatim choice): SYN default → "ff, si no merge (Recommended)": fast-forward when the branch has no own commits, else merge --no-edit origin/<base>; --rebase and --ff-only are explicit opt-ins.
+- L25 (2026-11-29, user, verbatim choice): PSH → "Ejecutar con --yes (Recommended)": without --yes print the ordered plan; with --yes push in order, stop at first failure, report pushed/failed/not_attempted; MCP always asks the user.
+- L26 (2026-11-29, user, verbatim choice): ADD-02 → "Re-enlazar automático (Recommended)": linked workspace → add-repo re-runs link-remote and reports link_refresh; --no-relink / relink=false opts out; relink failure keeps the add, reports the error, exit 1 (partial).
+- L27 (2026-11-29, parent): remaining minor decisions taken with the recommended option, following existing conventions (user can override): D4 sync with any skipped repo exits 3 (INV-03 partial is non-zero); D6 remove-repo keeps the branch and prints the `git branch -d` command, `--force` removes despite dirty/unpushed; D7 STA-06 uses local refs (`on_origin: unknown`) with opt-in `--remote` / MCP `remote=true`, status stays fetch-free; D8 JON-06 with another workspace name reports `linked_as: <original>` and changes nothing.
