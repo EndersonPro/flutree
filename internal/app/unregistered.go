@@ -263,8 +263,9 @@ func (sc *unregisteredScanner) classifyLive(e *domain.UnregisteredEntry, owner s
 	e.Dirty, e.DirtyFiles, e.UnmergedCommits = wt.Dirty, wt.DirtyFiles, wt.UnmergedCommits
 	e.BaseBranch, e.BaseInferred = wt.BaseBranch, wt.BaseInferred
 	e.BaseAmbiguous, e.BaseCandidates = wt.BaseAmbiguous, wt.BaseCandidates
-	e.Safe = !wt.Dirty && wt.UnmergedCommits == 0
-	if wt.UnmergedCommits < 0 {
+	unverified := worktreeUnverified(wt)
+	e.Safe = !wt.Dirty && wt.UnmergedCommits == 0 && !unverified
+	if unverified {
 		e.Warning = "cannot verify unpushed work: no base branch could be compared"
 		if wt.BaseAmbiguous {
 			e.Warning = "cannot verify unpushed work: " + wt.Warning
@@ -274,10 +275,10 @@ func (sc *unregisteredScanner) classifyLive(e *domain.UnregisteredEntry, owner s
 	}
 	if !e.Safe {
 		loss := &domain.PruneLoss{UncommittedFiles: e.DirtyFiles}
-		if e.UnmergedCommits > 0 {
-			loss.UnmergedCommits = e.UnmergedCommits
-		} else if e.UnmergedCommits < 0 {
+		if unverified {
 			loss.Unverified = 1
+		} else if e.UnmergedCommits > 0 {
+			loss.UnmergedCommits = e.UnmergedCommits
 		}
 		e.WouldLose = loss
 	}

@@ -141,7 +141,7 @@ old behavior may notice.
   `base_candidates[{base, compared_to, merged, merge_method}]` (additive, in
   `prune --json`, `unregistered[]` and `doctor --json` merged_branches items).
   Merged into every tied base keeps the merged verdict; merged into only some of
-  them counts as unverified (`unmerged_commits: -1`, never safe, so `--yes` does
+  them counts as unverified (never safe, so `--yes` does
   not remove it); merged into none is only reported. `doctor` reports a merge
   into one of the tied bases with the tie and acts on nothing. Two bases on the
   same commit are one base, not a tie. `complete` does not infer bases and is
