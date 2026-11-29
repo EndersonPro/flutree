@@ -281,6 +281,15 @@ func (s *InspectService) readyToPush(members []readyMember, remote bool) (domain
 					}
 				}
 			}
+			// An existing destination is compared with its own origin branch,
+			// the same rule as push (the aggregate count above also excludes
+			// commits other origin branches hold).
+			if deltaPort, ok := s.git.(OriginBranchDeltaPort); ok && entry.OnOrigin == domain.OnOriginYes {
+				if ahead, _, known, err := deltaPort.OriginBranchDelta(m.rec.Path, branch); err == nil && known {
+					entry.UnpushedCommits = ahead
+					unpushedKnown = true
+				}
+			}
 			if remote && remotePort != nil {
 				found, err := remotePort.RemoteHeadExists(m.rec.Path, branch)
 				switch {

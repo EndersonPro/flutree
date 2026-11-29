@@ -226,7 +226,21 @@ func (s *PushService) planStep(m pushMember, offline bool) (domain.PushStep, err
 	step.NewBranch = !onOrigin
 	step.SetUpstream = !s.git.UpstreamIsOrigin(m.rec.Path, m.branch)
 
+	// An existing destination is compared with its own remote branch: the
+	// aggregate count above also excludes commits other origin branches hold.
+	behind := 0
+	if deltaPort, ok := s.git.(OriginBranchDeltaPort); ok && tracked {
+		if a, b, deltaKnown, err := deltaPort.OriginBranchDelta(m.rec.Path, m.branch); err != nil {
+			return step, err
+		} else if deltaKnown {
+			step.Commits, behind = a, b
+			known = true
+		}
+	}
+
 	switch {
+	case tracked && behind > 0 && step.Commits == 0:
+		step.Reason = fmt.Sprintf("behind origin by %d commit(s); nothing to push (run 'flutree sync' or pull)", behind)
 	case !known && !trackedKnown:
 		// No origin ref is known locally: whatever is committed is unpushed.
 		step.Action, step.NewBranch, step.SetUpstream = domain.PushActionPush, !onOrigin, true
