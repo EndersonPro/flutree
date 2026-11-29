@@ -44,6 +44,42 @@ old behavior may notice.
 - **What to do:** nothing for most users. Pass `--base <branch>` to force a base,
   and review the report before `--yes`: more workspaces can be candidates.
 
+### `prune` and `doctor` resolve orphan worktrees, report removals honestly and flag base ties
+
+- **What changed:** (1) A live worktree under `~/Documents/worktrees` whose `.git`
+  file points to a repository the registry does not know used to be listed as
+  `foreign_git` and never removed. Its owner is now resolved from the `gitdir`
+  path and confirmed by that repository's own `git worktree list`; the folder is
+  a `live_worktree` with `owner_from_gitdir: true` and `repo_root` set, and
+  `prune --include-unregistered` removes it with `git worktree remove` in that
+  repository under the usual rules (uncommitted files shown, unpushed commits
+  refused unless named in `--select`). `foreign_git` remains only when the owner
+  cannot be resolved. (2) Paths given to git for a worktree whose folder is gone
+  are compared with symlinks resolved (`/tmp` vs `/private/tmp`), and `prune` no
+  longer says "registry entry and git metadata removed" when git refused to drop
+  the metadata: the message says it was NOT removed and `removed[].git_metadata`
+  (additive) lists, per worktree, `applied`, `already_gone`, `skipped` or
+  `failed` with git's message. The status stays `removed` because the registry
+  entry is gone; `doctor` lists what git still tracks. (3) When several candidate
+  bases are equally close (for example `develop` and `main`), inference no longer
+  picks the first silently: worktrees carry `base_ambiguous: true` and
+  `base_candidates[{base, compared_to, merged, merge_method}]` (additive, in
+  `prune --json`, `unregistered[]` and `doctor --json` merged_branches items).
+  Merged into every tied base keeps the merged verdict; merged into only some of
+  them counts as unverified (`unmerged_commits: -1`, never safe, so `--yes` does
+  not remove it); merged into none is only reported. `doctor` reports a merge
+  into one of the tied bases with the tie and acts on nothing. Two bases on the
+  same commit are one base, not a tie. `complete` does not infer bases and is
+  unchanged.
+- **Who is affected:** scripts that treated every `foreign_git` entry as
+  untouchable (orphan worktrees of other repositories are now `live_worktree`
+  and removable with `--include-unregistered`), that parsed the old success
+  message of a removal, or that relied on a squash-merged workspace with tied
+  bases being a safe candidate.
+- **What to do:** nothing for most users. Check `owner_from_gitdir` / `repo_root`
+  before removing an orphan, read `removed[].git_metadata` instead of the message,
+  and pass `--base <branch>` (MCP `base`) to decide a `base_ambiguous` worktree.
+
 ### Statuses are verified, and `broken` exists
 
 - **What changed:** `list`, `status`, `doctor` and the MCP tools `list_worktrees`

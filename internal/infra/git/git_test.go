@@ -335,3 +335,34 @@ func TestMergedPRCoversTipRequiresTheCurrentTip(t *testing.T) {
 		t.Fatal("unparseable output is no evidence")
 	}
 }
+
+func TestClosestBasesReportsTiesAndIgnoresCandidatesOnTheSameCommit(t *testing.T) {
+	dir := t.TempDir()
+	gitT(t, dir, "init", "-q", "-b", "main")
+	writeAndCommit(t, dir, "base.txt", "base\n", "base")
+	gitT(t, dir, "branch", "master")
+	gitT(t, dir, "checkout", "-q", "-b", "develop")
+	writeAndCommit(t, dir, "d.txt", "d\n", "develop only")
+	gitT(t, dir, "checkout", "-q", "main")
+	gitT(t, dir, "checkout", "-q", "-b", "feature")
+	writeAndCommit(t, dir, "f.txt", "f\n", "feature")
+	gitT(t, dir, "checkout", "-q", "main")
+	writeAndCommit(t, dir, "m.txt", "m\n", "main only")
+
+	g := &Gateway{}
+	// develop (1+1) and main (1+1) tie; master sits on the old commit (0+1) and wins alone.
+	if got, ok := g.ClosestBases(dir, "feature", []string{"develop", "main"}); !ok || len(got) != 2 || got[0] != "develop" || got[1] != "main" {
+		t.Fatalf("ClosestBases = %v, %v; develop and main are equally far", got, ok)
+	}
+	if got, ok := g.ClosestBases(dir, "feature", []string{"develop", "main", "master"}); !ok || len(got) != 1 || got[0] != "master" {
+		t.Fatalf("ClosestBases = %v, %v; master is the closest alone", got, ok)
+	}
+	if got, _ := g.ClosestBase(dir, "feature", []string{"develop", "main"}); got != "develop" {
+		t.Errorf("ClosestBase keeps returning the first of a tie, got %q", got)
+	}
+	// Two candidates on the same commit are one base, not a tie.
+	gitT(t, dir, "branch", "trunk", "main")
+	if got, _ := g.ClosestBases(dir, "feature", []string{"main", "trunk"}); len(got) != 1 || got[0] != "main" {
+		t.Errorf("same-commit candidates are one base, got %v", got)
+	}
+}

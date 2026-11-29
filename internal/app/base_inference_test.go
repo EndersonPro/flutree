@@ -2,6 +2,7 @@ package app
 
 import (
 	"errors"
+	"reflect"
 	"testing"
 
 	"github.com/EndersonPro/flutree/internal/domain"
@@ -13,6 +14,7 @@ type inferenceGit struct {
 	existing    map[string]bool
 	originHead  string
 	closest     string
+	tied        []string // what ClosestBases reports; empty means just closest
 	merged      bool
 	mergedErr   error
 	squash      bool
@@ -34,6 +36,12 @@ func (g *inferenceGit) OriginDefaultBranch(string) (string, bool) {
 }
 func (g *inferenceGit) ClosestBase(string, string, []string) (string, bool) {
 	return g.closest, g.closest != ""
+}
+func (g *inferenceGit) ClosestBases(string, string, []string) ([]string, bool) {
+	if len(g.tied) > 0 {
+		return g.tied, true
+	}
+	return []string{g.closest}, g.closest != ""
 }
 func (g *inferenceGit) SquashMergedInto(string, string, string) (bool, error) {
 	g.squashCalls++
@@ -72,7 +80,7 @@ func TestBaseResolverOrder(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := tc.resolver.resolve(tc.rec); got != tc.want {
+			if got := tc.resolver.resolve(tc.rec); !reflect.DeepEqual(got, tc.want) {
 				t.Fatalf("resolve = %+v, want %+v", got, tc.want)
 			}
 		})
@@ -124,6 +132,43 @@ func TestDetectMergeKeepsTheSafeSide(t *testing.T) {
 	t.Run("a git adapter without the optional ports only knows ancestry", func(t *testing.T) {
 		if v := detectMerge(&fakeGit{}, "/repo", "b", "main"); v.Merged || v.Err != nil {
 			t.Fatalf("verdict = %+v", v)
+		}
+	})
+}
+
+func TestBaseResolverReportsATieInsteadOfPickingOne(t *testing.T) {
+	rec := domain.RegistryRecord{Name: "ws", Branch: "feature/ws", RepoRoot: "/repo"}
+	git := &inferenceGit{tied: []string{"develop", "main"}}
+	got := baseResolver{git: git}.resolve(rec)
+	want := baseInference{Base: "develop", Source: BaseSourceClosest, Inferred: true, Ambiguous: true, Candidates: []string{"develop", "main"}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("resolve = %+v, want %+v", got, want)
+	}
+	// A recorded or forced base is never ambiguous, whatever ties exist.
+	if got := (baseResolver{git: git, forced: "main"}).resolve(rec); got.Ambiguous {
+		t.Errorf("a forced base is not ambiguous: %+v", got)
+	}
+	if got := (baseResolver{git: git}).resolve(withBase(rec, "main")); got.Ambiguous {
+		t.Errorf("a recorded base is not ambiguous: %+v", got)
+	}
+}
+
+func TestApplyAmbiguousBaseNeverCallsAPartialMergeSafe(t *testing.T) {
+	rec := domain.RegistryRecord{Name: "ws", Branch: "feature/ws", RepoRoot: "/repo"}
+	inferred := baseInference{Base: "develop", Source: BaseSourceClosest, Inferred: true, Ambiguous: true, Candidates: []string{"develop", "main"}}
+
+	t.Run("merged into every tied base keeps the verdict", func(t *testing.T) {
+		wt := &domain.PruneWorktree{Merged: true, MergeMethod: MergeMethodAncestor}
+		applyAmbiguousBase(&inferenceGit{merged: true}, rec, inferred, wt)
+		if !wt.BaseAmbiguous || len(wt.BaseCandidates) != 2 || !wt.Merged || wt.UnmergedCommits != 0 {
+			t.Fatalf("worktree = %+v", wt)
+		}
+	})
+	t.Run("merged into none only reports", func(t *testing.T) {
+		wt := &domain.PruneWorktree{UnmergedCommits: 2}
+		applyAmbiguousBase(&inferenceGit{}, rec, inferred, wt)
+		if !wt.BaseAmbiguous || wt.Merged || wt.UnmergedCommits != 2 || wt.Warning == "" {
+			t.Fatalf("worktree = %+v", wt)
 		}
 	})
 }
