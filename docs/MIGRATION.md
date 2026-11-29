@@ -207,6 +207,22 @@ old behavior may notice.
   compare the exact field set.
 - **What to do:** ignore unknown fields. Nothing was renamed or removed.
 
+### `doctor` items carry `base_source`; `link_remote` errors name tool arguments
+
+- **What changed:** `doctor --json` (and the `doctor` MCP tool) `merged_branches`
+  items now carry `base_source` (`recorded`, `flag`, `config`, `origin_head` or
+  `closest`) next to `base_branch` and `base_inferred`, as `prune` already did.
+  The `link_remote` MCP tool now words its errors with the tool arguments
+  (`package_overrides`, `root_only_graph`, `via_hub`, `hub`, `on_conflict`,
+  `on_unpushed`, `offline`) instead of the CLI flags; for example the
+  no-detection-source error says to pass `package_overrides` `all` or `none`.
+  The CLI keeps its flag wording.
+- **Who is affected:** consumers that compare the exact doctor item field set,
+  and clients that match on the `--package-overrides` text of a `link_remote`
+  error.
+- **What to do:** ignore unknown fields; read the `package_overrides` argument
+  name instead of the flag. Nothing was renamed or removed.
+
 ### `mcp install` writes a stable binary path
 
 - **What changed:** `flutree mcp install` and `mcp doctor` write and check a

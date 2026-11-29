@@ -891,9 +891,12 @@ type DoctorItem struct {
 	SizeBytes *int64 `json:"size_bytes,omitempty"`
 	// Kind classifies an unregistered folder (registry_vs_disk check).
 	Kind string `json:"kind,omitempty"`
-	// BaseBranch, BaseInferred and MergeMethod describe a merged_branches item.
+	// BaseBranch, BaseInferred, BaseSource and MergeMethod describe a
+	// merged_branches item. BaseSource says where the base came from: recorded,
+	// flag, config, origin_head or closest.
 	BaseBranch   string `json:"base_branch,omitempty"`
 	BaseInferred bool   `json:"base_inferred,omitempty"`
+	BaseSource   string `json:"base_source,omitempty"`
 	MergeMethod  string `json:"merge_method,omitempty"`
 	// BaseAmbiguous and BaseCandidates are set when several bases were at the
 	// same distance: every candidate is listed with its own merged state.

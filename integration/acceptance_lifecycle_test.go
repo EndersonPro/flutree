@@ -646,8 +646,8 @@ func TestACC_DOC04_DoctorMarksInferredBases(t *testing.T) {
 	if inferred == nil {
 		t.Fatalf("doctor must check the worktree whose base is inferred instead of skipping it: %v", items)
 	}
-	if inferred["base_inferred"] != true || inferred["base_branch"] != "main" {
-		t.Errorf("inferred item = %v, want base_inferred=true base_branch=main", inferred)
+	if inferred["base_inferred"] != true || inferred["base_branch"] != "main" || inferred["base_source"] != "closest" {
+		t.Errorf("inferred item = %v, want base_inferred=true base_branch=main base_source=closest", inferred)
 	}
 	if msg, _ := inferred["message"].(string); !strings.Contains(msg, "inferred") || !strings.Contains(msg, "closest of develop, main and master") {
 		t.Errorf("the message says the base is inferred and how: %q", msg)

@@ -404,7 +404,7 @@ func (s *DoctorService) checkMerged(records []domain.RegistryRecord, states map[
 		}
 		item := domain.DoctorItem{
 			Status: domain.DoctorWarn, Subject: rec.Name,
-			BaseBranch: inferred.Base, BaseInferred: inferred.Inferred,
+			BaseBranch: inferred.Base, BaseInferred: inferred.Inferred, BaseSource: inferred.Source,
 		}
 		note := ""
 		if inferred.Inferred {
