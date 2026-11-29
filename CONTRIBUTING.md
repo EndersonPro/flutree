@@ -60,6 +60,7 @@ Enable it once per clone with `git config core.hooksPath .githooks`. Skip it onl
 - **End-to-end first.** New behavior is covered by tests in `integration/` that build the `flutree` binary and run it the way a user does, asserting stdout, stderr, exit code and the files or Git state it leaves behind.
 - Write a unit test only when an end-to-end test cannot reach the behavior (for example, a race, a rare error branch, or a pure parsing helper).
 - Use the helpers in `integration/e2e_helpers_test.go`: `runE2E` (separate stdout/stderr), `createWorkspace` (real `flutree create`), and `newFakeToolchain` (stub `flutter`/`dart` that record each call).
+- **Acceptance catalog.** Tests that cover a case of the acceptance catalog are named `TestACC_<ID>_<Behavior>` (for example `TestACC_LNK17_...`) and live in `integration/acceptance_*_test.go`; run them with `go test ./integration -run TestACC_`. Update the ID's row in [docs/acceptance.md](docs/acceptance.md) in the same change.
 - Keep every test hermetic: point `HOME` at `t.TempDir()` and never touch real repositories or user config.
 
 ### Operating systems

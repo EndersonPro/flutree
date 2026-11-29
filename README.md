@@ -1243,6 +1243,7 @@ More details:
 - [docs/usage.md](docs/usage.md)
 - [docs/architecture.md](docs/architecture.md)
 - [docs/mcp.md](docs/mcp.md)
+- [docs/acceptance.md](docs/acceptance.md): which tests cover each acceptance case
 - [CHANGELOG.md](CHANGELOG.md) for release history and breaking changes
 
 ## Contributing
