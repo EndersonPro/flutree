@@ -1200,10 +1200,17 @@ func TestACC_MCP02_LinkRemoteNoDetectionSourceStopsAndAsksForPackageOverrides(t 
 		if payload.Category != "precondition" {
 			t.Errorf("%v: category = %q, want precondition", args, payload.Category)
 		}
-		for _, want := range []string{"pkg_a", "hub_pkg", "pubspec.lock", "package-overrides all"} { // the CLI spelling of package_overrides
+		for _, want := range []string{"pkg_a", "hub_pkg", "pubspec.lock", "package_overrides"} {
 			if !strings.Contains(text, want) {
 				t.Errorf("%v: the error must mention %q: %s", args, want, text)
 			}
+		}
+		// The MCP caller sets a tool argument, not a CLI flag.
+		if strings.Contains(text, "--package-overrides") {
+			t.Errorf("%v: the MCP error must not name the CLI flag: %s", args, text)
+		}
+		if !strings.Contains(text, "all") || !strings.Contains(text, "none") {
+			t.Errorf("%v: the error must list the accepted values all and none: %s", args, text)
 		}
 		accLifeRequireSameSnapshot(t, "undetectable graph", before, accLifeSnapshot(t, s.linkScenario))
 	}

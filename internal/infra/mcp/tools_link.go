@@ -2,7 +2,9 @@ package mcp
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"regexp"
 	"sort"
 	"strings"
 
@@ -70,6 +72,29 @@ func linkInput(req mcplib.CallToolRequest, name string) domain.LinkRemoteInput {
 	}
 }
 
+// linkFlagArguments maps the link-remote CLI flags the service names in its
+// messages to the matching tool argument, so an MCP caller is never told to pass
+// a flag it cannot set.
+var linkFlagArguments = regexp.MustCompile(`--(package-overrides|root-only-graph|via-hub|hub|on-conflict|on-unpushed|offline)\b`)
+
+// toolArgumentWording rewrites the CLI flag names in a link_remote error to the
+// tool arguments (--package-overrides all becomes package_overrides all). The
+// CLI keeps its own wording: the service says flags and only this layer renames.
+func toolArgumentWording(err error) error {
+	var appErr *domain.AppError
+	if !errors.As(err, &appErr) {
+		return err
+	}
+	rename := func(text string) string {
+		return linkFlagArguments.ReplaceAllStringFunc(text, func(flag string) string {
+			return strings.ReplaceAll(strings.TrimPrefix(flag, "--"), "-", "_")
+		})
+	}
+	renamed := *appErr
+	renamed.Message, renamed.Hint = rename(appErr.Message), rename(appErr.Hint)
+	return &renamed
+}
+
 // hasArgument reports whether the caller passed the argument at all (even false).
 func hasArgument(req mcplib.CallToolRequest, name string) bool {
 	v, ok := req.GetArguments()[name]
@@ -106,7 +131,7 @@ func makeLinkRemoteHandler(svc MCPServices) toolHandler {
 			plan.DryRun = true
 			planned, err := svc.LinkRemote.Run(plan)
 			if err != nil {
-				return toToolError(err), nil
+				return toToolError(toolArgumentWording(err)), nil
 			}
 			if req.GetBool("dry_run", false) {
 				return marshalStructured(planned)
@@ -155,7 +180,7 @@ func makeLinkRemoteHandler(svc MCPServices) toolHandler {
 
 			result, err := svc.LinkRemote.Run(input)
 			if err != nil {
-				return toToolError(err), nil
+				return toToolError(toolArgumentWording(err)), nil
 			}
 			return marshalStructured(result)
 		})

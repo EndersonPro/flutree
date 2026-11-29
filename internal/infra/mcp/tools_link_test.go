@@ -254,3 +254,32 @@ func TestLinkRemoteToolDescribesTheGapsAnAgentNeedsToKnow(t *testing.T) {
 		}
 	}
 }
+
+func TestToolArgumentWordingNamesToolArgumentsInsteadOfCLIFlags(t *testing.T) {
+	orig := domain.NewError(domain.CategoryPrecondition, 3,
+		"Cannot tell which sibling packages pkg_a reaches.",
+		"Run pub get, or pass --package-overrides all or --package-overrides none; --root-only-graph and --on-conflict keep.", nil)
+	got := toolArgumentWording(orig)
+	var appErr *domain.AppError
+	if !errors.As(got, &appErr) {
+		t.Fatalf("want an AppError, got %T", got)
+	}
+	if strings.Contains(appErr.Hint, "--") {
+		t.Errorf("hint still names a CLI flag: %q", appErr.Hint)
+	}
+	for _, want := range []string{"package_overrides all", "package_overrides none", "root_only_graph", "on_conflict"} {
+		if !strings.Contains(appErr.Hint, want) {
+			t.Errorf("hint = %q, want %q", appErr.Hint, want)
+		}
+	}
+	if appErr.Category != domain.CategoryPrecondition || appErr.Code != 3 {
+		t.Errorf("category and code are kept, got %s/%d", appErr.Category, appErr.Code)
+	}
+	if !strings.Contains(orig.Hint, "--package-overrides") {
+		t.Errorf("the service error (the CLI wording) must stay untouched: %q", orig.Hint)
+	}
+	plain := errors.New("boom")
+	if toolArgumentWording(plain) != plain {
+		t.Error("non-app errors pass through")
+	}
+}
