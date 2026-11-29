@@ -496,10 +496,17 @@ func makeCreateWorkspaceHandler(svc MCPServices) toolHandler {
 
 func buildWorkspaceStatusTool() mcplib.Tool {
 	return mcplib.NewTool("workspace_status",
-		mcplib.WithDescription("Inspect one existing workspace: for the root and every package its path, branch, status (active|missing|broken|completed, with a reason when broken: source_repo_missing, gitdir_missing or not_registered_in_source; the workspace status is the worst of its worktrees), whether the folder still exists and whether it has uncommitted changes (dirty), plus the workspace file and whether pubspec_overrides.yaml exists with its parsed entries (for the root and, under pubspec_overrides, for each package). Use it after creating or changing a workspace, and BEFORE complete_worktree to see what would be lost. For each worktree it also reports base_branch plus ahead (commits in the worktree HEAD not in the base) and behind (commits in the base not in HEAD); when the registry has no base for a worktree (created by an older flutree) or the base no longer resolves, ahead/behind are omitted and ahead_behind_note says why. When origin/<base> exists, ahead/behind are measured against it (compared_to names the ref) and local_base_behind reports how many commits the local <base> is behind origin/<base>, with a base_warning when it is stale. Nothing is fetched: refs are used as they are. Read-only. Fails with category precondition when the name is not registered."),
+		mcplib.WithDescription("Inspect one existing workspace: for the root and every package its path, branch, status (active|missing|broken|completed, with a reason when broken: source_repo_missing, gitdir_missing or not_registered_in_source; the workspace status is the worst of its worktrees), whether the folder still exists and whether it has uncommitted changes (dirty), plus the workspace file and whether pubspec_overrides.yaml exists with its parsed entries (for the root and, under pubspec_overrides, for each package). Use it after creating or changing a workspace, and BEFORE complete_worktree to see what would be lost. For each worktree it also reports base_branch plus ahead (commits in the worktree HEAD not in the base) and behind (commits in the base not in HEAD); when the registry has no base for a worktree (created by an older flutree) or the base no longer resolves, ahead/behind are omitted and ahead_behind_note says why. When origin/<base> exists, ahead/behind are measured against it (compared_to names the ref) and local_base_behind reports how many commits the local <base> is behind origin/<base>, with a base_warning when it is stale. Nothing is fetched: refs are used as they are. It also returns ready_to_push{repos[{repo, role, branch, unpushed_commits, on_origin: true|false|\"unknown\", new_branch}], total_unpushed, missing_on_origin[], remote_checked}: the commits not on origin and the branches origin does not have yet, computed from local refs only (status stays fetch-free; on_origin is \"unknown\" when the refs cannot tell). Tell the user what is ready to push and, when they want it pushed, use push_workspace (dry_run first). remote=true asks origin with git ls-remote instead (network; an origin that cannot be queried is a git error with category git: tell the user and ask whether to fix access or leave remote off). Read-only. Fails with category precondition when the name is not registered."),
 		mcplib.WithString("name", mcplib.Required(), mcplib.Description("Workspace name, as shown by list_worktrees.")),
+		mcplib.WithBoolean("remote", mcplib.Description("Ask origin (git ls-remote, no fetch) whether each workspace branch exists, so ready_to_push.on_origin is exact instead of read from local refs. Needs network. Default false.")),
 		mcplib.WithReadOnlyHintAnnotation(true), mcplib.WithDestructiveHintAnnotation(false),
 	)
+}
+
+// remoteStatusRunner is the optional half of the status service behind
+// workspace_status remote=true.
+type remoteStatusRunner interface {
+	WorkspaceStatusWithRemote(name string, remote bool) (domain.WorkspaceStatus, error)
 }
 
 func makeWorkspaceStatusHandler(svc MCPServices) toolHandler {
@@ -509,7 +516,17 @@ func makeWorkspaceStatusHandler(svc MCPServices) toolHandler {
 			if name == "" {
 				return missingArg("name", "Pass the workspace name from list_worktrees."), nil
 			}
-			status, err := svc.Inspect.WorkspaceStatus(name)
+			var status domain.WorkspaceStatus
+			var err error
+			if remote := req.GetBool("remote", false); remote {
+				withRemote, ok := svc.Inspect.(remoteStatusRunner)
+				if !ok {
+					return toToolError(domain.NewError(domain.CategoryPrecondition, 3, "remote=true is not available in this server.", "Call workspace_status without remote.", nil)), nil
+				}
+				status, err = withRemote.WorkspaceStatusWithRemote(name, true)
+			} else {
+				status, err = svc.Inspect.WorkspaceStatus(name)
+			}
 			if err != nil {
 				return toToolError(err), nil
 			}

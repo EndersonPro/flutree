@@ -70,6 +70,7 @@ func newRootCmd(state *cliState) *cobra.Command {
 		newUnlinkRemoteCmd(),
 		newCheckUnlinkedCmd(),
 		newSyncCmd(),
+		newPushCmd(),
 		newCleanCmd(),
 		newUpdateCmd(),
 		newMCPCmd(),

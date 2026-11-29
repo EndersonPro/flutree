@@ -340,6 +340,9 @@ type WorkspaceStatus struct {
 	// matches the real current branch of the repository they point to; empty
 	// when none is stale. Re-run link-remote to refresh them.
 	StaleOverrides []StaleOverride `json:"stale_overrides"`
+	// ReadyToPush summarizes the unpushed commits and the branches missing on
+	// origin, from local refs (see ReadyToPush).
+	ReadyToPush *ReadyToPush `json:"ready_to_push"`
 }
 
 type RegistryRecord struct {

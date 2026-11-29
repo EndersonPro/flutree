@@ -99,6 +99,9 @@ type MCPServices struct {
 	// RemoveRepo serves remove_repo. Optional: without it the tool answers with
 	// a precondition error.
 	RemoveRepo removeRepoRunner
+	// Push serves push_workspace. Optional: without it the tool answers with a
+	// precondition error.
+	Push pushRunner
 }
 
 // projectConfigReader reads a root repository's project section (nil when absent).
@@ -184,6 +187,7 @@ func BuildServer(version string, services MCPServices) (*mcpserver.MCPServer, er
 	s.AddTool(buildUnlinkRemoteTool(), makeUnlinkRemoteHandler(services))
 	s.AddTool(buildCheckUnlinkedTool(), makeCheckUnlinkedHandler(services))
 	s.AddTool(buildSyncWorkspaceTool(), makeSyncWorkspaceHandler(services))
+	s.AddTool(buildPushWorkspaceTool(), makePushWorkspaceHandler(services))
 
 	s.AddTool(buildListProfilesTool(), makeListProfilesHandler(services))
 	s.AddTool(buildGetProfileTool(), makeGetProfileHandler(services))

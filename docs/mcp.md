@@ -14,7 +14,7 @@ stdout is the JSON-RPC transport: `--json` is rejected and nothing else is writt
 | Resources | `flutree://guide`, `flutree://workspaces`, `flutree://config` and the template `flutree://workspace/{name}`. |
 | Prompts | `create_workspace_flow(name?, root_path?)`, `add_package_flow(workspace)`, `finish_workspace_flow(workspace)`. |
 | Elicitation | Asks the user directly when the client declares the `elicitation` capability; see [Asking the user](#asking-the-user). |
-| Tools | 32 tools: 9 original ones plus `remove_repo`, `discover_repos`, `inspect_repo`, `list_branches`, `plan_create`, `create_workspace`, `workspace_status`, `doctor`, `prune`, `verify_remote`, `unset_config`, `list_config`, `link_remote`, `unlink_remote`, `check_unlinked`, `sync_workspace`, `list_profiles`, `get_profile`, `import_profile`, `export_profile`, `sync_profile`, `remove_profile`, `show_config`. |
+| Tools | 33 tools: 9 original ones plus `remove_repo`, `discover_repos`, `inspect_repo`, `list_branches`, `plan_create`, `create_workspace`, `workspace_status`, `doctor`, `prune`, `verify_remote`, `unset_config`, `list_config`, `link_remote`, `unlink_remote`, `check_unlinked`, `sync_workspace`, `push_workspace`, `list_profiles`, `get_profile`, `import_profile`, `export_profile`, `sync_profile`, `remove_profile`, `show_config`. |
 
 Tool results are JSON in a text content block. The new tools also return the same object as
 `structuredContent`. Errors are tool results with `isError: true` and a JSON body
@@ -160,8 +160,8 @@ registry, optional `.code-workspace`, fvm/puro setup, rollback on failure) and t
 
 Read-only state of one workspace.
 
-- Arguments: `name` (required).
-- Result: `{name, branch, status, reason?, container_path, workspace_file?, root, packages[], pubspec_overrides, linked, linked_files[], stale_overrides[]}`. `linked` is true when a `pubspec.yaml` of the workspace holds a `link_remote` block and `linked_files` lists those files (additive fields). `stale_overrides` is `[{file, package, ref, branch}]` (always present, empty when none): block overrides whose `ref` no longer matches the branch checked out in the repository they point to; tell the user to re-run `link_remote`. Read-only.
+- Arguments: `name` (required), `remote` (optional, default false: ask origin with `git ls-remote` which branches exist; needs network).
+- Result: `{name, branch, status, reason?, container_path, workspace_file?, root, packages[], pubspec_overrides, linked, linked_files[], stale_overrides[], ready_to_push}`. `ready_to_push` is `{repos[{repo, role, branch, unpushed_commits, on_origin: true|false|"unknown", new_branch}], total_unpushed, missing_on_origin[], remote_checked}` from local refs only (status never fetches); tell the user what is ready to push and use `push_workspace` when they want it pushed. With `remote=true` an origin that cannot be queried is a `git` error. `linked` is true when a `pubspec.yaml` of the workspace holds a `link_remote` block and `linked_files` lists those files (additive fields). `stale_overrides` is `[{file, package, ref, branch}]` (always present, empty when none): block overrides whose `ref` no longer matches the branch checked out in the repository they point to; tell the user to re-run `link_remote`. Read-only.
   `root` and each package are `{name, role, path, repo_root, branch, status, reason?, exists, dirty, dirty_error?, base_branch?, ahead?, behind?, ahead_behind_note?, compared_to?, local_base_behind?, base_warning?}`;
   `pubspec_overrides` is `{path, exists, entries: {<package>: <spec>}}`. Each package also carries its own `pubspec_overrides` with the same shape, so the agent can see whether its override file exists.
 - `ahead` / `behind` compare each worktree `HEAD` with the base it was created from (`git rev-list --left-right --count <base>...HEAD`): `ahead` is the commits only in the worktree, `behind` the commits only in the base. The base is stored in the registry as the optional `base_branch` field and resolved like at creation (a local commit-ish, else `origin/<base>`).
@@ -220,6 +220,15 @@ Removes exactly the managed blocks `link_remote` wrote, gives back the manual en
 - Confirmation like `link_remote` (elicitation, or `needs_user_input` with `unlinked: false` until called again with `confirm=true` after the user agreed). Running it on a workspace that is not linked changes nothing (`unlinked: false`).
 - Result: `{schema: "flutree.unlink_remote/v1", workspace, unlinked, files: [{repo, pubspec, status: unlinked|unchanged, pinned?, restored?}], overrides[], warnings?, pins?: [{package, ref, kind: tag|branch|sha|ref, checked}], remote_checked}` (`remote_checked` is `true` only when origin was asked about at least one pin: it is `false` without a pin, with `offline: true`, and when every pin is a sha; `pins` is present only when something was pinned).
 - Errors: `precondition` when the workspace is not registered, a worktree folder is missing or a block was edited (without `force`); `input` for a missing tag; `git` when origin cannot be queried.
+
+### push_workspace
+
+**Pushes to origin, needs the user's approval.** Pushes the workspace branch of every repository in dependency order (leaf packages first, the root last), only with `git push [-u] origin <branch>`: never forced, never the base branch or a detached HEAD, and it stops at the first failure.
+
+- Arguments: `name` (required), `dry_run` (plan only, no confirmation), `confirm` (set only after the user approved), `offline` (plan from local refs, no ls-remote).
+- Flow: 1) `push_workspace(name, dry_run=true)` and show the plan and warnings (uncommitted changes and managed blocks are not pushed). 2) After the user says yes, call again with `confirm=true`. A client that can elicit always asks the user itself; any other gets `needs_user_input` (`status: "confirmation_required"`, `pushed: false`) and nothing is pushed.
+- Result: `{schema: "flutree.push/v1", workspace, dry_run, applied, order_source, plan[{order, repo, role, branch, path, commits, set_upstream, new_branch, action, reason}], pushed[], failed: null | {repo, branch, kind: rejected|network|credentials|git, message, hint, output?}, not_attempted[], warnings[]}`. `kind: rejected` means origin has commits the branch lacks: tell the user to run `flutree sync`.
+- Errors: `precondition` (workspace not registered, worktree missing, detached HEAD, base branch checked out); `git` when origin cannot be queried (`could not check branches on origin`).
 
 ### check_unlinked
 

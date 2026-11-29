@@ -519,6 +519,10 @@ func RenderWorkspaceStatus(status domain.WorkspaceStatus) {
 		b.WriteString("\n")
 		b.WriteString(KeyValue("Linked", fmt.Sprintf("yes: %d pubspec.yaml file(s) hold a flutree managed block; run 'flutree unlink-remote %s' before merging", len(status.LinkedFiles), status.Name)))
 	}
+	if status.ReadyToPush != nil {
+		b.WriteString("\n")
+		b.WriteString(KeyValue("Ready to push", ReadyToPushSummary(*status.ReadyToPush)))
+	}
 
 	worktrees := append([]domain.WorktreeStatus{status.Root}, status.Packages...)
 	rows := make([][]string, 0, len(worktrees))
@@ -554,6 +558,22 @@ func RenderWorkspaceStatus(status domain.WorkspaceStatus) {
 	for _, note := range notes {
 		fmt.Println(uiMutedStyle.Render("note: " + note))
 	}
+}
+
+// ReadyToPushSummary is the one-line text of the ready-to-push block of status:
+// how many commits are unpushed and which branches are missing on origin.
+func ReadyToPushSummary(r domain.ReadyToPush) string {
+	parts := []string{}
+	if r.TotalUnpushed > 0 {
+		parts = append(parts, fmt.Sprintf("%d unpushed commit(s)", r.TotalUnpushed))
+	}
+	if len(r.MissingOnOrigin) > 0 {
+		parts = append(parts, "branch not on origin: "+strings.Join(r.MissingOnOrigin, ", "))
+	}
+	if len(parts) == 0 {
+		return "nothing to push"
+	}
+	return strings.Join(parts, "; ") + "; 'flutree push <workspace> --dry-run' shows the plan"
 }
 
 func aheadBehindCell(wt domain.WorktreeStatus) string {

@@ -61,6 +61,9 @@ After `flutree create` succeeds
 `flutree remove-repo WORKSPACE --repo SELECTOR [OPTIONS]`
 - Takes one package repository out of a workspace; see [remove-repo](#remove-repo).
 
+`flutree push WORKSPACE [--dry-run] [--yes] [--offline]`
+- Pushes the workspace branch of every repository in dependency order (see [push](#push)). Without `--yes` it only prints the plan.
+
 Team profiles (shared, no files in the product repositories)
 - `flutree profile list|show|export|import|sync|remove`: a team profile holds shared defaults (packages, base branch per repository, hub package name, branch template, `sdk.manager`, `sync.update_local_base`, `copy_root_files`, `link_remote` defaults (`via_hub`, `on_unpushed`, `on_conflict`, `package_overrides`, `root_only_graph`), `cleanup.stale_days`) for one root repository, keyed by its normalized origin URL (fallback: the root package name). It lives in your local config and is exchanged as a standalone `schema: flutree.profile/v1` file (YAML, JSON accepted on import) that the team keeps outside the product repositories. flutree never adds, requires or reads a file committed in a repository; a `.flutree.yaml` or profile file in a repo is ignored. See the README section "profile".
 - `create`, `add-repo` and `link-remote` pick the matching profile automatically and report it (`profile` in `--json`, `profile:<name>` in `config_sources`).
@@ -226,8 +229,9 @@ Notes:
 
 `flutree status WORKSPACE [--json]` prints one row per worktree (root and packages) with its status (and reason when `broken`), dirty state and ahead/behind, plus warnings.
 
-- `--json` prints the same object as the MCP `workspace_status` tool: `{name, branch, status, reason?, container_path, workspace_file?, root, packages[], pubspec_overrides, linked, linked_files[], stale_overrides[]}` (`linked` is true when a `pubspec.yaml` of the workspace holds a `link-remote` block; `stale_overrides` is `[{file, package, ref, branch}]`, empty when none, see [link-remote](#link-remote)); each worktree has `{name, role, path, repo_root, branch, status, reason?, exists, dirty, dirty_error?, base_branch?, ahead?, behind?, ahead_behind_note?, compared_to?, local_base_behind?, base_warning?}`. A repository whose packages live in subfolders (one worktree, several members) also has `members: [{package, subpath, path, pubspec_overrides: {path, exists, entries}}]` and no `pubspec_overrides` of its own.
+- `--json` prints the same object as the MCP `workspace_status` tool: `{name, branch, status, reason?, container_path, workspace_file?, root, packages[], pubspec_overrides, linked, linked_files[], stale_overrides[], ready_to_push}` (`linked` is true when a `pubspec.yaml` of the workspace holds a `link-remote` block; `stale_overrides` is `[{file, package, ref, branch}]`, empty when none, see [link-remote](#link-remote)); each worktree has `{name, role, path, repo_root, branch, status, reason?, exists, dirty, dirty_error?, base_branch?, ahead?, behind?, ahead_behind_note?, compared_to?, local_base_behind?, base_warning?}`. A repository whose packages live in subfolders (one worktree, several members) also has `members: [{package, subpath, path, pubspec_overrides: {path, exists, entries}}]` and no `pubspec_overrides` of its own.
 - When `refs/remotes/origin/<base>` exists, `ahead`/`behind` are measured against it (`compared_to`), `local_base_behind` says how far the local `<base>` is behind it and `base_warning` explains it, for example `local develop is 270 commits behind origin/develop; ahead/behind is measured against origin/develop`. Without that ref the local base is used. flutree never fetches; run `git fetch` to refresh the refs.
+- `ready_to_push` is `{repos[{repo, role, branch, unpushed_commits, on_origin: true|false|"unknown", new_branch}], total_unpushed, missing_on_origin[], remote_checked}`: the commits that no origin ref contains and the workspace branches origin does not have yet. It is computed from local refs only (status never fetches; `on_origin` is `"unknown"` when the refs cannot tell), and the text prints a short `Ready to push` line. `flutree status <ws> --remote` (MCP `remote=true`) asks origin with `git ls-remote` instead; an origin that cannot be queried is a typed `git` error ("could not check branches on origin: ..."). `flutree push` pushes what is listed.
 - The exit code is `0` whenever the workspace is registered, whatever its status; an unknown workspace is a `precondition` error.
 
 ## doctor
@@ -373,6 +377,17 @@ flutree sync feature-login --dry-run
 flutree sync feature-login --yes
 flutree sync feature-login --ff-only --yes --json
 ```
+
+## push
+
+`flutree push WORKSPACE [--dry-run] [--yes] [--offline] [--json]` pushes the workspace branch of every repository, leaves first and the root last (the order `link-remote` reports), so the CI of each repository finds the sibling branches it points to.
+
+- Without `--yes` (or with `--dry-run`) it only prints the plan and pushes nothing. `--json` prints `{schema: "flutree.push/v1", workspace, dry_run, applied, order_source, plan[{order, repo, role, branch, path, commits, set_upstream, new_branch, action: push|skip, reason}], pushed[{repo, branch, commits, set_upstream}], failed: null | {repo, branch, kind: rejected|network|credentials|git, message, hint, output?}, not_attempted[], warnings[]}`.
+- With `--yes` it runs `git push [-u] origin <branch>` in that order and nothing else. There is no force option and no `+` refspec. It stops at the first failure and exits 1; `pushed`, `failed` and `not_attempted` say where it stopped. A non-fast-forward rejection (`kind: rejected`) comes with a hint to run `flutree sync`.
+- `order_source` is `link_graph` (the dependency graph of `link-remote`) or `fallback`: when the graph cannot be detected the packages go before the root and a warning says so.
+- Repositories with nothing to push are skipped (`action: skip`, with the reason). The base branch and a detached HEAD are refused (precondition error, exit 3). Uncommitted changes and uncommitted `link-remote` managed blocks are warned about: push sends commits only.
+- The plan asks origin with `git ls-remote` which branches exist; an origin that cannot be queried is the typed error `could not check branches on origin: <reason>` (category `git`). `--offline` plans from the local refs without asking.
+- MCP: `push_workspace(name, dry_run, confirm, offline)`; the user is always asked before it pushes. `status` (`ready_to_push`) shows what is waiting.
 
 ## check-unlinked
 

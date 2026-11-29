@@ -66,6 +66,7 @@ func newMCPServeCmd() *cobra.Command {
 				Profile:      newProfileService(configRepo),
 				Sync:         newSyncService(),
 				RemoveRepo:   newRemoveRepoService(),
+				Push:         newPushService(),
 			}
 			srv, err := infraMCP.BuildServer(displayVersion(), services)
 			if err != nil {

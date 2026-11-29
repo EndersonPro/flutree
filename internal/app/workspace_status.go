@@ -1,6 +1,7 @@
 package app
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -144,6 +145,14 @@ func (s *InspectService) ListBranches(repoPath string) (domain.BranchList, error
 // when the registry stores that base and it still resolves; otherwise the
 // counts are omitted and ahead_behind_note says why. It never fails the status.
 func (s *InspectService) WorkspaceStatus(name string) (domain.WorkspaceStatus, error) {
+	return s.WorkspaceStatusWithRemote(name, false)
+}
+
+// WorkspaceStatusWithRemote is WorkspaceStatus; with remote it also asks origin
+// (git ls-remote, no fetch) whether each workspace branch exists, so
+// ready_to_push.repos[].on_origin is answered by origin instead of by local refs.
+// An origin that cannot be queried is a typed fetch error.
+func (s *InspectService) WorkspaceStatusWithRemote(name string, remote bool) (domain.WorkspaceStatus, error) {
 	records, err := s.registry.ListRecords()
 	if err != nil {
 		return domain.WorkspaceStatus{}, err
@@ -213,7 +222,86 @@ func (s *InspectService) WorkspaceStatus(name string) (domain.WorkspaceStatus, e
 	status.LinkedFiles = linkedPubspecs("", worktrees...)
 	status.Linked = len(status.LinkedFiles) > 0
 	status.StaleOverrides = staleOverrides(s.git, root.Name, status.LinkedFiles, worktrees)
+
+	members := []readyMember{{rec: *root, role: "root", status: status.Root}}
+	for i, rec := range records {
+		if strings.HasPrefix(rec.Name, prefix) {
+			for _, pkg := range status.Packages {
+				if pkg.Path == records[i].Path {
+					members = append(members, readyMember{rec: rec, role: "package", status: pkg})
+				}
+			}
+		}
+	}
+	ready, err := s.readyToPush(members, remote)
+	if err != nil {
+		return domain.WorkspaceStatus{}, err
+	}
+	status.ReadyToPush = &ready
 	return status, nil
+}
+
+type readyMember struct {
+	rec    domain.RegistryRecord
+	role   string
+	status domain.WorktreeStatus
+}
+
+// readyToPush builds the ready-to-push summary from local refs. With remote,
+// origin answers on_origin through ls-remote. Worktrees that are missing or
+// broken are left out: there is nothing to push from them.
+func (s *InspectService) readyToPush(members []readyMember, remote bool) (domain.ReadyToPush, error) {
+	out := domain.ReadyToPush{Repos: []domain.ReadyToPushRepo{}, MissingOnOrigin: []string{}, RemoteChecked: remote}
+	statusPort, _ := s.git.(PushStatusPort)
+	unpushedPort, _ := s.git.(UnpushedPort)
+	remotePort, _ := s.git.(RemoteHeadPort)
+	for _, m := range members {
+		if !m.status.Exists || m.status.Status == domain.StatusBroken {
+			continue
+		}
+		repoName := filepath.Base(m.rec.RepoRoot)
+		branch, err := s.git.CurrentBranch(m.rec.Path)
+		if err != nil {
+			branch = m.rec.Branch
+		}
+		entry := domain.ReadyToPushRepo{Repo: repoName, Role: m.role, Branch: branch, OnOrigin: domain.OnOriginUnknown}
+		if branch != "" {
+			if unpushedPort != nil {
+				if commits, known, err := unpushedPort.UnpushedCommits(m.rec.Path, branch); err == nil && known {
+					entry.UnpushedCommits = len(commits)
+				}
+			}
+			if statusPort != nil {
+				if tracked, known, err := statusPort.OriginBranchTracked(m.rec.Path, branch); err == nil && known {
+					entry.OnOrigin = domain.OnOriginNo
+					if tracked {
+						entry.OnOrigin = domain.OnOriginYes
+					}
+				}
+			}
+			if remote && remotePort != nil {
+				found, err := remotePort.RemoteHeadExists(m.rec.Path, branch)
+				switch {
+				case errors.Is(err, domain.ErrFetchFailed):
+					return domain.ReadyToPush{}, originLookupError("branches", repoName, err,
+						"Status without --remote (remote=false) reports the local refs and never contacts origin.")
+				case err != nil:
+					// No origin remote: nothing to ask.
+				case found:
+					entry.OnOrigin = domain.OnOriginYes
+				default:
+					entry.OnOrigin = domain.OnOriginNo
+				}
+			}
+		}
+		entry.NewBranch = entry.OnOrigin == domain.OnOriginNo
+		out.TotalUnpushed += entry.UnpushedCommits
+		if entry.NewBranch {
+			out.MissingOnOrigin = append(out.MissingOnOrigin, repoName)
+		}
+		out.Repos = append(out.Repos, entry)
+	}
+	return out, nil
 }
 
 // readOverridesInfo reports whether a pubspec_overrides.yaml exists and its
