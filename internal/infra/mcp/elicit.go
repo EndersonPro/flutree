@@ -510,3 +510,37 @@ func localBaseConfirmer(ctx context.Context) func(string) (bool, error) {
 		return b, nil
 	}
 }
+
+// elicitChoice asks one closed-options question (an enum field named field). It
+// returns the chosen option, or a ready tool result when the user declined,
+// cancelled, answered something outside options, or picked "cancel": nothing may
+// be executed then. pending holds the result fields of that stop.
+func elicitChoice(ctx context.Context, message, field, title, description string, options []string, pending map[string]any) (string, *mcpCallToolResult) {
+	ans := askUser(ctx, message, map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			field: map[string]any{
+				"type":        "string",
+				"title":       title,
+				"description": description,
+				"enum":        options,
+			},
+		},
+		"required": []string{field},
+	})
+	switch ans.outcome {
+	case askAccepted:
+		// Fail closed: an accept without a valid option is a decline.
+		v, _ := ans.content[field].(string)
+		for _, o := range options {
+			if o == v && v != linkChoiceCancel {
+				return v, nil
+			}
+		}
+		return "", declinedResult(pending, askDeclined)
+	case askUnsupported:
+		return "", declinedResult(pending, askCancelled)
+	default:
+		return "", declinedResult(pending, ans.outcome)
+	}
+}

@@ -37,7 +37,7 @@ func withDescriptionSuffix(tool mcplib.Tool, suffix string) mcplib.Tool {
 
 func buildLinkRemoteTool() mcplib.Tool {
 	return mcplib.NewTool("link_remote",
-		mcplib.WithDescription("OPT-IN, EDITS pubspec.yaml FILES (the only tool that does): write temporary git overrides into the pubspec.yaml of every repository of a workspace (root and packages) so CI, which never sees pubspec_overrides.yaml, resolves the sibling packages from the ticket branches. Use it only when the user asks for it (typically a ticket that spans several repositories and has a PR in CI). It writes, into dependency_overrides, git overrides: git:{url: origin URL of that package's repository, ref: the branch actually checked out in that worktree (never assumed, case can differ per repository), path: subfolder when the package is not at the repository root}. WHICH overrides: the ROOT gets one for EVERY workspace package (the root's overrides apply to the whole graph, so they win over whatever a hub pins; root_only_graph=true falls back to the strict graph, only what the root's pubspec.yaml reaches). Each PACKAGE repository gets one for every sibling workspace package in its own resolved graph, because pub ignores the overrides of a package's dependencies and the CI of a package resolves that package alone: the graph comes from the package's pubspec.lock (tracked or local), else from the pubspec.yaml of its dependencies in the pub cache or in a local clone with the same origin URL, and when neither exists the tool stops with a precondition error (never assuming 'no dependency'); package_overrides=all gives every package an override for every sibling (harmless, adds lines), none links only the root. A package that lives inside a repository gets its own block in its own pubspec.yaml. Every entry says why it is there (reason: direct, lockfile, hub or all). Everything sits between '# flutree:managed-begin <workspace>' and '# flutree:managed-end' with the note 'Temporary: remove before merging into <base>'; comments, order and every other entry stay byte-identical, and unlink_remote restores the file byte for byte. pubspec_overrides.yaml (root and packages) is regenerated so a local pub get keeps resolving to the worktrees. It looks every referenced branch up on origin with git ls-remote --heads (network) BEFORE anything is decided or written: when origin cannot be queried (authentication, HTTP 403, DNS, timeout) it stops with a git error 'could not check branches on origin: <reason>' and on_unpushed=continue does not hide it; offline=true plans without that check (warning, remote_checked=false, branches empty). Tell the user when that happens and ask whether to fix access or plan offline. It NEVER commits or pushes. HOW TO USE: 1) call with dry_run=true: it writes nothing and returns the plan. 2) Show it to the user, including push_order (leaf packages first, root last) and tracked_lockfiles (repositories that track pubspec.lock: it must be refreshed against the remote refs by running pub get in a clean checkout of the pushed branch, without pubspec_overrides.yaml; verify_remote only checks the root in a temporary copy and never changes pubspec.lock). 3) If the result lists conflicts (a manual override of the same package outside the block) ask the user: take-over (flutree replaces it while linked and gives it back on unlink), keep (leave the manual entry, nothing linked for that package) or abort; pass the answer as on_conflict. If unpushed is not empty (a branch is not on origin) ask the user: continue (link anyway; CI cannot resolve it until it is pushed) or abort; pass it as on_unpushed. Without an answer the tool returns needs_user_input with those questions and changes nothing. 4) Apply with the same arguments, confirm=true (after the user approved) and the answers; a client that can elicit asks the user itself. Returns {schema:\"flutree.link_remote/v1\", workspace, applied, dry_run, hub?, repos[{repo, role, package, pubspec, branch, base, status: linked|unchanged|unlinked|planned, entries[{package, url, ref, path?, repo, took_over?}], kept?}], conflicts[{repo, package, pubspec, existing, resolution?}], branches[{repo, branch, url, on_origin}], unpushed[], push_order[{order, repo, role, branch, path}], tracked_lockfiles[], overrides[], warnings[], root_rule: all|graph|hub, package_overrides: graph|all|none, remote_checked, cycles[[repo...]], delivery[]} with entries[{package, url, ref, path?, repo, took_over?, reason: direct|lockfile|hub|all}]. Tell the user: the pubspec.yaml changes are temporary and uncommitted, the push order (packages included, leaf first: a package's CI only passes once the sibling branches it points to are pushed), cycles (groups of repositories that override each other: push all of them before any CI can pass), and the delivery notes: every repository with a block, packages included and not only the root, must run unlink_remote (or pin the released tag) before merging into its base, and check_unlinked belongs in the CI of every repository. via_hub=true links the hub (an aggregator package) instead of every package behind it; the hub is detected from the dependency graph, pass hub (a package name) when several candidates exist. When the root repository matches a team profile (see list_profiles) its hub, via_hub, on_conflict and on_unpushed defaults apply to whatever you do not pass: the result has profile (the profile name) and profile_defaults (the options it supplied), and a decision the profile supplies is not asked again; tell the user which profile was applied. A workspace without package repositories has nothing to link (applied=false with a warning); a workspace WITH packages where nothing would be linked is an error, never an empty plan. Fails with category precondition when the workspace is not registered, a worktree folder is missing, a package's graph cannot be detected (run pub get there, or pass package_overrides), nothing would be linked, a manual override is aborted or a branch is not on origin and not continued; with category git when origin cannot be queried. The matching team profile's package_overrides and root_only_graph apply to what you do not pass."),
+		mcplib.WithDescription("OPT-IN, EDITS pubspec.yaml FILES (the only tool that does): write temporary git overrides into the pubspec.yaml of every repository of a workspace (root and packages) so CI, which never sees pubspec_overrides.yaml, resolves the sibling packages from the ticket branches. Use it only when the user asks for it (typically a ticket that spans several repositories and has a PR in CI). It writes, into dependency_overrides, git overrides: git:{url: origin URL of that package's repository, ref: the branch actually checked out in that worktree (never assumed, case can differ per repository), path: subfolder when the package is not at the repository root}. WHICH overrides: the ROOT gets one for EVERY workspace package (the root's overrides apply to the whole graph, so they win over whatever a hub pins; root_only_graph=true falls back to the strict graph, only what the root's pubspec.yaml reaches). Each PACKAGE repository gets one for every sibling workspace package in its own resolved graph, because pub ignores the overrides of a package's dependencies and the CI of a package resolves that package alone: the graph comes from the package's pubspec.lock (tracked or local), else from the pubspec.yaml of its dependencies in the pub cache or in a local clone with the same origin URL, and when neither exists the tool stops with a precondition error (never assuming 'no dependency'); package_overrides=all gives every package an override for every sibling (harmless, adds lines), none links only the root. A package that lives inside a repository gets its own block in its own pubspec.yaml. Every entry says why it is there (reason: direct, lockfile, hub or all). Everything sits between '# flutree:managed-begin <workspace>' and '# flutree:managed-end' with the note 'Temporary: remove before merging into <base>'; comments, order and every other entry stay byte-identical, and unlink_remote restores the file byte for byte. pubspec_overrides.yaml (root and packages) is regenerated so a local pub get keeps resolving to the worktrees. It looks every referenced branch up on origin with git ls-remote --heads (network) BEFORE anything is decided or written: when origin cannot be queried (authentication, HTTP 403, DNS, timeout) it stops with a git error 'could not check branches on origin: <reason>' and on_unpushed=continue does not hide it; offline=true plans without that check (warning, remote_checked=false, branches empty). Tell the user when that happens and ask whether to fix access or plan offline. It NEVER commits or pushes. HOW TO USE: 1) call with dry_run=true: it writes nothing and returns the plan. 2) Show it to the user, including push_order (leaf packages first, root last) and tracked_lockfiles (repositories that track pubspec.lock: it must be refreshed against the remote refs by running pub get in a clean checkout of the pushed branch, without pubspec_overrides.yaml; verify_remote only checks the root in a temporary copy and never changes pubspec.lock). 3) If the result lists conflicts (a manual override of the same package outside the block) ask the user: take-over (flutree replaces it while linked and gives it back on unlink), keep (leave the manual entry, nothing linked for that package) or abort; pass the answer as on_conflict. If unpushed is not empty (a branch is not on origin) ask the user: continue (link anyway; CI cannot resolve it until it is pushed) or abort; pass it as on_unpushed. A client that can elicit is asked each missing decision itself with a closed-options form (on_conflict: take-over | keep | abort; on_unpushed: continue | abort; and, when a package's dependency graph cannot be detected, package_overrides: all | none | cancel), so do not ask those yourself; a declined or cancelled form changes nothing and returns user_declined, and an argument you pass explicitly is never asked again. A client that cannot elicit gets needs_user_input (status decision_required) with those questions and nothing is changed: ask the user and pass the answers. 4) Apply with the same arguments, confirm=true (after the user approved) and the answers; a client that can elicit asks the user itself. Returns {schema:\"flutree.link_remote/v1\", workspace, applied, dry_run, hub?, repos[{repo, role, package, pubspec, branch, base, status: linked|unchanged|unlinked|planned, entries[{package, url, ref, path?, repo, took_over?}], kept?}], conflicts[{repo, package, pubspec, existing, resolution?}], branches[{repo, branch, url, on_origin}], unpushed[], push_order[{order, repo, role, branch, path}], tracked_lockfiles[], overrides[], warnings[], root_rule: all|graph|hub, package_overrides: graph|all|none, remote_checked, cycles[[repo...]], delivery[]} with entries[{package, url, ref, path?, repo, took_over?, reason: direct|lockfile|hub|all}]. Tell the user: the pubspec.yaml changes are temporary and uncommitted, the push order (packages included, leaf first: a package's CI only passes once the sibling branches it points to are pushed), cycles (groups of repositories that override each other: push all of them before any CI can pass), and the delivery notes: every repository with a block, packages included and not only the root, must run unlink_remote (or pin the released tag) before merging into its base, and check_unlinked belongs in the CI of every repository. via_hub=true links the hub (an aggregator package) instead of every package behind it; the hub is detected from the dependency graph, pass hub (a package name) when several candidates exist. When the root repository matches a team profile (see list_profiles) its hub, via_hub, on_conflict and on_unpushed defaults apply to whatever you do not pass: the result has profile (the profile name) and profile_defaults (the options it supplied), and a decision the profile supplies is not asked again; tell the user which profile was applied. A workspace without package repositories has nothing to link (applied=false with a warning); a workspace WITH packages where nothing would be linked is an error, never an empty plan. Fails with category precondition when the workspace is not registered, a worktree folder is missing, a package's graph cannot be detected (run pub get there, or pass package_overrides), nothing would be linked, a manual override is aborted or a branch is not on origin and not continued; with category git when origin cannot be queried. The matching team profile's package_overrides and root_only_graph apply to what you do not pass."),
 		mcplib.WithString("name", mcplib.Required(), mcplib.Description("Workspace name, as shown by list_worktrees.")),
 		mcplib.WithBoolean("dry_run", mcplib.Description("Only report the plan (entries, conflicts, branches on origin, push order); writes nothing and needs no confirmation. Default false.")),
 		mcplib.WithString("on_conflict", mcplib.Description("What to do when a package already has a manual override outside the managed block: take-over | keep | abort. Ask the user; there is no default."), mcplib.Enum(domain.ConflictTakeOver, domain.ConflictKeep, domain.ConflictAbort)),
@@ -101,6 +101,19 @@ func hasArgument(req mcplib.CallToolRequest, name string) bool {
 	return ok && v != nil
 }
 
+// linkChoiceCancel is the extra answer of the package_overrides form: stop
+// without changing anything.
+const linkChoiceCancel = "cancel"
+
+// noDetectionSourcePrefix starts the precondition error link_remote reports when
+// a package's dependency graph cannot be detected.
+const noDetectionSourcePrefix = "Cannot tell which sibling packages"
+
+func isNoDetectionSource(err error) bool {
+	var appErr *domain.AppError
+	return errors.As(err, &appErr) && appErr.Category == domain.CategoryPrecondition && strings.HasPrefix(appErr.Message, noDetectionSourcePrefix)
+}
+
 func describeLink(plan domain.LinkRemoteResult) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Write temporary git overrides into the pubspec.yaml of workspace '%s'? Nothing is committed or pushed.\n", plan.Workspace)
@@ -130,6 +143,19 @@ func makeLinkRemoteHandler(svc MCPServices) toolHandler {
 			plan := input
 			plan.DryRun = true
 			planned, err := svc.LinkRemote.Run(plan)
+			if err != nil && !req.GetBool("dry_run", false) && input.PackageOverrides == "" && isNoDetectionSource(err) && clientElicits(ctx) {
+				// No detection source: ask which siblings each package overrides
+				// instead of stopping, then plan again with the answer.
+				answer, res := elicitChoice(ctx, "A package's dependency graph cannot be detected (no pubspec.lock, nothing in the pub cache). "+toolArgumentWording(err).Error()+"\n\nWhich siblings should each package repository override?", "package_overrides", "Package overrides",
+					"all: an override for every sibling (harmless, adds lines). none: link only the root. cancel: change nothing.",
+					[]string{domain.PackageOverridesAll, domain.PackageOverridesNone, linkChoiceCancel}, map[string]any{"applied": false, "status": "decision_required"})
+				if res != nil {
+					return res, nil
+				}
+				input.PackageOverrides = answer
+				plan.PackageOverrides = answer
+				planned, err = svc.LinkRemote.Run(plan)
+			}
 			if err != nil {
 				return toToolError(toolArgumentWording(err)), nil
 			}
@@ -141,26 +167,39 @@ func makeLinkRemoteHandler(svc MCPServices) toolHandler {
 			}
 
 			var questions []userQuestion
-			// A value the matching team profile supplies is already decided.
+			elicits := clientElicits(ctx)
+			elicitPending := map[string]any{"applied": false, "status": "decision_required", "plan": planned}
+			// A value the matching team profile supplies is already decided, and
+			// so is one the agent passed.
 			if len(planned.Conflicts) > 0 && input.OnConflict == "" && planned.ProfileDefaults["on_conflict"] == "" {
 				var lines []string
 				for _, c := range planned.Conflicts {
 					lines = append(lines, c.Repo+": "+c.Package)
 				}
-				questions = append(questions, userQuestion{
-					Field:   "on_conflict",
-					Prompt:  "These packages already have a manual override outside the managed block (" + strings.Join(lines, "; ") + "). take-over replaces them while linked and gives them back on unlink, keep leaves them alone, abort changes nothing.",
-					Type:    "string",
-					Options: []string{domain.ConflictTakeOver, domain.ConflictKeep, domain.ConflictAbort},
-				})
+				prompt := "These packages already have a manual override outside the managed block (" + strings.Join(lines, "; ") + "). take-over replaces them while linked and gives them back on unlink, keep leaves them alone, abort changes nothing."
+				options := []string{domain.ConflictTakeOver, domain.ConflictKeep, domain.ConflictAbort}
+				if elicits {
+					answer, res := elicitChoice(ctx, prompt, "on_conflict", "Manual overrides", "take-over, keep or abort.", options, elicitPending)
+					if res != nil {
+						return res, nil
+					}
+					input.OnConflict = answer
+				} else {
+					questions = append(questions, userQuestion{Field: "on_conflict", Prompt: prompt, Type: "string", Options: options})
+				}
 			}
 			if len(planned.Unpushed) > 0 && input.OnUnpushed == "" && planned.ProfileDefaults["on_unpushed"] == "" {
-				questions = append(questions, userQuestion{
-					Field:   "on_unpushed",
-					Prompt:  "The branch of " + strings.Join(planned.Unpushed, ", ") + " is not on origin yet, so CI cannot resolve the link until it is pushed. Continue anyway?",
-					Type:    "string",
-					Options: []string{domain.UnpushedContinue, domain.UnpushedAbort},
-				})
+				prompt := "The branch of " + strings.Join(planned.Unpushed, ", ") + " is not on origin yet, so CI cannot resolve the link until it is pushed. Continue anyway?"
+				options := []string{domain.UnpushedContinue, domain.UnpushedAbort}
+				if elicits {
+					answer, res := elicitChoice(ctx, prompt, "on_unpushed", "Branches not on origin", "continue links anyway, abort changes nothing.", options, elicitPending)
+					if res != nil {
+						return res, nil
+					}
+					input.OnUnpushed = answer
+				} else {
+					questions = append(questions, userQuestion{Field: "on_unpushed", Prompt: prompt, Type: "string", Options: options})
+				}
 			}
 			pending := map[string]any{"applied": false, "status": "confirmation_required", "plan": planned}
 			if len(questions) > 0 {

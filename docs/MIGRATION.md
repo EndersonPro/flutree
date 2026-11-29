@@ -35,6 +35,29 @@ No flag, command, JSON field or MCP argument was removed or renamed. The items
 below change what existing commands report or do, so scripts that depended on the
 old behavior may notice.
 
+### MCP `link_remote` asks its decisions through elicitation
+
+- **What changed:** a client that supports elicitation is now asked each
+  `link_remote` decision with a closed-options form instead of receiving
+  `needs_user_input` (`status: "decision_required"`): `on_conflict`
+  (`take-over` | `keep` | `abort`), `on_unpushed` (`continue` | `abort`) and,
+  when a package's dependency graph cannot be detected, `package_overrides`
+  (`all` | `none` | `cancel`; before, a `precondition` error). A declined or
+  cancelled form changes nothing and returns `user_declined`; an argument the
+  agent passes is never asked again. Clients that cannot elicit get exactly the
+  previous results.
+- **Who is affected:** agents on eliciting clients that handled
+  `decision_required` themselves now see those questions answered by the user
+  directly.
+
+### `mcp install --repair` applies without asking
+
+- **What changed:** nothing in behavior. `--repair` is the explicit order to
+  repair: it applies without a terminal and without a confirmation flag, and it
+  reports each changed file and its backup (text and `--json`). This is now
+  documented, together with the difference from `mcp doctor --fix`, which needs
+  `--yes` without a terminal.
+
 ### `link-remote`: the root overrides every workspace package, packages get their own overrides
 
 - **What changed:** (1) By default the ROOT now gets a git override for EVERY
