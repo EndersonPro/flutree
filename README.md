@@ -42,7 +42,7 @@ Install and set up flutree (https://github.com/EndersonPro/flutree) for me:
 - **Workspace**: `flutree create <name>` creates Git worktrees for a root app and the packages you pick, under `~/Documents/worktrees/<name>/` (`root/` and `packages/`), on a `feature/<name>` branch. Your original checkouts are not touched.
 - **Overrides**: it writes `pubspec_overrides.yaml` so the root and every package resolve each other from the worktrees, keeping the overrides you already had.
 - **Opt-in remote link**: while a ticket spans several repositories, `link-remote` writes temporary git overrides (your ticket branches) into every `pubspec.yaml` so CI can resolve them, and `unlink-remote` takes them out again. It is the only command that edits `pubspec.yaml`, only when you ask, only between marker comments.
-- **Lifecycle**: `add-repo` attaches more packages, `pubget` runs pub get everywhere, `complete` removes the worktrees and keeps the branches.
+- **Lifecycle**: `add-repo` attaches more packages, `remove-repo` takes one out (its branch stays), `pubget` runs pub get everywhere, `complete` removes the worktrees and keeps the branches.
 - **With an agent**: through MCP the agent can discover your repos, show you a plan, ask you for missing decisions (base branch, packages) and only create or delete after you confirm.
 
 ## Table of Contents
@@ -66,7 +66,7 @@ Install and set up flutree (https://github.com/EndersonPro/flutree) for me:
 
 ## Features
 
-- **AI-native (MCP)**: a built-in MCP server (`flutree mcp serve`) with 31 tools, resources and prompts. The agent discovers your repos, plans a workspace, asks you for the missing decisions and creates it only after you confirm.
+- **AI-native (MCP)**: a built-in MCP server (`flutree mcp serve`) with 32 tools, resources and prompts. The agent discovers your repos, plans a workspace, asks you for the missing decisions and creates it only after you confirm.
 - **Interactive create**: a wizard that works from any directory, with a folder navigator, filter-as-you-type lists and a dry plan before anything is written.
 - **Overrides and dependency graph**: a `pubspec_overrides.yaml` in the root worktree and in every package worktree that depends on other selected packages. They keep the overrides already in your `pubspec.yaml` and resolve the whole dependency graph from the selected worktrees.
 - **Remote-linked overrides (opt-in)**: `link-remote` / `unlink-remote` write and remove a marked block of git overrides in every `pubspec.yaml` (real branch per repository, origin URL, `path:` for subfolders, transitive and hub dependencies), and `check-unlinked` stops them from being merged.
@@ -288,7 +288,7 @@ Detection never makes network calls: a client counts as present when its binary 
 
 ### What the agent gets
 
-**Tools (31).** All paths in results are absolute.
+**Tools (32).** All paths in results are absolute.
 
 | Tool | Use it to |
 |------|-----------|
@@ -301,7 +301,8 @@ Detection never makes network calls: a client counts as present when its binary 
 | `list_worktrees` | List registered workspaces with their validated status (`show_all`, `global_scope`). |
 | `doctor` | Diagnose the state (registry vs disk, broken/prunable worktrees, missing source clones, merged branches, dirty worktrees, disk size, MCP binary). Read-only; `fix=true` applies the safe repairs after confirmation (`prune_worktrees=true` also prunes git worktree metadata in the known source repositories); `base` forces the base of the merged-branches check. |
 | `create_worktree` | Legacy one-shot create with no confirmation step; prefer `plan_create` + `create_workspace`. |
-| `add_repo` | Attach more repositories to an existing workspace. A package of a repository without a root `pubspec.yaml` is attached as `<repo>:<subpath>`: the first one creates the repository's worktree, later ones join it (`added_packages` lists them). |
+| `add_repo` | Attach more repositories to an existing workspace. A package of a repository without a root `pubspec.yaml` is attached as `<repo>:<subpath>`: the first one creates the repository's worktree, later ones join it (`added_packages` lists them). On a linked workspace it re-runs `link_remote` for the new repositories and reports `link_refresh` (`relink=false` opts out). |
+| `remove_repo` | Take ONE package repository out of a workspace: removes its worktree, registry entry and overrides entries, and re-runs `link_remote` on a linked workspace. The branch is kept (`branch_command` prints `git branch -d <branch>`). `dry_run=true` reports the plan; uncommitted or unpushed work is refused (`details.at_risk`) unless `force=true`; the root and a single package of a multi-package repository are refused. Always asks the user first (`confirm=true`). |
 | `complete_worktree` | Remove a workspace's worktrees (branches stay unless `delete_merged_branches=true`, which deletes the ones whose merge is proven: `git branch -d`, or `-D` for a proven squash or rebase merge). Always asks the user first. |
 | `prune` | Report the workspaces that are merged, broken, missing or stale, with size, age and what removal would lose. Read-only; `apply=true` removes the safe ones (plus any named in `select`, or every workspace with `all=true`) after confirmation; `include_unregistered=true` also removes the unregistered folders it lists; `base` forces the base of the merge checks. Branches are never deleted. |
 | `pubget` | Run `pub get` across the packages of a workspace. |
@@ -435,6 +436,8 @@ One ticket that touches the app (`app`) and two package repositories (`core`, an
    flutree link-remote abc-1
    ```
 
+   Later in the ticket, `flutree add-repo abc-1 --repo extra` on a linked workspace re-runs `link-remote` for the new repository (`link_refresh` in `--json`), and `flutree remove-repo abc-1 --repo extra --yes` takes it out again (the branch stays) and refreshes the blocks.
+
    What that means for delivery (the plan prints it too, and `--json` carries it as `delivery`):
 
    - **A package's CI only passes once the sibling branches it points to are pushed**, so the push order covers the packages too, leaf first.
@@ -538,11 +541,41 @@ flutree add-repo <workspace> [flags]
 | `--copy-root-file` | stringArray |  | Extra root file or pattern to copy (repeatable) |
 | `--reuse-existing-branch` | bool | `false` | Allow non-interactive reuse of an existing branch |
 | `--non-interactive` | bool | `false` | Disable the wizard and prompts; requires deterministic selectors |
+| `--no-relink` | bool | `false` | On a linked workspace, do not re-run `link-remote` for the new repositories |
+
+On a workspace that `link-remote` linked, `add-repo` re-runs `link-remote` so the managed blocks cover the new repositories and reports it as `link_refresh` (`--json`); if that refresh fails the add is kept and the exit code is `1`.
 
 ```bash
 flutree add-repo feature-login
 flutree add-repo feature-login --repo core --sync-policy never --non-interactive
 flutree add-repo feature-login --repo hub:pkg_a --repo hub:pkg_b --package-base hub=main --non-interactive
+```
+
+### remove-repo
+
+Takes one package repository out of an existing workspace: removes its worktree, its registry entry and its entries in `pubspec_overrides.yaml` (root and packages) and in the `.code-workspace` file. **The branch is kept**: the output prints the command that deletes it (`git branch -d <branch>`, run in the repository). The workspace location and `Open your agent from` are reported like after `create` (`container_path`, `agent_dir` in `--json`).
+
+```
+flutree remove-repo <workspace> --repo <selector> [flags]
+```
+
+| Flag | Type | Default | Description |
+|------|------|---------|-------------|
+| `--repo` | string |  | Package repository to remove: folder name, package name or path (required). A repository with packages in subfolders is removed whole (`--repo hub`) |
+| `--dry-run` | bool | `false` | Report what would be removed and what is at risk (`at_risk`, `requires_force`); change nothing |
+| `--yes` | bool | `false` | Confirm without asking (required without a terminal, else exit `2` and nothing changes) |
+| `--force` | bool | `false` | Remove although the worktree has uncommitted changes (lost) or unpushed commits (kept on the branch) |
+| `--no-relink` | bool | `false` | On a linked workspace, do not re-run `link-remote` |
+
+- A worktree with uncommitted changes or commits on no origin ref is refused (precondition error; `error.details.at_risk` with `--json`) unless `--force`; a managed block written by `link-remote` does not count as work.
+- The root is refused (exit `2`; use `flutree complete <workspace>`), and so is `--repo hub:pkg_a`, one package of a multi-package repository (exit `2`, remove the whole repository).
+- A warning (never blocking) names the packages whose `pubspec.yaml` still declares a removed package.
+- On a linked workspace `remove-repo` re-runs `link-remote` so the managed blocks stop naming the package (`link_refresh` in `--json`; the root block is taken out when no package is left).
+- If a step after the worktree removal fails (registry, overrides, link), the report is `partial` (`errors[]`, `link_refresh.error`) and the exit code is `1`.
+
+```bash
+flutree remove-repo feature-login --repo core --dry-run
+flutree remove-repo feature-login --repo core --yes
 ```
 
 ### Packages in subfolders

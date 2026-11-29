@@ -62,6 +62,19 @@ Each item states what changed, who is affected and what to do.
   `pins[{package, ref, kind, checked}]` (only when something was pinned).
 - `status` and `doctor` (and MCP `workspace_status` / `doctor`) report stale block overrides
   (`stale_overrides[{file, package, ref, branch}]`, additive). Read-only.
+- `add-repo` (MCP `add_repo`) on a linked workspace (managed blocks written by `link-remote`) now
+  re-runs `link-remote` for the new repositories and reports `link_refresh` (`--json`; additive,
+  absent for a workspace that is not linked). If the refresh fails the add is kept, the error is
+  in `link_refresh.error` and the exit code is `1` (MCP: `isError`). **Who is affected:** anyone
+  who linked a workspace and then ran `add-repo`; the managed blocks used to stay as they were.
+  **What to do:** nothing; pass `--no-relink` (MCP `relink: false`) to keep the old behavior and
+  run `link-remote` yourself. A workspace that is not linked is unchanged.
+- New: `flutree remove-repo <workspace> --repo <selector> [--force] [--dry-run] [--yes]
+  [--no-relink]` and the MCP tool `remove_repo` (32 tools in total; additive, nothing existing
+  changes). It removes one package repository from a workspace (worktree, registry entry,
+  override entries, `.code-workspace` folder, managed blocks of a linked workspace) and keeps the
+  branch (the output prints `git branch -d <branch>`). **Who is affected:** MCP clients that
+  allow-list tools by name need `remove_repo` added. **What to do:** nothing, unless you adopt it.
 
 ### Deprecated
 

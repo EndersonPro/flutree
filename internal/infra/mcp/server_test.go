@@ -11,6 +11,7 @@ var expectedToolNames = []string{
 	"list_worktrees",
 	"create_worktree",
 	"add_repo",
+	"remove_repo",
 	"complete_worktree",
 	"pubget",
 	"clean_worktree",

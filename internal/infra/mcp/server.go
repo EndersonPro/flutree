@@ -96,6 +96,9 @@ type MCPServices struct {
 	// Sync serves sync_workspace. Optional: without it the tool answers with a
 	// precondition error.
 	Sync syncRunner
+	// RemoveRepo serves remove_repo. Optional: without it the tool answers with
+	// a precondition error.
+	RemoveRepo removeRepoRunner
 }
 
 // projectConfigReader reads a root repository's project section (nil when absent).
@@ -158,6 +161,7 @@ func BuildServer(version string, services MCPServices) (*mcpserver.MCPServer, er
 	s.AddTool(buildListWorktreesTool(), makeListWorktreesHandler(services))
 	s.AddTool(buildCreateWorktreeTool(), makeCreateWorktreeHandler(services))
 	s.AddTool(buildAddRepoTool(), makeAddRepoHandler(services))
+	s.AddTool(buildRemoveRepoTool(), makeRemoveRepoHandler(services))
 	s.AddTool(buildCompleteWorktreeTool(), makeCompleteWorktreeHandler(services))
 	s.AddTool(buildPubGetTool(), makePubGetHandler(services))
 	s.AddTool(buildCleanWorktreeTool(), makeCleanWorktreeHandler(services))
@@ -239,7 +243,7 @@ func buildCreateWorktreeTool() mcplib.Tool {
 // buildAddRepoTool defines the tool schema for add_repo.
 func buildAddRepoTool() mcplib.Tool {
 	return mcplib.NewTool("add_repo",
-		mcplib.WithDescription("Attach more Flutter repositories as package worktrees to an existing workspace and regenerate its pubspec_overrides.yaml. Use it when the user wants another package in a workspace that already exists (use create_workspace for a new one). Ask the user for the base branch of each added repo (package_base). A repository with no pubspec.yaml at its root (packages in subfolders, listed by discover_repos with a selector) is attached one package at a time as \"<repo>:<subpath>\": the first one creates the repository's single worktree, later ones join that same worktree (no new branch); a bare repository name is an input error that lists the candidates. The result lists added_repos (new worktrees) and added_packages (every \"<repo>:<subpath>\" attached). Changes the filesystem and git branches."),
+		mcplib.WithDescription("Attach more Flutter repositories as package worktrees to an existing workspace and regenerate its pubspec_overrides.yaml. Use it when the user wants another package in a workspace that already exists (use create_workspace for a new one). Ask the user for the base branch of each added repo (package_base). A repository with no pubspec.yaml at its root (packages in subfolders, listed by discover_repos with a selector) is attached one package at a time as \"<repo>:<subpath>\": the first one creates the repository's single worktree, later ones join that same worktree (no new branch); a bare repository name is an input error that lists the candidates. The result lists added_repos (new worktrees) and added_packages (every \"<repo>:<subpath>\" attached). LINKED WORKSPACES: when link_remote linked the workspace (managed blocks in its pubspec.yaml files), add_repo re-runs link_remote for the new repositories (on_unpushed=continue: the new branch is not on origin yet, so the result warns) and reports link_refresh{applied, repos[{repo, status: linked|unchanged|unlinked, entries[{package, url, ref, path?, repo, reason}]}], warnings[], error?}; link_refresh is absent when the workspace is not linked. Pass relink=false only when the user asks to leave the managed blocks as they are (link_refresh.applied is then false and warns that link_remote must run again). When the refresh fails the repositories stay added, link_refresh.error says why and the tool result is an error: tell the user and fix the cause (usually origin unreachable) before running link_remote. Changes the filesystem and git branches."),
 		mcplib.WithString("workspace_name", mcplib.Required(), mcplib.Description("Target workspace name.")),
 		mcplib.WithArray("repos", mcplib.Required(), mcplib.Description("Repository selectors to add: name, package name or path to a Flutter repo, or \"<repo>:<subpath>\" for a package of a repository with no pubspec.yaml at its root (the exact selectors come from discover_repos)."), mcplib.WithStringItems()),
 		mcplib.WithString("scope", mcplib.Description("Execution scope path.")),
@@ -248,6 +252,7 @@ func buildAddRepoTool() mcplib.Tool {
 		mcplib.WithString("sync_policy", mcplib.Description("Sync policy: auto|always|never (default auto). When it syncs, the local base branch may also be fast-forwarded when safe, per sync.update_local_base; see local_base_updates in the result.")),
 		mcplib.WithBoolean("reuse_existing_branch", mcplib.Description("Reuse existing branches.")),
 		mcplib.WithArray("copy_root_files", mcplib.Description("Root files to copy. Pass [] to drop the project config's copy_root_files; omit it to use them.")),
+		mcplib.WithBoolean("relink", mcplib.Description("On a linked workspace, re-run link_remote so the managed blocks cover the new repositories (default true). Pass false only when the user asks to leave the blocks as they are.")),
 	)
 }
 

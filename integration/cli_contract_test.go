@@ -1771,7 +1771,7 @@ func TestMCPServeToolsListContainsAllTools(t *testing.T) {
 	}
 
 	wantTools := []string{
-		"list_worktrees", "create_worktree", "add_repo",
+		"list_worktrees", "create_worktree", "add_repo", "remove_repo",
 		"complete_worktree", "pubget", "clean_worktree",
 		"get_config", "set_config", "unset_config", "list_config", "get_version",
 		"discover_repos", "inspect_repo", "list_branches",

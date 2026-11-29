@@ -56,6 +56,10 @@ After `flutree create` succeeds
 - In interactive mode, missing branch/base values can be entered per attached repo.
 - In non-interactive mode, the command never prompts and uses deterministic defaults (`source=<workspace branch>`, `base=main`) unless explicit overrides are provided.
 - `--sync-policy auto|always|never` controls pre-create remote sync behavior for attached repos.
+- On a linked workspace it re-runs `link-remote` for the new repositories (`--no-relink` opts out); see [add-repo](#add-repo).
+
+`flutree remove-repo WORKSPACE --repo SELECTOR [OPTIONS]`
+- Takes one package repository out of a workspace; see [remove-repo](#remove-repo).
 
 Team profiles (shared, no files in the product repositories)
 - `flutree profile list|show|export|import|sync|remove`: a team profile holds shared defaults (packages, base branch per repository, hub package name, branch template, `sdk.manager`, `sync.update_local_base`, `copy_root_files`, `link_remote` defaults (`via_hub`, `on_unpushed`, `on_conflict`, `package_overrides`, `root_only_graph`), `cleanup.stale_days`) for one root repository, keyed by its normalized origin URL (fallback: the root package name). It lives in your local config and is exchanged as a standalone `schema: flutree.profile/v1` file (YAML, JSON accepted on import) that the team keeps outside the product repositories. flutree never adds, requires or reads a file committed in a repository; a `.flutree.yaml` or profile file in a repo is ignored. See the README section "profile".
@@ -482,6 +486,9 @@ Options:
 - `--reuse-existing-branch`: allow non-interactive branch reuse when target branch already exists.
 - `--copy-root-file TEXT`: extra root-level file/pattern copied into each attached worktree (repeatable).
 - `--non-interactive`: disable interactive wizard/prompts and enforce deterministic execution.
+- `--no-relink`: on a linked workspace, do not re-run `link-remote` for the new repositories.
+
+Linked workspaces: when `link-remote` wrote managed blocks into the `pubspec.yaml` files of the workspace, `add-repo` re-runs `link-remote` (with `--on-unpushed continue`, never asking, with the matching profile's `link_remote` defaults) so the blocks cover the new repositories. The branch of a new repository is not on origin yet, so the report warns that CI cannot resolve it until it is pushed. The report is `link_refresh` in `--json`: `{applied, repos[{repo, status, entries[{package, url, ref, path?, repo, reason}]}], warnings[], error?}` (absent for a workspace that is not linked). If the refresh fails (for example origin cannot be reached) the add is kept, `link_refresh.error` says why and the exit code is `1`. `--no-relink` (MCP `relink: false`) leaves the blocks as they are and warns that `link-remote` must run again. A workspace that is not linked behaves exactly as before.
 
 Interactive flow (TTY + no `--repo` + no `--non-interactive`):
 - Step 1: repository multiselect (`↑/↓` or `j/k`, `space` to toggle).
@@ -494,6 +501,31 @@ Examples:
 flutree add-repo feature-login --scope ~/code --repo core-pkg
 flutree add-repo feature-login --scope ~/code --repo core-pkg --package-branch-source core-pkg=feature/core --package-base core-pkg=main --sync-policy always --non-interactive --reuse-existing-branch
 flutree add-repo feature-login --scope ~/code --repo core-pkg --sync-policy never --non-interactive
+```
+
+## remove-repo
+
+Takes one package repository out of an existing workspace: removes its worktree, deletes its registry entry, drops it from the `pubspec_overrides.yaml` of the root and of the remaining packages and from the `.code-workspace` file, and, when the workspace is linked, re-runs `link-remote` so the managed blocks stop naming it. **The branch is kept**: the output (and `branch_command` / `branch_repo` in `--json`) says how to delete it (`git branch -d <branch>`, run in the repository).
+
+Options:
+- `--repo TEXT` (required): the package repository, by folder name, package name or path. A repository whose packages live in subfolders is removed whole (`--repo hub`); one of its packages (`--repo hub:pkg_a`) is an input error (exit `2`) with a hint, in this version.
+- `--dry-run`: report the plan (`path`, `branch`, `packages`, `at_risk`, `requires_force`) and change nothing.
+- `--yes`: confirm without asking. In a terminal without `--yes` it asks; without a terminal and without `--yes` it exits `2` and changes nothing.
+- `--force`: remove although the worktree has uncommitted files (lost with the folder) or commits on no origin ref (they stay on the kept branch); `at_risk` in the result lists what is lost. Without it such a worktree is refused (precondition error, exit `1`, `error.details.at_risk[{name, repo_root, branch, dirty_files[], dirty_count, unpushed_commits, unpushed[]}]` with `--json`). A managed block `link-remote` wrote is flutree's change and does not count.
+- `--no-relink`: on a linked workspace, leave the managed blocks as they are (the report warns that `link-remote` must run again).
+
+Behavior:
+- The root is refused (exit `2`; the hint says `flutree complete <workspace>`).
+- A warning (never blocking) names each package, root included, whose `pubspec.yaml` still declares a removed package.
+- Only path overrides that point into the removed worktree leave the override files; entries you wrote stay. A package override file left empty is deleted.
+- On a linked workspace `link_refresh` (`{applied, repos[{repo, status, entries[]}], warnings[], error?}`) reports the refresh. When no package is left the root block is taken out instead (the root `pubspec.yaml` is byte-identical again).
+- If a step after the worktree removal fails (registry, overrides, link), the result has `partial: true` and `errors[{step, message}]` and the exit code is `1`; the worktree is already removed.
+- `--json` prints `flutree.remove_repo/v1`: `{schema, workspace_name, repo, name, path, branch, packages[], dry_run, removed, partial, requires_force?, at_risk[], branch_kept, branch_command, branch_repo, override_path?, package_overrides[], link_refresh?, warnings[], errors[], container_path, agent_dir, agent_dir_reason}`.
+
+```bash
+flutree remove-repo feature-login --repo core --dry-run
+flutree remove-repo feature-login --repo core --yes
+flutree remove-repo feature-login --repo core --yes --force --json
 ```
 
 ## config
