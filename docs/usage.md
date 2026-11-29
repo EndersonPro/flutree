@@ -459,6 +459,9 @@ Options:
 - `--reuse-existing-branch`: allow non-interactive branch reuse when target branch already exists.
 - `--copy-root-file TEXT`: extra root-level file/pattern copied into each attached worktree (repeatable).
 - `--non-interactive`: disable interactive wizard/prompts and enforce deterministic execution.
+- `--no-relink`: on a linked workspace, do not re-run `link-remote` for the new repositories.
+
+Linked workspaces: when `link-remote` wrote managed blocks into the `pubspec.yaml` files of the workspace, `add-repo` re-runs `link-remote` (with `--on-unpushed continue`, never asking, with the matching profile's `link_remote` defaults) so the blocks cover the new repositories. The branch of a new repository is not on origin yet, so the report warns that CI cannot resolve it until it is pushed. The report is `link_refresh` in `--json`: `{applied, repos[{repo, status, entries[{package, url, ref, path?, repo, reason}]}], warnings[], error?}` (absent for a workspace that is not linked). If the refresh fails (for example origin cannot be reached) the add is kept, `link_refresh.error` says why and the exit code is `1`. `--no-relink` (MCP `relink: false`) leaves the blocks as they are and warns that `link-remote` must run again. A workspace that is not linked behaves exactly as before.
 
 Interactive flow (TTY + no `--repo` + no `--non-interactive`):
 - Step 1: repository multiselect (`↑/↓` or `j/k`, `space` to toggle).

@@ -21,6 +21,22 @@ type AddRepoService struct {
 	// resolver layers the project section of the local config between the flags
 	// and the global config.
 	resolver *ConfigResolver
+	// links refreshes the managed blocks of a linked workspace; nil disables it.
+	links LinkRefresher
+}
+
+// LinkRefresher is the part of link-remote that add-repo and remove-repo use to
+// keep the managed blocks of a linked workspace in step with its members.
+type LinkRefresher interface {
+	Run(input domain.LinkRemoteInput) (domain.LinkRemoteResult, error)
+	Unlink(input domain.UnlinkRemoteInput) (domain.UnlinkRemoteResult, error)
+}
+
+// WithLinkRefresh makes add-repo re-run link-remote when the workspace is
+// linked (managed blocks present), so the new repositories are covered.
+func (s *AddRepoService) WithLinkRefresh(links LinkRefresher) *AddRepoService {
+	s.links = links
+	return s
 }
 
 // WithProjectConfig makes the service read the root repository's project
@@ -377,6 +393,7 @@ func (s *AddRepoService) Run(input domain.AddRepoInput) (domain.AddRepoResult, e
 	// Moving a local branch is the last step, once the worktrees exist: a
 	// failed add-repo never touches it.
 	localBase := updateLocalBases(s.git, basePolicy, input.ConfirmLocalBaseUpdate, syncedBases)
+	linkRefresh := s.refreshLinks(input, rootRecord, allPackages, added)
 	agentDir, agentDirReason := domain.AgentDirFor(containerPath, rootRecord.Path, true)
 	return domain.AddRepoResult{
 		WorkspaceName:  rootRecord.Name,
@@ -394,7 +411,87 @@ func (s *AddRepoService) Run(input domain.AddRepoInput) (domain.AddRepoResult, e
 		LocalBaseUpdates: localBase,
 		ConfigSources:    settings.Sources,
 		Profile:          settings.Profile,
+		LinkRefresh:      linkRefresh,
 	}, nil
+}
+
+// refreshLinks re-runs link-remote (on_unpushed=continue: the branch of a new
+// repository is not on origin yet, which link-remote warns about) when the
+// workspace is linked. It returns nil for a workspace that is not linked. A
+// failure never undoes the add: it is reported in LinkRefresh.Error.
+func (s *AddRepoService) refreshLinks(input domain.AddRepoInput, root domain.RegistryRecord, packages []domain.RegistryRecord, added []string) *domain.LinkRefresh {
+	if s.links == nil || !workspaceIsLinked(root, packages) {
+		return nil
+	}
+	if input.NoRelink {
+		return skippedLinkRefresh(root.Name, "the managed blocks do not cover "+strings.Join(added, ", ")+" ")
+	}
+	return refreshManagedBlocks(s.links, root.Name, len(packages))
+}
+
+// workspaceIsLinked reports whether a worktree of the workspace holds a managed
+// block written by link-remote for it.
+func workspaceIsLinked(root domain.RegistryRecord, packages []domain.RegistryRecord) bool {
+	paths := []string{root.Path}
+	for _, pkg := range packages {
+		paths = append(paths, pkg.Path)
+	}
+	return len(linkedPubspecs(root.Name, paths...)) > 0
+}
+
+// skippedLinkRefresh is the report of a refresh that --no-relink (relink=false) turned off.
+func skippedLinkRefresh(workspace, what string) *domain.LinkRefresh {
+	return &domain.LinkRefresh{
+		Repos: []domain.LinkRefreshRepo{},
+		Warnings: []string{"Relink skipped (--no-relink): " + what + "until `flutree link-remote " + workspace + "` runs again; " +
+			"CI resolves the siblings from the managed blocks as they were."},
+	}
+}
+
+// refreshManagedBlocks brings the managed blocks of a linked workspace up to
+// date with its current members: link-remote runs again with its defaults (and
+// the matching profile's), never asking, and continues past a branch that is
+// not on origin yet. A workspace left without packages has nothing to link, so
+// its root block is taken out instead. Any failure is returned in Error.
+func refreshManagedBlocks(links LinkRefresher, workspace string, packages int) *domain.LinkRefresh {
+	out := &domain.LinkRefresh{Repos: []domain.LinkRefreshRepo{}}
+	if packages == 0 {
+		res, err := links.Unlink(domain.UnlinkRemoteInput{Name: workspace, Offline: true})
+		if err != nil {
+			out.Error = linkErrorText(err)
+			return out
+		}
+		out.Applied = res.Unlinked
+		out.Warnings = res.Warnings
+		for _, f := range res.Files {
+			out.Repos = append(out.Repos, domain.LinkRefreshRepo{Repo: f.Repo, Status: f.Status, Entries: []domain.LinkRemoteEntry{}})
+		}
+		return out
+	}
+	res, err := links.Run(domain.LinkRemoteInput{Name: workspace, OnUnpushed: domain.UnpushedContinue, NonInteractive: true})
+	if err != nil {
+		out.Error = linkErrorText(err)
+		return out
+	}
+	out.Applied = res.Applied
+	out.Warnings = res.Warnings
+	for _, r := range res.Repos {
+		entries := r.Entries
+		if entries == nil {
+			entries = []domain.LinkRemoteEntry{}
+		}
+		out.Repos = append(out.Repos, domain.LinkRefreshRepo{Repo: r.Repo, Status: r.Status, Entries: entries})
+	}
+	return out
+}
+
+// linkErrorText is the message of a failed refresh with its hint.
+func linkErrorText(err error) string {
+	var appErr *domain.AppError
+	if errors.As(err, &appErr) && strings.TrimSpace(appErr.Hint) != "" {
+		return appErr.Message + " " + strings.TrimSpace(appErr.Hint)
+	}
+	return err.Error()
 }
 
 func (s *AddRepoService) buildRuntimeContext(input AddRepoSelectionContextInput) (addRepoRuntimeContext, error) {

@@ -825,6 +825,9 @@ type AddRepoInput struct {
 	SyncPolicy          AddRepoSyncPolicy
 	ReuseExistingBranch bool
 	NonInteractive      bool
+	// NoRelink keeps the managed blocks of a linked workspace as they are
+	// instead of re-running link-remote for the new repositories.
+	NoRelink bool
 	// ConfirmLocalBaseUpdate answers the sync.update_local_base=ask question.
 	// Nil means there is nobody to ask: the update is skipped.
 	ConfirmLocalBaseUpdate func(message string) (bool, error) `json:"-"`
@@ -856,6 +859,9 @@ type AddRepoResult struct {
 	ConfigSources ConfigSources `json:"config_sources,omitempty"`
 	// Profile names the team profile applied ("" and omitted without one).
 	Profile string `json:"profile,omitempty"`
+	// LinkRefresh reports the managed blocks re-written for the new
+	// repositories; present only when the workspace is linked.
+	LinkRefresh *LinkRefresh `json:"link_refresh,omitempty"`
 }
 
 type UpdateInput struct {

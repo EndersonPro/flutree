@@ -301,7 +301,7 @@ Detection never makes network calls: a client counts as present when its binary 
 | `list_worktrees` | List registered workspaces with their validated status (`show_all`, `global_scope`). |
 | `doctor` | Diagnose the state (registry vs disk, broken/prunable worktrees, missing source clones, merged branches, dirty worktrees, disk size, MCP binary). Read-only; `fix=true` applies the safe repairs after confirmation (`prune_worktrees=true` also prunes git worktree metadata in the known source repositories); `base` forces the base of the merged-branches check. |
 | `create_worktree` | Legacy one-shot create with no confirmation step; prefer `plan_create` + `create_workspace`. |
-| `add_repo` | Attach more repositories to an existing workspace. A package of a repository without a root `pubspec.yaml` is attached as `<repo>:<subpath>`: the first one creates the repository's worktree, later ones join it (`added_packages` lists them). |
+| `add_repo` | Attach more repositories to an existing workspace. A package of a repository without a root `pubspec.yaml` is attached as `<repo>:<subpath>`: the first one creates the repository's worktree, later ones join it (`added_packages` lists them). On a linked workspace it re-runs `link_remote` for the new repositories and reports `link_refresh` (`relink=false` opts out). |
 | `complete_worktree` | Remove a workspace's worktrees (branches stay unless `delete_merged_branches=true`, which deletes the ones whose merge is proven: `git branch -d`, or `-D` for a proven squash or rebase merge). Always asks the user first. |
 | `prune` | Report the workspaces that are merged, broken, missing or stale, with size, age and what removal would lose. Read-only; `apply=true` removes the safe ones (plus any named in `select`, or every workspace with `all=true`) after confirmation; `include_unregistered=true` also removes the unregistered folders it lists; `base` forces the base of the merge checks. Branches are never deleted. |
 | `pubget` | Run `pub get` across the packages of a workspace. |
@@ -529,6 +529,9 @@ flutree add-repo <workspace> [flags]
 | `--copy-root-file` | stringArray |  | Extra root file or pattern to copy (repeatable) |
 | `--reuse-existing-branch` | bool | `false` | Allow non-interactive reuse of an existing branch |
 | `--non-interactive` | bool | `false` | Disable the wizard and prompts; requires deterministic selectors |
+| `--no-relink` | bool | `false` | On a linked workspace, do not re-run `link-remote` for the new repositories |
+
+On a workspace that `link-remote` linked, `add-repo` re-runs `link-remote` so the managed blocks cover the new repositories and reports it as `link_refresh` (`--json`); if that refresh fails the add is kept and the exit code is `1`.
 
 ```bash
 flutree add-repo feature-login

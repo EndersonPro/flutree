@@ -1100,3 +1100,58 @@ func TestAddRepoAsksForTheSubpathAndRefusesAnAttachedMember(t *testing.T) {
 		t.Fatalf("the unattached member of an attached repository stays a candidate: %+v, %v", ctx.Candidates, err)
 	}
 }
+
+type fakeLinkRefresher struct {
+	runs    []domain.LinkRemoteInput
+	unlinks []domain.UnlinkRemoteInput
+	result  domain.LinkRemoteResult
+	err     error
+}
+
+func (f *fakeLinkRefresher) Run(in domain.LinkRemoteInput) (domain.LinkRemoteResult, error) {
+	f.runs = append(f.runs, in)
+	return f.result, f.err
+}
+
+func (f *fakeLinkRefresher) Unlink(in domain.UnlinkRemoteInput) (domain.UnlinkRemoteResult, error) {
+	f.unlinks = append(f.unlinks, in)
+	return domain.UnlinkRemoteResult{Unlinked: true, Files: []domain.UnlinkRemoteFile{{Repo: "app", Status: "unlinked"}}}, f.err
+}
+
+func TestRefreshManagedBlocksRunsLinkRemoteWithoutAskingAndContinuesPastUnpushedBranches(t *testing.T) {
+	fake := &fakeLinkRefresher{result: domain.LinkRemoteResult{
+		Applied:  true,
+		Warnings: []string{"Branch of 'core' is not on origin yet: push it before CI can resolve the link."},
+		Repos:    []domain.LinkRemoteRepo{{Repo: "app", Status: "linked"}},
+	}}
+	got := refreshManagedBlocks(fake, "ws", 2)
+	if len(fake.runs) != 1 || fake.runs[0].Name != "ws" || fake.runs[0].OnUnpushed != domain.UnpushedContinue || !fake.runs[0].NonInteractive || fake.runs[0].DryRun {
+		t.Fatalf("link-remote must run once, for real, never asking, continuing past unpushed branches: %+v", fake.runs)
+	}
+	if !got.Applied || got.Error != "" || len(got.Warnings) != 1 || len(got.Repos) != 1 || got.Repos[0].Entries == nil {
+		t.Errorf("refresh = %+v", got)
+	}
+}
+
+func TestRefreshManagedBlocksTakesTheRootBlockOutWhenNoPackageIsLeft(t *testing.T) {
+	fake := &fakeLinkRefresher{}
+	got := refreshManagedBlocks(fake, "ws", 0)
+	if len(fake.runs) != 0 || len(fake.unlinks) != 1 || fake.unlinks[0].Name != "ws" || !got.Applied || len(got.Repos) != 1 {
+		t.Errorf("runs=%v unlinks=%v refresh=%+v", fake.runs, fake.unlinks, got)
+	}
+}
+
+func TestRefreshManagedBlocksReportsAFailureWithItsHint(t *testing.T) {
+	fake := &fakeLinkRefresher{err: domain.NewError(domain.CategoryGit, 1, "could not check branches on origin", "authentication failed", nil)}
+	got := refreshManagedBlocks(fake, "ws", 1)
+	if got.Applied || !strings.Contains(got.Error, "could not check branches on origin") || !strings.Contains(got.Error, "authentication failed") {
+		t.Errorf("refresh = %+v", got)
+	}
+}
+
+func TestSkippedLinkRefreshSaysHowToRefreshLater(t *testing.T) {
+	got := skippedLinkRefresh("ws", "the managed blocks do not cover core ")
+	if got.Applied || len(got.Warnings) != 1 || !strings.Contains(got.Warnings[0], "flutree link-remote ws") || got.Repos == nil {
+		t.Errorf("refresh = %+v", got)
+	}
+}

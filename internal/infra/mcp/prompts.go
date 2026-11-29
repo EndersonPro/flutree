@@ -100,7 +100,7 @@ func addPackageFlowPrompt(_ context.Context, req mcplib.GetPromptRequest) (*mcpl
 4. Ask the user the base branch of EACH repository to add. Call list_branches(repo_path=<repo_root>) for each and offer those branches.
 5. Summarize what will happen (new worktrees on the workspace branch, pubspec_overrides.yaml regenerated) and wait for an explicit yes: add_repo has no dry run.
 6. Add. Call add_repo(workspace_name=%[1]q, repos=[<selectors>], scope=<folder>, package_base={"<repo folder>": "<base branch>"}).
-7. Verify. Call workspace_status(name=%[1]q) to confirm the new package worktrees and the regenerated overrides, then pubget(name=%[1]q).`, ws)
+7. Verify. Call workspace_status(name=%[1]q) to confirm the new package worktrees and the regenerated overrides, then pubget(name=%[1]q). If the workspace is linked (workspace_status linked=true) add_repo also re-ran link_remote: read link_refresh in the result, tell the user about its warnings (the new branch is not on origin until pushed) and its error if any (the repositories stay added).`, ws)
 	return promptResult("Add packages to flutree workspace "+ws, text), nil
 }
 

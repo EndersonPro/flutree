@@ -39,6 +39,13 @@ Each item states what changed, who is affected and what to do.
   `pins[{package, ref, kind, checked}]` (only when something was pinned).
 - `status` and `doctor` (and MCP `workspace_status` / `doctor`) report stale block overrides
   (`stale_overrides[{file, package, ref, branch}]`, additive). Read-only.
+- `add-repo` (MCP `add_repo`) on a linked workspace (managed blocks written by `link-remote`) now
+  re-runs `link-remote` for the new repositories and reports `link_refresh` (`--json`; additive,
+  absent for a workspace that is not linked). If the refresh fails the add is kept, the error is
+  in `link_refresh.error` and the exit code is `1` (MCP: `isError`). **Who is affected:** anyone
+  who linked a workspace and then ran `add-repo`; the managed blocks used to stay as they were.
+  **What to do:** nothing; pass `--no-relink` (MCP `relink: false`) to keep the old behavior and
+  run `link-remote` yourself. A workspace that is not linked is unchanged.
 
 ### Deprecated
 

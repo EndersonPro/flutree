@@ -1,6 +1,8 @@
 package main
 
 import (
+	"fmt"
+	"io"
 	"strings"
 
 	"github.com/EndersonPro/flutree/internal/app"
@@ -23,6 +25,7 @@ type addRepoOptions struct {
 	packageBranchSource []string
 	packageBase         []string
 	copyRootFiles       []string
+	noRelink            bool
 }
 
 func newAddRepoCmd() *cobra.Command {
@@ -40,7 +43,14 @@ input error that lists the candidates; --package-base takes one base per
 repository (--package-base hub=main).
 
 The output shows the workspace Location and "Open your agent from" (the workspace
-folder, which now holds packages); --json adds container_path, agent_dir and agent_dir_reason.`,
+folder, which now holds packages); --json adds container_path, agent_dir and agent_dir_reason.
+
+When the workspace is linked (link-remote wrote managed blocks into its pubspec.yaml files), add-repo
+re-runs link-remote for the new repositories so the blocks cover them (the branch of a new repository
+is not on origin yet: link-remote warns about it). The report is link_refresh in --json
+({applied, repos[{repo, status, entries}], warnings, error?}); a workspace that is not linked has none.
+If the refresh fails the add is kept, the error is reported and the exit code is 1.
+--no-relink leaves the blocks as they are (run link-remote yourself later).`,
 		Example: `  flutree add-repo feature-login
   flutree add-repo feature-login --repo core --sync-policy never --non-interactive
   flutree add-repo feature-login --repo hub:pkg_a --repo hub:pkg_b --package-base hub=main --non-interactive`,
@@ -58,6 +68,7 @@ folder, which now holds packages); --json adds container_path, agent_dir and age
 	f.BoolVar(&opts.reuseExistingBranch, "reuse-existing-branch", false, "Allow non-interactive reuse of existing branch")
 	f.StringArrayVar(&opts.copyRootFiles, "copy-root-file", nil, "Extra root file/pattern to copy (repeatable)")
 	f.BoolVar(&opts.nonInteractive, "non-interactive", false, "Disable interactive wizard/prompts and require deterministic selectors")
+	f.BoolVar(&opts.noRelink, "no-relink", false, "On a linked workspace, do not re-run link-remote for the new repositories (the managed blocks stay as they are)")
 	return cmd
 }
 
@@ -85,10 +96,7 @@ func runAddRepo(cmd *cobra.Command, workspaceName string, opts *addRepoOptions) 
 	nonInteractive := opts.nonInteractive
 	configRepo := infraConfig.NewDefault()
 	configService := app.NewConfigService(configRepo)
-	service := app.NewAddRepoService(&infraGit.Gateway{}, registry.NewDefault(), prompt.New()).
-		WithSDK(&infraSDK.Gateway{}, configService.SDKManager).
-		WithLocalBasePolicy(configService.UpdateLocalBase).
-		WithProjectConfig(app.NewConfigResolver(newProjectLoader(configRepo), configService))
+	service := newAddRepoService(configService, app.NewConfigResolver(newProjectLoader(configRepo), configService))
 	// sync.update_local_base=ask can only be asked in a terminal run.
 	askable := ui.SupportsInteractiveWizard() && !nonInteractive
 	if ui.SupportsInteractiveWizard() && !nonInteractive && len(repos) == 0 {
@@ -134,6 +142,7 @@ func runAddRepo(cmd *cobra.Command, workspaceName string, opts *addRepoOptions) 
 		SyncPolicy:          parsedSyncPolicy,
 		ReuseExistingBranch: opts.reuseExistingBranch,
 		NonInteractive:      nonInteractive,
+		NoRelink:            opts.noRelink,
 	}
 	if askable {
 		promptAdapter := prompt.New()
@@ -147,10 +156,25 @@ func runAddRepo(cmd *cobra.Command, workspaceName string, opts *addRepoOptions) 
 	}
 	if jsonOutput(cmd) {
 		printJSON(cmd.OutOrStdout(), result)
-		return nil
+	} else {
+		ui.RenderAddRepoSuccess(result)
+		printLinkRefresh(cmd.OutOrStdout(), result.LinkRefresh)
 	}
-	ui.RenderAddRepoSuccess(result)
+	if result.LinkRefresh != nil && result.LinkRefresh.Error != "" {
+		// The add is kept; a failed refresh of the managed blocks is partial.
+		return domain.NewError(domain.CategoryUnexpected, 1, "The repositories were added, but the managed blocks could not be refreshed.", result.LinkRefresh.Error, nil)
+	}
 	return nil
+}
+
+// newAddRepoService wires add-repo with the real git, registry, prompt, SDK
+// managers and link-remote. The CLI and the MCP tool share it.
+func newAddRepoService(configService *app.ConfigService, resolver *app.ConfigResolver) *app.AddRepoService {
+	return app.NewAddRepoService(&infraGit.Gateway{}, registry.NewDefault(), prompt.New()).
+		WithSDK(&infraSDK.Gateway{}, configService.SDKManager).
+		WithLocalBasePolicy(configService.UpdateLocalBase).
+		WithProjectConfig(resolver).
+		WithLinkRefresh(newLinkRemoteService())
 }
 
 func parseAddRepoSyncPolicy(value string) (domain.AddRepoSyncPolicy, error) {
@@ -163,5 +187,31 @@ func parseAddRepoSyncPolicy(value string) (domain.AddRepoSyncPolicy, error) {
 		return domain.AddRepoSyncNever, nil
 	default:
 		return "", domain.NewError(domain.CategoryInput, 2, "Invalid --sync-policy value.", "Use --sync-policy auto|always|never.", nil)
+	}
+}
+
+// printLinkRefresh prints what add-repo and remove-repo did to the managed
+// blocks of a linked workspace (nothing for a workspace that is not linked).
+func printLinkRefresh(w io.Writer, lr *domain.LinkRefresh) {
+	if lr == nil {
+		return
+	}
+	switch {
+	case lr.Error != "":
+		fmt.Fprintf(w, "Managed blocks: NOT refreshed: %s\n", lr.Error)
+	case lr.Applied:
+		fmt.Fprintln(w, "Managed blocks (link-remote) refreshed:")
+	default:
+		fmt.Fprintln(w, "Managed blocks (link-remote) not refreshed.")
+	}
+	for _, repo := range lr.Repos {
+		names := make([]string, 0, len(repo.Entries))
+		for _, e := range repo.Entries {
+			names = append(names, e.Package)
+		}
+		fmt.Fprintf(w, "  %s: %s (%s)\n", repo.Repo, repo.Status, strings.Join(names, ", "))
+	}
+	for _, warning := range lr.Warnings {
+		fmt.Fprintf(w, "[warning] %s\n", warning)
 	}
 }

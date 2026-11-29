@@ -48,7 +48,7 @@ test that covers a catalog ID.
 
 These cases cannot be automated until the expected behavior is chosen.
 
-- Every `[NEW]` case: INS-11, JON-01..06, ADD-02, RMV-01, RMV-02, STA-06, SYN-01..04, UNL-08, VER-05, PSH-01..04, CMP-07, ROB-10.
+- Every `[NEW]` case: INS-11, JON-01..06, RMV-01, RMV-02, STA-06, SYN-01..04, UNL-08, VER-05, PSH-01..04, CMP-07, ROB-10.
 
 ## Status by ID
 
@@ -150,7 +150,7 @@ These cases cannot be automated until the expected behavior is chosen.
 | ID | Tag | Status | Test(s) | Note |
 | --- | --- | --- | --- | --- |
 | ADD-01 | [2.3.0] | covered | `TestE2EWorkspaceLifecycleCreateListAddRepoComplete` in `integration/workflow_e2e_test.go`<br>`TestE2EAddRepoRegeneratesPackageOverridesAndKeepsUserEdits` in `integration/package_overrides_e2e_test.go` |  |
-| ADD-02 | [NEW] | needs decision |  | [NEW] |
+| ADD-02 | [NEW] | covered | `TestACC_ADD02_AddRepoOnALinkedWorkspaceRefreshesTheManagedBlocks`, `TestACC_ADD02_NoRelinkLeavesTheManagedBlocksAlone`, `TestACC_ADD02_RelinkFailureKeepsTheAddAndExitsOne`, `TestACC_ADD02_AddRepoOnAnUnlinkedWorkspaceIsUnchanged` and `TestACC_ADD02_MCPAddRepoRelinksUnlessAskedNotTo` in `integration/acceptance_remove_test.go` | Decision L26: relink automatically; `--no-relink` / `relink=false` opts out. |
 | ADD-03 | untagged | untested |  |  |
 | ADD-04 | [H2] | covered | `TestAddRepoAcceptsSubpathsAndExtendsTheSameWorktree` in `integration/subpath_e2e_test.go` |  |
 | ADD-05 | untagged | partial | `TestCreateWithoutASubpathListsTheCandidatesAndCreatesNothing` in `integration/subpath_e2e_test.go` | Covers create; the add-repo error is not asserted. |
