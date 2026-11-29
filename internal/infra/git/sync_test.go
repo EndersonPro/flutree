@@ -22,6 +22,14 @@ func gitOut(t *testing.T, dir string, args ...string) string {
 // syncFixture is a clone of a bare origin with a feature branch checked out.
 func syncFixture(t *testing.T) (origin, work string) {
 	t.Helper()
+	// The gateway's own merge and rebase create commits: give git an identity
+	// so the test never depends on the developer's global configuration.
+	for _, kv := range [][2]string{
+		{"GIT_AUTHOR_NAME", "t"}, {"GIT_AUTHOR_EMAIL", "t@e.x"},
+		{"GIT_COMMITTER_NAME", "t"}, {"GIT_COMMITTER_EMAIL", "t@e.x"},
+	} {
+		t.Setenv(kv[0], kv[1])
+	}
 	root := t.TempDir()
 	origin = filepath.Join(root, "origin.git")
 	gitT(t, root, "init", "-q", "--bare", "-b", "main", origin)
