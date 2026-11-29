@@ -1093,7 +1093,7 @@ func (f *fakeCreateGit) DirtyFileCount(string) (int, error)      { return 0, nil
 // and a hub whose pubspec.yaml files live in pkg_a/ and pkg_b/.
 func subpathRepos(t *testing.T) (root string, repos []domain.DiscoveredFlutterRepo) {
 	t.Helper()
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t, t.TempDir())
 	root = t.TempDir()
 	write := func(rel, content string) {
 		path := filepath.Join(root, rel)

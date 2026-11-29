@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	toml "github.com/pelletier/go-toml/v2"
+
 	"github.com/EndersonPro/flutree/internal/infra/mcpinstall"
 )
 
@@ -163,7 +165,40 @@ func TestApplyFix_CommentedConfigKeepsItsComments(t *testing.T) {
 		t.Fatalf("a commented config is edited in place: %+v", res)
 	}
 	got := readAt(t, tp)
-	if !strings.HasPrefix(got, "# keep this\n[mcp_servers.flutree]\ncommand = ") || !strings.Contains(got, stable) {
+	if !strings.HasPrefix(got, "# keep this\n[mcp_servers.flutree]\ncommand = ") {
 		t.Fatalf("comment must survive:\n%s", got)
+	}
+	// The path is a TOML basic string: backslashes are escaped on Windows, so
+	// compare the decoded value, not the raw text.
+	requireTOMLCommand(t, got, stable)
+}
+
+func TestSetCommand_CodexWritesBackslashPathsAsValidTOML(t *testing.T) {
+	winCmd := `C:\Users\me\AppData\Local\flutree\flutree.exe`
+	original := "# keep this\n[mcp_servers.flutree]\ncommand = \"" + oldCmd + "\"\nargs = [\"mcp\", \"serve\"]\n"
+	home := t.TempDir()
+	p := filepath.Join(home, ".codex", "config.toml")
+	writeAt(t, p, original)
+	setCommandOf(t, mcpinstall.NewCodexMerger(home), winCmd)
+	got := readAt(t, p)
+	if !strings.HasPrefix(got, "# keep this\n") {
+		t.Fatalf("comment must survive:\n%s", got)
+	}
+	requireTOMLCommand(t, got, winCmd)
+}
+
+// requireTOMLCommand parses doc as TOML and checks the flutree server command.
+func requireTOMLCommand(t *testing.T, doc, want string) {
+	t.Helper()
+	var parsed struct {
+		Servers map[string]struct {
+			Command string `toml:"command"`
+		} `toml:"mcp_servers"`
+	}
+	if err := toml.Unmarshal([]byte(doc), &parsed); err != nil {
+		t.Fatalf("config is not valid TOML: %v\n%s", err, doc)
+	}
+	if got := parsed.Servers["flutree"].Command; got != want {
+		t.Fatalf("command = %q, want %q\n%s", got, want, doc)
 	}
 }

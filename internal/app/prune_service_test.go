@@ -120,7 +120,13 @@ func (g *refusingGit) RemoveWorktreeMetadata(_, path string) error {
 
 func goneWorkspace(t *testing.T, viaSymlink bool) (workspaceMembers, string) {
 	t.Helper()
-	real := t.TempDir()
+	// t.TempDir() may sit behind a symlink (/var -> /private/var on macOS) or an
+	// 8.3 short name (C:\Users\RUNNER~1 on Windows): resolve it so the path the
+	// service resolves for git is the one the test expects.
+	real, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	base := real
 	if viaSymlink {
 		base = filepath.Join(t.TempDir(), "link")
