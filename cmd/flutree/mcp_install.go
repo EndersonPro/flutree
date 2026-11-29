@@ -120,6 +120,8 @@ func newMCPInstallCmd() *cobra.Command {
 			"It shows a diff per file, copies each file it changes to <file>.flutree-bak-<timestamp> (the backup path is reported), " +
 			"edits only the command value in place (key order, indentation, line endings and comments of the file are kept byte for byte; --force has no effect with --repair and is deprecated in that combination). " +
 			"A config it cannot read (malformed JSON) is reported as an error and never rewritten. " +
+			"--repair applies without asking: no terminal and no --yes are needed because passing --repair is the explicit order (use --dry-run to preview); it always reports every file it changed and where each backup is, in text and in --json. " +
+			"This differs from 'flutree mcp doctor --fix', which shows a plan and asks for confirmation (without a terminal it requires --yes). " +
 			"Run it after upgrading flutree if an AI client can no longer start the MCP server. --dry-run shows the diffs without writing.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
