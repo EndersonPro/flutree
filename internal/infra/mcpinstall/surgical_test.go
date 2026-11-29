@@ -158,7 +158,7 @@ func TestApplyFix_CommentedConfigKeepsItsComments(t *testing.T) {
 	if len(plan) != 1 {
 		t.Fatalf("expected a plan: %+v", plan)
 	}
-	res := inst.ApplyFix(opts, plan, false)
+	res := inst.ApplyFix(opts, plan)
 	if res[0].Status != mcpinstall.OutcomeConfigured {
 		t.Fatalf("a commented config is edited in place: %+v", res)
 	}

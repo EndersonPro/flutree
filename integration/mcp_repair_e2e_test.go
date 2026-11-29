@@ -340,3 +340,74 @@ func TestMCPInstallWithoutRepairKeepsItsBehavior(t *testing.T) {
 		t.Fatal("install makes no repair backup")
 	}
 }
+
+func TestMCPDoctorFixForceIsDeprecatedButStillRepairs(t *testing.T) {
+	b := newBrewLayout(t)
+	seedRepairCursor(t, b, b.cellar)
+	res := b.run(t, "mcp", "doctor", "--client", "cursor", "--fix", "--force", "--yes", "--json")
+	res.requireCode(t, 0)
+	if !strings.Contains(res.stderr, "--force") || !strings.Contains(res.stderr, "deprecated") || !strings.Contains(res.stderr, "no effect") {
+		t.Fatalf("stderr must carry the deprecation warning:\n%s", res.stderr)
+	}
+	var doc struct {
+		Binary string `json:"binary"`
+		Fixes  []struct {
+			Status string `json:"status"`
+			Diff   string `json:"diff"`
+			Backup string `json:"backup"`
+		} `json:"fixes"`
+	}
+	if err := json.Unmarshal([]byte(res.stdout), &doc); err != nil {
+		t.Fatalf("stdout must stay valid JSON: %v\n%s", err, res.stdout)
+	}
+	if len(doc.Fixes) != 1 || doc.Fixes[0].Status != "configured" || doc.Fixes[0].Diff == "" || !strings.Contains(doc.Fixes[0].Backup, ".flutree-bak-") {
+		t.Fatalf("the repair must still happen with the same fields: %+v", doc)
+	}
+	if got := cursorCommand(t, b.cursorFile()); got != b.shim {
+		t.Fatalf("command = %q, want %q", got, b.shim)
+	}
+}
+
+func TestMCPDoctorWithoutForceDoesNotWarn(t *testing.T) {
+	b := newBrewLayout(t)
+	seedRepairCursor(t, b, b.cellar)
+	res := b.run(t, "mcp", "doctor", "--client", "cursor", "--fix", "--yes", "--json")
+	res.requireCode(t, 0)
+	if strings.Contains(res.stderr, "deprecated") {
+		t.Fatalf("no warning expected without --force:\n%s", res.stderr)
+	}
+}
+
+func TestMCPInstallRepairForceWarns(t *testing.T) {
+	b := newBrewLayout(t)
+	seedRepairCursor(t, b, b.cellar)
+	res := b.run(t, "mcp", "install", "--repair", "--force", "--client", "cursor")
+	res.requireCode(t, 0)
+	if !strings.Contains(res.stderr, "--force has no effect with --repair and is deprecated in that combination") {
+		t.Fatalf("stderr must carry the deprecation warning:\n%s", res.stderr)
+	}
+	if strings.Contains(res.stdout, "deprecated") {
+		t.Fatalf("the warning must not go to stdout:\n%s", res.stdout)
+	}
+	if got := cursorCommand(t, b.cursorFile()); got != b.shim {
+		t.Fatalf("command = %q, want %q", got, b.shim)
+	}
+	res = b.run(t, "mcp", "install", "--repair", "--client", "cursor")
+	res.requireCode(t, 0)
+	if strings.Contains(res.stderr, "deprecated") {
+		t.Fatalf("no warning without --force:\n%s", res.stderr)
+	}
+}
+
+func TestMCPInstallForceWithoutRepairDoesNotWarnAndOverwrites(t *testing.T) {
+	b := newBrewLayout(t)
+	seedRepairCursor(t, b, b.cellar)
+	res := b.run(t, "mcp", "install", "--force", "--client", "cursor")
+	res.requireCode(t, 0)
+	if strings.Contains(res.stderr, "deprecated") {
+		t.Fatalf("--force without --repair is not deprecated:\n%s", res.stderr)
+	}
+	if got := cursorCommand(t, b.cursorFile()); got != b.shim {
+		t.Fatalf("--force must still overwrite the entry: command = %q, want %q", got, b.shim)
+	}
+}
