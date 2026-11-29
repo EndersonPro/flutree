@@ -612,6 +612,9 @@ func (s *DoctorService) ApplyFixes(fixes []domain.DoctorFix) []domain.DoctorFixR
 	sort.SliceStable(ordered, func(i, j int) bool { return rank(ordered[i].Action) < rank(ordered[j].Action) })
 	remover := goneRecordRemover{git: s.git, registry: s.registry}
 	results := make([]domain.DoctorFixResult, 0, len(ordered))
+	// Registry entries that must stay because git refused to drop the metadata
+	// of their worktree (or of a package of the workspace): name -> manual fix.
+	kept := map[string][]string{}
 	for _, fix := range ordered {
 		res := domain.DoctorFixResult{Action: fix.Action, Subject: fix.Subject}
 		switch fix.Action {
@@ -619,6 +622,10 @@ func (s *DoctorService) ApplyFixes(fixes []domain.DoctorFix) []domain.DoctorFixR
 			rec, err := s.registry.Get(fix.Subject)
 			if err != nil {
 				res.Status, res.Message = fixSkipped, "registry entry no longer exists"
+			} else if manual, keep := kept[rec.Name]; keep {
+				res.Status = fixFailed
+				res.Message = "registry entry kept: git still lists the worktree; run the manual fix, then flutree doctor --fix again"
+				res.ManualFix = manual
 			} else {
 				res.Status, res.Message = remover.RemoveEntry(rec)
 			}
@@ -627,6 +634,13 @@ func (s *DoctorService) ApplyFixes(fixes []domain.DoctorFix) []domain.DoctorFixR
 				res.Status, res.Message = fixSkipped, "not a worktree managed by flutree"
 			} else {
 				res.Status, res.Message = remover.RemoveMetadata(rec)
+				if res.Status == fixFailed {
+					res.ManualFix = manualFix(rec)
+					kept[rec.Name] = res.ManualFix
+					if root, isPkg := splitPackageRecordName(rec.Name); isPkg {
+						kept[root] = res.ManualFix // the root entry keeps the workspace whole
+					}
+				}
 			}
 		case domain.DoctorFixPruneWorktrees:
 			res.Status, res.Message = s.pruneWorktrees(fix.Subject)

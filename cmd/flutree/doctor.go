@@ -129,6 +129,12 @@ func renderDoctorReport(w io.Writer, report domain.DoctorReport, fixRequested bo
 			if r.Backup != "" {
 				fmt.Fprintf(w, "      backup: %s\n", r.Backup)
 			}
+			if len(r.ManualFix) > 0 {
+				fmt.Fprintln(w, "      Manual fix (run these, then `flutree doctor --fix` again):")
+				for _, c := range r.ManualFix {
+					fmt.Fprintf(w, "        %s\n", c)
+				}
+			}
 		}
 	case len(report.Fixes) > 0 && !fixRequested:
 		fmt.Fprintf(w, "%d safe fix(es) available; run `flutree doctor --fix` to apply them.\n", len(report.Fixes))

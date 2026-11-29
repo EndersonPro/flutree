@@ -140,8 +140,16 @@ old behavior may notice.
   longer says "registry entry and git metadata removed" when git refused to drop
   the metadata: the message says it was NOT removed and `removed[].git_metadata`
   (additive) lists, per worktree, `applied`, `already_gone`, `skipped` or
-  `failed` with git's message. The status stays `removed` because the registry
-  entry is gone; `doctor` lists what git still tracks. (3) When several candidate
+  `failed` with git's message. When git refuses to drop the metadata (for
+  example a locked worktree) the workspace is reported as `failed` (not
+  `removed`), its registry entry is **kept** so a later `prune` or
+  `doctor --fix` can retry, `prune` exits non-zero, and the failed
+  `git_metadata` entry carries the additive field `manual_fix`: the exact
+  commands to run by hand (`git -C <repo> worktree remove --force --force
+  <path>`, `git -C <repo> worktree prune`, then `flutree prune --yes`).
+  `doctor --fix` reports the same `manual_fix` on the failed
+  `remove_worktree_metadata` result and keeps the registry entry; `complete`
+  is unchanged (best effort). (3) When several candidate
   bases are equally close (for example `develop` and `main`), inference no longer
   picks the first silently: worktrees carry `base_ambiguous: true` and
   `base_candidates[{base, compared_to, merged, merge_method}]` (additive, in
@@ -155,7 +163,7 @@ old behavior may notice.
 - **Who is affected:** scripts that treated every `foreign_git` entry as
   untouchable (orphan worktrees of other repositories are now `live_worktree`
   and removable with `--include-unregistered`), that parsed the old success
-  message of a removal, or that relied on a squash-merged workspace with tied
+  message of a removal or treated a `removed` status as final when git still listed the worktree, or that relied on a squash-merged workspace with tied
   bases being a safe candidate.
 - **What to do:** nothing for most users. Check `owner_from_gitdir` / `repo_root`
   before removing an orphan, read `removed[].git_metadata` instead of the message,

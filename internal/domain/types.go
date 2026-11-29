@@ -927,6 +927,10 @@ type DoctorFixResult struct {
 	Message string `json:"message,omitempty"`
 	// Backup is the copy of the config file taken before a repair_mcp_entry fix.
 	Backup string `json:"backup,omitempty"`
+	// ManualFix is present on a failed remove_worktree_metadata fix and on the
+	// remove_registry_entry fix that was kept because of it: the shell commands
+	// that drop git's metadata by hand before running `flutree doctor --fix` again.
+	ManualFix []string `json:"manual_fix,omitempty"`
 }
 
 // DoctorReport is the versioned document printed by `flutree doctor --json`

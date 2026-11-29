@@ -153,6 +153,10 @@ type PruneMetadataResult struct {
 	Path    string `json:"path"`
 	Status  string `json:"status"` // applied | already_gone | skipped | failed
 	Message string `json:"message,omitempty"`
+	// ManualFix is present on a failed entry: the exact shell commands the user
+	// can run to drop git's metadata by hand. The registry entry is kept, so the
+	// last command (`flutree prune --yes`) then forgets it.
+	ManualFix []string `json:"manual_fix,omitempty"`
 }
 
 // PruneSummary counts the report.

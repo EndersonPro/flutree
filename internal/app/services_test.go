@@ -62,6 +62,7 @@ func (f *fakeGit) DeleteBranch(string, string) error             { return nil }
 type fakeRegistry struct {
 	records   []domain.RegistryRecord
 	completed []string
+	removed   []string
 }
 
 func (f *fakeRegistry) ListRecords() ([]domain.RegistryRecord, error) { return f.records, nil }
@@ -78,6 +79,7 @@ func (f *fakeRegistry) Upsert(record domain.RegistryRecord) error {
 	return nil
 }
 func (f *fakeRegistry) Remove(name string) (domain.RegistryRecord, error) {
+	f.removed = append(f.removed, name)
 	return domain.RegistryRecord{}, nil
 }
 func (f *fakeRegistry) MarkCompleted(name string) (domain.RegistryRecord, error) {

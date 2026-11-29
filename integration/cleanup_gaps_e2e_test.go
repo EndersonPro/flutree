@@ -7,6 +7,7 @@ package integration_test
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -342,5 +343,102 @@ func TestDoctorKeepsListingADeadCheckoutAndAForgedGitFileNeverBecomesLive(t *tes
 	}
 	if !seen {
 		t.Errorf("doctor still lists the dead checkout: %v", doctorItems(t, report, "registry_vs_disk"))
+	}
+}
+
+// ── H4.2: a refused metadata removal keeps the entry and gives a manual fix ───
+
+// lockedGoneWorkspace deletes the folder of a worktree that git has locked, so
+// `git worktree remove --force` refuses to drop its metadata.
+func lockedGoneWorkspace(t *testing.T, home, name string) pruneWS {
+	t.Helper()
+	w := newPruneWS(t, home, name)
+	runGit(t, w.repo, "worktree", "lock", w.wt)
+	if err := os.RemoveAll(w.wt); err != nil {
+		t.Fatal(err)
+	}
+	if !gitListsWorktree(t, w.repo, w.wt) {
+		t.Fatal("setup: git must still list the locked worktree")
+	}
+	return w
+}
+
+func failedMetadata(t *testing.T, doc map[string]any, name string) map[string]any {
+	t.Helper()
+	for _, r := range asSlice(t, doc["removed"]) {
+		m := asMap(t, r)
+		if m["name"] != name {
+			continue
+		}
+		for _, g := range asSlice(t, m["git_metadata"]) {
+			if gm := asMap(t, g); gm["status"] == "failed" {
+				return gm
+			}
+		}
+	}
+	t.Fatalf("no failed git_metadata for %q: %v", name, doc["removed"])
+	return nil
+}
+
+func TestPruneKeepsTheEntryAndGivesAManualFixWhenGitRefusesToDropTheMetadata(t *testing.T) {
+	home := t.TempDir()
+	w := lockedGoneWorkspace(t, home, "locked")
+
+	res, doc := pruneJSON(t, home, "--yes")
+	if res.code == 0 {
+		t.Fatalf("a failed removal must exit non-zero\nstdout:\n%s", res.stdout)
+	}
+	if got := removedStatus(t, doc, "locked"); got != "failed" {
+		t.Fatalf("status = %q, want failed: %v", got, doc["removed"])
+	}
+	if !w.registered(t) {
+		t.Fatal("the registry entry must be kept so a later prune can retry")
+	}
+	gm := failedMetadata(t, doc, "locked")
+	fix := asSlice(t, gm["manual_fix"])
+	if len(fix) < 2 || fix[len(fix)-1] != "flutree prune --yes" {
+		t.Fatalf("manual_fix must end with the retry: %v", fix)
+	}
+
+	// The text report prints the same commands under the failed entry.
+	text := runE2E(t, t.TempDir(), testEnv(home), "prune", "--yes")
+	if text.code == 0 || !strings.Contains(text.stdout, "Manual fix") || !strings.Contains(text.stdout, "flutree prune --yes") {
+		t.Errorf("the text output must show the manual fix (code %d):\n%s", text.code, text.stdout)
+	}
+
+	// Running the commands of the result by hand drops git's metadata ...
+	for _, c := range fix[:len(fix)-1] {
+		cmd := exec.Command("sh", "-c", c.(string))
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Logf("manual fix %q: %v\n%s", c, err, out)
+		}
+	}
+	if gitListsWorktree(t, w.repo, w.wt) {
+		t.Fatalf("the manual fix must drop git's metadata: %v", fix)
+	}
+	// ... and the retry then forgets the entry.
+	res, doc = pruneJSON(t, home, "--yes")
+	res.requireCode(t, 0)
+	if removedStatus(t, doc, "locked") != "removed" || w.registered(t) {
+		t.Fatalf("after the manual fix the retry removes the entry: %v", doc["removed"])
+	}
+}
+
+func TestPruneManualFixQuotesPathsWithSpaces(t *testing.T) {
+	home := filepath.Join(t.TempDir(), "my home")
+	if err := os.MkdirAll(home, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	w := lockedGoneWorkspace(t, home, "spaced")
+	_, doc := pruneJSON(t, home, "--yes")
+	fix := asSlice(t, failedMetadata(t, doc, "spaced")["manual_fix"])
+	if !strings.Contains(fix[0].(string), "'") {
+		t.Errorf("a path with spaces must be quoted: %v", fix)
+	}
+	if out, err := exec.Command("sh", "-c", fix[0].(string)).CombinedOutput(); err != nil {
+		t.Fatalf("the quoted manual fix must work: %v\n%s", err, out)
+	}
+	if gitListsWorktree(t, w.repo, w.wt) {
+		t.Error("git still lists the worktree after the manual fix")
 	}
 }

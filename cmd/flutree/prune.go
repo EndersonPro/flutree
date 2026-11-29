@@ -66,7 +66,7 @@ func newPruneCmd() *cobra.Command {
 			"dead_git (a checkout whose git metadata is gone; its unpushed work cannot be verified, for example \"cannot verify unpushed work: branch <b> not found locally or on origin\"), " +
 			"empty_or_non_git (an empty or plain folder, or a symlink) or foreign_git (a checkout whose owning repository cannot be resolved; never removed). " +
 			"--include-unregistered lets prune remove them under the same rules: --yes removes only the safe ones (empty folders, symlinks as links, clean live worktrees with nothing unmerged); " +
-			"the others are named with --select <path relative to ~/Documents/worktrees>. Live worktrees go through `git worktree remove` in their owning repository. When the folders of a workspace are already gone, removed[].git_metadata (and the text) says per worktree whether git's metadata was removed; it never claims so when git still lists the worktree.\n\n" +
+			"the others are named with --select <path relative to ~/Documents/worktrees>. Live worktrees go through `git worktree remove` in their owning repository. When the folders of a workspace are already gone, removed[].git_metadata (and the text) says per worktree whether git's metadata was removed; it never claims so when git still lists the worktree: that workspace is reported as failed, its registry entry is kept for a retry, git_metadata[].manual_fix (also printed in the text) holds the exact commands to run by hand, and prune exits non-zero.\n\n" +
 			"--json prints the stable document with schema \"flutree.prune/v1\".",
 		Example: `  flutree prune
   flutree prune --yes
@@ -317,6 +317,15 @@ func renderPruneOutcome(w io.Writer, report domain.PruneReport) {
 	fmt.Fprintln(w, "\nRemoved:")
 	for _, r := range report.Removed {
 		fmt.Fprintf(w, "  - %s: %s (%s)\n", r.Name, r.Status, r.Message)
+		for _, m := range r.GitMetadata {
+			if len(m.ManualFix) == 0 {
+				continue
+			}
+			fmt.Fprintf(w, "      Manual fix for %s (git: %s):\n", m.Name, m.Message)
+			for _, c := range m.ManualFix {
+				fmt.Fprintf(w, "        %s\n", c)
+			}
+		}
 	}
 }
 

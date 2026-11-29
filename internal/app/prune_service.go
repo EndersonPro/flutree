@@ -467,27 +467,37 @@ func (s *PruneService) remove(c domain.PruneCandidate, ws workspaceMembers, stat
 		remover := goneRecordRemover{git: s.git, registry: s.registry}
 		members := ws.records()
 		var failed []string
+		var kept []string
 		for i := len(members) - 1; i >= 0; i-- { // packages first, the root last
-			done, err := remover.RemoveRecord(members[i])
+			// The root entry is what groups a workspace: it stays while any
+			// package entry stays, so the retry finds the whole workspace.
+			done, err := remover.RemoveRecord(members[i], i == 0 && len(kept) > 0)
 			if done.Metadata != "" {
 				res.GitMetadata = append(res.GitMetadata, domain.PruneMetadataResult{
-					Name: done.Name, Path: done.Path, Status: done.Metadata, Message: done.MetadataMessage,
+					Name: done.Name, Path: done.Path, Status: done.Metadata, Message: done.MetadataMessage, ManualFix: done.ManualFix,
 				})
 			}
 			if done.Metadata == fixFailed {
 				failed = append(failed, done.Name+": "+done.MetadataMessage)
+			}
+			if done.EntryKept {
+				kept = append(kept, done.Name)
 			}
 			if err != nil {
 				res.Status, res.Message = domain.PruneFailed, errorDetailWithMessage(err)
 				return res
 			}
 		}
+		if len(failed) > 0 {
+			res.Status = domain.PruneFailed
+			res.Message = "git metadata was NOT removed (" + strings.Join(failed, "; ") +
+				"); git still lists the worktree, so the registry entry was kept (" + strings.Join(kept, ", ") +
+				"): run the commands in git_metadata[].manual_fix, then `flutree prune --yes` again; branches kept"
+			return res
+		}
 		res.Status = domain.PruneRemoved
 		res.Message = "registry entry and git metadata removed (the folders were already gone); branches kept"
-		if len(failed) > 0 {
-			res.Message = "registry entry removed (the folders were already gone) but git metadata was NOT removed (" +
-				strings.Join(failed, "; ") + "); `flutree doctor` lists what git still tracks; branches kept"
-		} else if skipped := skippedMetadata(res.GitMetadata); len(skipped) > 0 {
+		if skipped := skippedMetadata(res.GitMetadata); len(skipped) > 0 {
 			res.Message = "registry entry removed (the folders were already gone); git metadata not removed: " +
 				strings.Join(skipped, "; ") + "; branches kept"
 		}

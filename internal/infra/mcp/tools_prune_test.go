@@ -119,3 +119,36 @@ func TestPrune_ApplyListsUnregisteredFoldersAndOnlyRemovesWhatWasShown(t *testin
 		t.Fatalf("only the eligible candidates and folders may be removed: %+v", last)
 	}
 }
+
+func TestPrune_FailedRemovalCarriesTheManualFix(t *testing.T) {
+	fix := []string{"git -C /repo worktree remove --force --force /wt/a", "git -C /repo worktree prune", "flutree prune --yes"}
+	fake := &fakePruneRunner{report: domain.PruneReport{
+		Candidates: []domain.PruneCandidate{{Name: "a", Safe: true, Reasons: []string{"missing"}}},
+		Removed: []domain.PruneRemoval{{Name: "a", Status: domain.PruneFailed, Message: "git metadata was NOT removed", GitMetadata: []domain.PruneMetadataResult{
+			{Name: "a", Path: "/wt/a", Status: "failed", Message: "locked", ManualFix: fix},
+		}}},
+	}}
+	out, _ := callJSON(t, makePruneHandler(MCPServices{Prune: fake}), map[string]any{"apply": true, "confirm": true})
+	removed, _ := out["removed"].([]any)
+	if len(removed) != 1 {
+		t.Fatalf("removed = %v", out["removed"])
+	}
+	entry := removed[0].(map[string]any)
+	meta := entry["git_metadata"].([]any)[0].(map[string]any)
+	got, _ := meta["manual_fix"].([]any)
+	if entry["status"] != "failed" || len(got) != 3 || got[2] != "flutree prune --yes" {
+		t.Fatalf("the MCP result must carry status failed and manual_fix: %v", entry)
+	}
+}
+
+func TestPrune_DescriptionAndInstructionsTellTheAgentToGiveTheManualFix(t *testing.T) {
+	desc := buildPruneTool().Description
+	for _, want := range []string{"manual_fix", "never retry blindly"} {
+		if !strings.Contains(desc, want) {
+			t.Errorf("prune description must mention %q", want)
+		}
+	}
+	if !strings.Contains(serverInstructions, "manual_fix") {
+		t.Error("the instructions must mention manual_fix")
+	}
+}
