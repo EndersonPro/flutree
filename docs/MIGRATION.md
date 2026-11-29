@@ -12,6 +12,10 @@ Each item states what changed, who is affected and what to do.
 
 ### Changed behavior
 
+- `flutree mcp doctor --fix` without a terminal and without `--yes` now prints the plan and then
+  `Confirmation required in non-interactive mode. Re-run interactively or provide --yes.` (exit
+  `2`, nothing changed) in text mode too, like `--json`; it used to end with `Prompt aborted by
+  user.` after a prompt nobody could answer. **What to do:** pass `--yes` in scripts.
 - `flutree unlink-remote` (MCP `unlink_remote`) now refuses to remove a managed block whose
   content differs from what `link-remote` wrote. It lists the changed lines per file, exits `3`
   (MCP: `precondition` error) and changes nothing in any repository. New blocks carry
@@ -311,7 +315,8 @@ old behavior may notice.
   base is inferred like `prune` does (configured default base, then `origin/HEAD`,
   then the closest of `develop`, `main`, `master`) and the outcome shows
   `base_branch`, `base_inferred`, `base_source`. On a tie the branch is kept and
-  `base_ambiguous` and `base_candidates` are reported. Records with a recorded base
+  `base_ambiguous` and `base_candidates` are reported (`complete` has no `--base`: the
+  message says to record `base_branch` with `config set --project`). Records with a recorded base
   behave as before. (3) A branch with commits on no origin ref (unpushed) is never
   deleted (`unpushed_commits` says how many); a squash-merged branch you never
   pushed is therefore kept. (4) A refused dirty worktree now lists, per
