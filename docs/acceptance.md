@@ -51,10 +51,7 @@ These cases cannot be automated until the expected behavior is chosen.
 - CMP-02: whether `complete --delete-merged-branches` deletes squash-merged branches (needs `-D`) or only branches `git branch -d` accepts.
 - UNL-03: edits inside the managed block: warn and refuse unless forced, or remove the block as today.
 - UNL-04: whether `--pin pkg=tag` checks the tag on origin, and how a network failure is typed.
-- INS-05: `mcp install --repair` without a terminal and without a confirmation flag: require `--yes` or print that it applied.
-- PRN-09: wording and exit code when `prune` removes some entries and fails on others.
 - STA-05: the "stale block" report (block ref no longer matches the branch) does not exist; catalog and docs disagree.
-- MCP-02: `link_remote` decisions (conflicts, unpushed branches, no detection source) use `decision_required` instead of elicitation.
 - CMP-03: `complete` refuses only dirty worktrees and does not list unpushed work or what would be lost.
 - CMP-06: tie between candidate bases for `complete` (it does not infer bases).
 - Every `[NEW]` case: INS-11, JON-01..06, ADD-02, RMV-01, RMV-02, STA-06, SYN-01..04, UNL-08, VER-05, PSH-01..04, CMP-07, ROB-10.
@@ -82,7 +79,7 @@ These cases cannot be automated until the expected behavior is chosen.
 | INS-02 | [2.3.0] | covered | `TestMCPInstallRepairRewritesVersionedEntryWithDiffAndBackup` in `integration/mcp_repair_e2e_test.go`<br>`TestMCPInstallRepairKeepsEntryMissingFromOtherClients` in `integration/mcp_repair_e2e_test.go` |  |
 | INS-03 | [H5] | covered | `TestACC_INS03_RepairKeepsEveryByteOutsideTheFlutreeEntry` in `integration/acceptance_setup_test.go`<br>`TestMCPInstallRepairKeepsEveryOtherByteOfTheConfig` in `integration/mcp_repair_e2e_test.go` | ACC test walks Claude, Codex TOML, Cursor, VS Code, Gemini and OpenCode. |
 | INS-04 | untagged | covered | `TestMCPInstallRepairDryRunWritesNothing` in `integration/mcp_repair_e2e_test.go` |  |
-| INS-05 | [NEW] | needs decision |  | Catalog asks for a rule on non-TTY repair without a confirmation flag; behavior not specified yet. |
+| INS-05 | [NEW] | covered | `TestACC_INS05_RepairAppliesWithoutConfirmationAndReportsFilesAndBackups` in `integration/acceptance_decisions_test.go`<br>`TestACC_INS05_HelpExplainsRepairAppliesWithoutAsking` in `integration/acceptance_decisions_test.go` | Decision: `--repair` applies without a terminal or confirmation flag (it is the explicit order) and always reports each changed file and its backup (text and `--json`); documented in `mcp install --help`, docs/mcp.md and docs/usage.md, with the difference from `mcp doctor --fix`. |
 | INS-06 | untagged | partial | `TestMCPInstallRepairNothingToDo` in `integration/mcp_repair_e2e_test.go` | Exit code and no-write checked by name; absence of a backup file not asserted separately. |
 | INS-07 | untagged | partial | `TestMCPInstallRepairReportsAnUnreadableConfig` in `integration/mcp_repair_e2e_test.go` | Typed error per file; "others repaired, exit non-zero together" not asserted. |
 | INS-08 | untagged | partial | `TestMCPInstallNewClientsNotInstalledWhenNotDetected` in `integration/mcp_install_e2e_test.go` | Covers the newer clients only. |
@@ -296,7 +293,7 @@ These cases cannot be automated until the expected behavior is chosen.
 | PRN-06 | [2.3.0] | covered | `TestPruneBrokenWorkspaceWithFolderNeedsSelect` in `integration/cleanup_e2e_test.go` |  |
 | PRN-07 | untagged | partial | `TestPruneNeverDeletesBrokenFoldersOutsideTheWorktreesRoot` in `integration/cleanup_e2e_test.go` | Symlink to $HOME is not asserted explicitly. |
 | PRN-08 | [H4] | covered | `TestACC_PRN08_SymlinkedRootMatchesGitPathsAndReportsMetadataFailuresPerEntry` in `integration/acceptance_lifecycle_test.go`<br>`TestPruneRemovesGitMetadataWhenPathsGoThroughASymlink` in `integration/cleanup_gaps_e2e_test.go` |  |
-| PRN-09 | untagged | needs decision | `TestPruneKeepsTheEntryAndGivesAManualFixWhenGitRefusesToDropTheMetadata` in `integration/cleanup_gaps_e2e_test.go` | Wording of "other entries removed" on partial failure needs a decision. |
+| PRN-09 | untagged | covered | `TestACC_PRN09_PartialFailureRemovesTheOthersAndKeepsTheFailedEntryWithManualFix` in `integration/acceptance_decisions_test.go`<br>`TestPruneKeepsTheEntryAndGivesAManualFixWhenGitRefusesToDropTheMetadata` in `integration/cleanup_gaps_e2e_test.go` | Partial failure: error per entry, non-zero exit, the other entries removed, the failed entry kept with `manual_fix`. |
 
 ### 17 doctor
 
@@ -328,7 +325,7 @@ These cases cannot be automated until the expected behavior is chosen.
 | ID | Tag | Status | Test(s) | Note |
 | --- | --- | --- | --- | --- |
 | MCP-01 | [2.3.0] | covered | `TestACC_MCP01_EveryMutatingToolNeedsConfirmationAndChangesNothingWithoutIt` in `integration/acceptance_lifecycle_test.go` |  |
-| MCP-02 | [2.3.0] | partial | `TestACC_MCP02_UpdateLocalBaseAskUsesElicitation` in `integration/acceptance_lifecycle_test.go`<br>`TestACC_MCP02_LinkRemoteDecisionsAreAskedAndNothingIsWrittenUntilAnswered` in `integration/acceptance_lifecycle_test.go`<br>`TestACC_MCP02_LinkRemoteNoDetectionSourceStopsAndAsksForPackageOverrides` in `integration/acceptance_lifecycle_test.go` | link_remote decisions use decision_required (docs/mcp.md), not elicitation: needs a decision. |
+| MCP-02 | [2.3.0] | covered | `TestACC_MCP02_UpdateLocalBaseAskUsesElicitation` in `integration/acceptance_lifecycle_test.go`<br>`TestACC_MCP02_ElicitingClientIsAskedConflictsAndUnpushedWithClosedOptions` in `integration/acceptance_decisions_test.go`<br>`TestACC_MCP02_ExplicitArgumentsAreNotAskedAgain` in `integration/acceptance_decisions_test.go`<br>`TestACC_MCP02_DeclinedOrCancelledDecisionChangesNothing` in `integration/acceptance_decisions_test.go`<br>`TestACC_MCP02_NoDetectionSourceAsksPackageOverrides` in `integration/acceptance_decisions_test.go`<br>`TestACC_MCP02_NonElicitingClientKeepsDecisionRequired` in `integration/acceptance_decisions_test.go`<br>`TestACC_MCP02_LinkRemoteDecisionsAreAskedAndNothingIsWrittenUntilAnswered` in `integration/acceptance_lifecycle_test.go` | Decision: eliciting clients get a closed-options form per decision (conflicts, unpushed, no detection source); other clients keep `decision_required`. |
 | MCP-03 | untagged | partial | `TestE2EMCPNewToolsReturnStructuredContent` in `integration/mcp_server_e2e_test.go` | No test compares each tool with its CLI --json. |
 | MCP-04 | untagged | partial | `TestE2EMCPToolErrorsAreReportedAsToolResults` in `integration/mcp_e2e_test.go`<br>`TestBugJSONErrorCodeMatchesExitCode` in `integration/bugs_e2e_test.go` | No stack-trace assertion across every tool. |
 | MCP-05 | untagged | partial | `TestCodexFinding1ConfirmIsInToolSchemas` in `integration/codex_findings_e2e_test.go`<br>`TestLinkToolDescriptionsTellAnAgentWhatToAskAndWhatTheyEdit` in `internal/infra/mcp/tools_link_test.go`<br>`TestE2EMCPInstructionsDescribeAskingTheUser` in `integration/mcp_elicitation_e2e_test.go` | Per-option coverage of every CLI command is not checked. |

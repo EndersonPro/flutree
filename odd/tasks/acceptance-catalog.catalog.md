@@ -180,7 +180,7 @@ PRN-05 [H4] orphan worktree with repo not in registry: owner from gitdir, remove
 PRN-06 [2.3.0] unverifiable work: message says so, explicit selection required.
 PRN-07 symlink to $HOME inside workspaces root: never followed, never leaves workspaces root.
 PRN-08 [H4] F-SYMLINK: registry path and git path match after resolving symlinks; metadata failure reported per entry.
-PRN-09 partial failure: error per entry, non-zero, other entries removed.
+PRN-09 partial failure: error per entry, non-zero exit, the other entries removed, the failed entry kept with `manual_fix`.
 
 17 doctor
 DOC-01 [2.3.0] healthy: exit 0.
