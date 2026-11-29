@@ -165,6 +165,16 @@ func (s *RemoveRepoService) Run(input domain.RemoveRepoInput) (domain.RemoveRepo
 		} else {
 			result.OverridePath = filepath.Join(root.Path, overrideFileName)
 			result.PackageOverrides = overrides
+			// A root with no packages left needs no override file: drop the
+			// empty one the regeneration wrote. A file with entries (the
+			// user's own) is kept.
+			if current, err := os.ReadFile(result.OverridePath); err == nil && string(current) == emptyOverrideContent {
+				if err := os.Remove(result.OverridePath); err != nil && !os.IsNotExist(err) {
+					result.Errors = append(result.Errors, domain.RemoveRepoStepError{Step: "overrides", Message: errorDetail(err)})
+				} else {
+					result.OverridePath = ""
+				}
+			}
 		}
 	}
 	result.Partial = len(result.Errors) > 0

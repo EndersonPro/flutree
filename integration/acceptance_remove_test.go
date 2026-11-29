@@ -419,6 +419,22 @@ func TestACC_RMV01_RemovingTheLastPackageUnlinksTheRoot(t *testing.T) {
 	if got := s.read(t, "root-app", "pubspec.yaml"); got != s.pubspec["root-app"] {
 		t.Errorf("the root pubspec.yaml must be byte-identical again\n--- want\n%s\n--- got\n%s", s.pubspec["root-app"], got)
 	}
+	if exists(filepath.Join(s.wt["root-app"], "pubspec_overrides.yaml")) {
+		t.Errorf("a root without packages needs no override file, found:\n%s", s.read(t, "root-app", "pubspec_overrides.yaml"))
+	}
+}
+
+func TestACC_RMV01_RemovingTheLastPackageKeepsAnOverridesFileThatCarriesUserEntries(t *testing.T) {
+	s := accRmvUnlinked(t)
+	file := filepath.Join(s.wt["root-app"], "pubspec_overrides.yaml")
+	userEntry := "dependency_overrides:\n  user_pkg:\n    path: ../somewhere_else\n"
+	writeFile(t, file, userEntry)
+	for _, repo := range []string{"pkg-hub", "pkg-a", "mono"} {
+		s.run(t, "remove-repo", s.name, "--repo", repo, "--yes", "--json").requireCode(t, 0)
+	}
+	if got := readFileT(t, file); !strings.Contains(got, "user_pkg:") || !strings.Contains(got, "../somewhere_else") {
+		t.Errorf("an override file with user entries must stay:\n%s", got)
+	}
 }
 
 func TestACC_RMV01_RefusesDirtyOrUnpushedWorkUnlessForced(t *testing.T) {

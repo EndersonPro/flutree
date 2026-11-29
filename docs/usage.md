@@ -534,7 +534,7 @@ Options:
 Behavior:
 - The root is refused (exit `2`; the hint says `flutree complete <workspace>`).
 - A warning (never blocking) names each package, root included, whose `pubspec.yaml` still declares a removed package.
-- Only path overrides that point into the removed worktree leave the override files; entries you wrote stay. A package override file left empty is deleted.
+- Only path overrides that point into the removed worktree leave the override files; entries you wrote stay. A package override file left empty is deleted, and so is the root one when the last package leaves and it holds no entry (`override_path` is then absent); a root file that carries your own entries stays.
 - On a linked workspace `link_refresh` (`{applied, repos[{repo, status, entries[]}], warnings[], error?}`) reports the refresh. When no package is left the root block is taken out instead (the root `pubspec.yaml` is byte-identical again).
 - If a step after the worktree removal fails (registry, overrides, link), the result has `partial: true` and `errors[{step, message}]` and the exit code is `1`; the worktree is already removed.
 - `--json` prints `flutree.remove_repo/v1`: `{schema, workspace_name, repo, name, path, branch, packages[], dry_run, removed, partial, requires_force?, at_risk[], branch_kept, branch_command, branch_repo, override_path?, package_overrides[], link_refresh?, warnings[], errors[], container_path, agent_dir, agent_dir_reason}`.
