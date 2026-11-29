@@ -245,9 +245,24 @@ type UnlinkRemoteResult struct {
 	Files     []UnlinkRemoteFile `json:"files"`
 	Overrides []string           `json:"overrides"`
 	Warnings  []string           `json:"warnings,omitempty"`
-	// RemoteChecked is false when origin was not asked (--offline): a pinned tag
-	// was then not looked up. It is true otherwise, also without pins.
+	// RemoteChecked is true only when origin was asked about at least one pin
+	// (a tag or a branch). It is false without --pin, with --offline, and when
+	// every pin is a commit sha (which ls-remote cannot look up).
 	RemoteChecked bool `json:"remote_checked"`
+	// Pins reports each applied pin: its package, ref, kind (tag, branch, sha
+	// or ref when it was not looked up) and whether origin was asked. Omitted
+	// without pins.
+	Pins []UnlinkRemotePin `json:"pins,omitempty"`
+}
+
+// UnlinkRemotePin is one pin applied by `unlink-remote --pin`.
+type UnlinkRemotePin struct {
+	Package string `json:"package"`
+	Ref     string `json:"ref"`
+	// Kind is tag or branch (found on origin), sha (a full commit id, never
+	// asked from origin) or ref (--offline: not looked up).
+	Kind    string `json:"kind"`
+	Checked bool   `json:"checked"`
 }
 
 // StaleOverride is a managed-block override whose ref no longer matches the

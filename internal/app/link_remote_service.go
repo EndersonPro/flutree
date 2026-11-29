@@ -883,7 +883,7 @@ func (s *LinkRemoteService) Unlink(input domain.UnlinkRemoteInput) (domain.Unlin
 		return domain.UnlinkRemoteResult{}, err
 	}
 	result := domain.UnlinkRemoteResult{Schema: domain.UnlinkRemoteSchema, Workspace: ws,
-		Files: []domain.UnlinkRemoteFile{}, Overrides: []string{}, RemoteChecked: !input.Offline}
+		Files: []domain.UnlinkRemoteFile{}, Overrides: []string{}, RemoteChecked: false}
 
 	type change struct {
 		member  int
@@ -938,12 +938,26 @@ func (s *LinkRemoteService) Unlink(input domain.UnlinkRemoteInput) (domain.Unlin
 				"Run 'flutree status "+ws+"' to see the linked files; --pin takes <package>=<ref>.", nil)
 		}
 	}
-	result.RemoteChecked = !input.Offline
+	// remote_checked is true only when origin was asked about at least one pin;
+	// without pins (or with --offline) nothing was checked.
+	result.RemoteChecked = false
 	if len(pinned) > 0 {
 		if input.Offline {
-			result.Warnings = append(result.Warnings, "Offline: the pinned tags ("+pinList(input.Pin, pinned)+") were not checked on origin (--offline), so a tag that does not exist there is accepted. Make sure each one is pushed before merging.")
-		} else if err := s.checkPinTags(members, input.Pin, pinned); err != nil {
-			return result, err
+			result.Warnings = append(result.Warnings, "Offline: the pinned refs ("+pinList(input.Pin, pinned)+") were not checked on origin (--offline), so a ref that does not exist there is accepted. Make sure each one is pushed before merging.")
+			for _, name := range sortedPinNames(input.Pin) {
+				if pinned[name] {
+					result.Pins = append(result.Pins, domain.UnlinkRemotePin{Package: name, Ref: input.Pin[name], Kind: pinKindOf(input.Pin[name]), Checked: false})
+				}
+			}
+		} else {
+			pins, warnings, err := s.checkPins(members, input.Pin, pinned)
+			if err != nil {
+				return result, err
+			}
+			result.Pins, result.Warnings = pins, append(result.Warnings, warnings...)
+			for _, pin := range pins {
+				result.RemoteChecked = result.RemoteChecked || pin.Checked
+			}
 		}
 	}
 	for _, c := range changes {
@@ -1017,10 +1031,32 @@ func pinList(pin map[string]string, applied map[string]bool) string {
 	return strings.Join(parts, ", ")
 }
 
-// checkPinTags asks the origin of each pinned package (git ls-remote --tags,
-// no fetch) whether the tag exists. A missing tag is an input error and an
+// Kinds of a pinned ref, as reported in unlink-remote's pins.
+const (
+	PinKindTag    = "tag"
+	PinKindBranch = "branch"
+	PinKindSHA    = "sha"
+	// PinKindUnknown is a ref that was not asked from origin (--offline).
+	PinKindUnknown = "ref"
+)
+
+// pinKindOf is "sha" for a full 40-hex commit id (origin cannot be asked for
+// it with ls-remote) and "ref" for anything else that was not looked up.
+func pinKindOf(ref string) string {
+	if isFullSHA(ref) {
+		return PinKindSHA
+	}
+	return PinKindUnknown
+}
+
+// checkPins asks the origin of each pinned package (git ls-remote over tags and
+// branches, no fetch) whether the ref exists. A tag or a branch of origin is
+// accepted; a full commit sha cannot be asked that way, so it is accepted with
+// a warning and reported as not checked; anything else is an input error. An
 // origin that cannot be asked is the typed "could not check ... on origin".
-func (s *LinkRemoteService) checkPinTags(members []linkMember, pin map[string]string, pinned map[string]bool) error {
+func (s *LinkRemoteService) checkPins(members []linkMember, pin map[string]string, pinned map[string]bool) ([]domain.UnlinkRemotePin, []string, error) {
+	var pins []domain.UnlinkRemotePin
+	var warnings []string
 	for _, name := range sortedPinNames(pin) {
 		if !pinned[name] {
 			continue
@@ -1034,22 +1070,29 @@ func (s *LinkRemoteService) checkPinTags(members []linkMember, pin map[string]st
 			}
 		}
 		if owner == nil {
-			return domain.NewError(domain.CategoryPrecondition, 3,
-				"Cannot find the repository of package '"+name+"' in workspace to check its tag on origin.",
+			return nil, nil, domain.NewError(domain.CategoryPrecondition, 3,
+				"Cannot find the repository of package '"+name+"' in workspace to check its ref on origin.",
 				"Pass --offline (MCP: offline=true) to pin without checking origin.", nil)
 		}
-		found, err := s.git.RemoteTagExists(owner.path, pin[name])
+		ref := pin[name]
+		if isFullSHA(ref) {
+			warnings = append(warnings, "The pin "+name+"="+ref+" is a commit sha: origin cannot be asked for it (git ls-remote), so it was not checked. Make sure that commit is pushed before merging.")
+			pins = append(pins, domain.UnlinkRemotePin{Package: name, Ref: ref, Kind: PinKindSHA, Checked: false})
+			continue
+		}
+		kind, err := s.git.RemoteRefKind(owner.path, ref)
 		if err != nil {
-			return originLookupError("tag '"+pin[name]+"' of "+name, owner.repoName, err,
+			return nil, nil, originLookupError("ref '"+ref+"' of "+name, owner.repoName, err,
 				"Nothing was changed. Fix the network or the credentials and run again, or pass --offline to pin without checking origin.")
 		}
-		if !found {
-			return domain.NewError(domain.CategoryInput, 2,
-				"Tag '"+pin[name]+"' of package '"+name+"' does not exist on origin ("+owner.repoName+"). Nothing was changed.",
-				"Push the tag first ('git push origin "+pin[name]+"' in "+owner.repoName+"), or pass --offline (MCP: offline=true) to pin without checking origin.", nil)
+		if kind == "" {
+			return nil, nil, domain.NewError(domain.CategoryInput, 2,
+				"Ref '"+ref+"' of package '"+name+"' does not exist on origin ("+owner.repoName+"): it is neither a tag nor a branch there. Nothing was changed.",
+				"Push it first ('git push origin "+ref+"' in "+owner.repoName+"), pin a full commit sha, or pass --offline (MCP: offline=true) to pin without checking origin.", nil)
 		}
+		pins = append(pins, domain.UnlinkRemotePin{Package: name, Ref: ref, Kind: kind, Checked: true})
 	}
-	return nil
+	return pins, warnings, nil
 }
 
 // skippedDirs are never searched by check-unlinked: they hold generated or

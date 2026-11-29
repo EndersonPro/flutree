@@ -21,11 +21,16 @@ Each item states what changed, who is affected and what to do.
   lines, or pass `--force` (MCP `force: true`) to remove the block anyway. An unedited block
   unlinks byte-identically as before, and an older flutree still removes a block written by
   this version (it removes every line between the markers).
-- `unlink-remote --pin <package>=<tag>` (MCP `pin`) now looks the tag up on the package's
-  origin (`git ls-remote --tags`) before writing anything: a missing tag fails (exit `2`), an
-  origin that cannot be asked is a `git` error `could not check tag <tag> of <package> on
-  origin: <reason>`; nothing is written in either case. **What to do:** push the tag first, or
-  pass `--offline` (MCP `offline: true`) to skip the check. `--json` gains `remote_checked`.
+- `unlink-remote --pin <package>=<ref>` (MCP `pin`) now looks the ref up on the package's
+  origin (`git ls-remote` over tags and branches) before writing anything: a tag or a branch
+  that exists on origin is accepted; a full 40-character commit sha cannot be looked up, so it
+  is accepted with a warning; a ref origin has as neither fails (exit `2`, "Ref '<ref>' ...
+  does not exist on origin"); an origin that cannot be asked is a `git` error `could not check
+  ref <ref> of <package> on origin: <reason>`; nothing is written in either failure.
+  **What to do:** push the tag or branch first, or pass `--offline` (MCP `offline: true`) to
+  skip the check. `--json` gains `remote_checked` (true only when origin was asked about at
+  least one pin: false without `--pin`, with `--offline`, or when every pin is a sha) and
+  `pins[{package, ref, kind, checked}]` (only when something was pinned).
 - `status` and `doctor` (and MCP `workspace_status` / `doctor`) report stale block overrides
   (`stale_overrides[{file, package, ref, branch}]`, additive). Read-only.
 

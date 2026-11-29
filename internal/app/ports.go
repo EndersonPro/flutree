@@ -85,6 +85,11 @@ type LinkRemoteGitPort interface {
 	// RemoteTagExists asks origin with `git ls-remote --tags` whether the tag
 	// exists, without fetching. Errors are typed like RemoteHeadExists.
 	RemoteTagExists(repoRoot, tag string) (bool, error)
+	// RemoteRefKind asks origin (ls-remote over refs/tags and refs/heads, no
+	// fetch) what ref is: RemoteRefTag, RemoteRefBranch or "" when origin has
+	// neither. A tag wins over a branch of the same name. Errors are typed like
+	// RemoteHeadExists.
+	RemoteRefKind(repoRoot, ref string) (string, error)
 	// TracksFile reports whether file (relative to the worktree root) is tracked.
 	TracksFile(worktreePath, file string) (bool, error)
 	// EnsureLocalExclude adds pattern to the repository's local ignore file.

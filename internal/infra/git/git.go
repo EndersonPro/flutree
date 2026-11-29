@@ -192,6 +192,30 @@ func (g *Gateway) RemoteTagExists(repoRoot, tag string) (bool, error) {
 	return found, err
 }
 
+// RemoteRefKind reports whether ref is a tag ("tag"), a branch ("branch") or
+// neither ("") of origin, using `git ls-remote` only (nothing is fetched).
+func (g *Gateway) RemoteRefKind(repoRoot, ref string) (string, error) {
+	ref = strings.TrimSpace(ref)
+	if ref == "" {
+		return "", domain.NewError(domain.CategoryInput, 2, "Ref cannot be empty.", "", nil)
+	}
+	for _, kind := range []struct{ dir, name string }{{"tags", "tag"}, {"heads", "branch"}} {
+		found, _, err := g.lsRemoteRef(repoRoot, kind.dir, ref)
+		if errors.Is(err, errNoOrigin) {
+			return "", domain.NewError(domain.CategoryPrecondition, 3,
+				"Repository '"+filepath.Base(repoRoot)+"' has no 'origin' remote.",
+				"Add one with 'git remote add origin <url>', or pass --offline to skip the check.", err)
+		}
+		if err != nil {
+			return "", err
+		}
+		if found {
+			return kind.name, nil
+		}
+	}
+	return "", nil
+}
+
 // OriginURL returns the URL of the origin remote of the repository or worktree.
 func (g *Gateway) OriginURL(repoRoot string) (string, error) {
 	out, err := g.run(repoRoot, "remote", "get-url", "origin")

@@ -307,7 +307,7 @@ Detection never makes network calls: a client counts as present when its binary 
 | `pubget` | Run `pub get` across the packages of a workspace. |
 | `verify_remote` | Check that a workspace resolves (and with `analyze=true` compiles) without its local overrides, in a temporary copy. Read-only for the workspace, but it runs network commands and needs git credentials. |
 | `link_remote` | Opt-in: write temporary git overrides (ticket branches) into the `pubspec.yaml` of the root (every workspace package) and of each package that needs siblings for its own CI, so CI resolves them. Edits `pubspec.yaml`, so it always asks the user first; `dry_run=true` only reports. Conflicts with manual overrides and unpushed branches come back as questions (`on_conflict`, `on_unpushed`); `root_only_graph`, `package_overrides` and `offline` tune the plan, and an unreachable origin stops it (`could not check branches on origin`). |
-| `unlink_remote` | Remove exactly what `link_remote` wrote (byte-identical restore) and regenerate `pubspec_overrides.yaml`; `pin` replaces a managed override with a pinned tag/ref (checked on origin; `offline` skips it); `force` removes a hand-edited block. Asks the user first. |
+| `unlink_remote` | Remove exactly what `link_remote` wrote (byte-identical restore) and regenerate `pubspec_overrides.yaml`; `pin` replaces a managed override with a pinned tag, branch or sha (a tag or branch is checked on origin; a sha is accepted with a warning; `offline` skips the check); `force` removes a hand-edited block. Asks the user first. |
 | `check_unlinked` | Read-only: report the `pubspec.yaml` files under a path that still hold a flutree managed block (what CI and hooks run through `flutree check-unlinked`). |
 | `clean_worktree` | Clean the managed worktree that contains the server's working directory. |
 | `get_config` | Read `scope.root`, `workspace.generate`, `sdk.manager`, `cleanup.stale_days` or `sync.update_local_base`. With `project` (a root repository path) it also reads the per-project keys and returns the value with its `source`. |
@@ -929,8 +929,8 @@ flutree unlink-remote <workspace> [--pin <package>=<ref>]... [--offline] [--forc
 
 | Flag | Type | Default | Description |
 |------|------|---------|-------------|
-| `--pin` | string (repeatable) | none | Replace that package's managed override with a pinned git override **outside** the block (same `url` and `path`, `ref` set to the tag or ref you give): the "merge the package, tag it, pin it" step. The tag is first looked up on that package's origin (`git ls-remote --tags`): a missing tag fails and writes nothing; an origin that cannot be asked is `could not check tag ... on origin: <reason>` |
-| `--offline` | bool | false | Skip that tag check (warning; `remote_checked` is `false` in `--json`) |
+| `--pin` | string (repeatable) | none | Replace that package's managed override with a pinned git override **outside** the block (same `url` and `path`, `ref` set to the tag or ref you give): the "merge the package, tag it, pin it" step. The ref is first looked up on that package's origin (`git ls-remote` over tags and branches): a tag or a branch of origin is accepted, a full 40-character commit sha cannot be looked up and is accepted with a warning, anything else fails and writes nothing; an origin that cannot be asked is `could not check ref ... on origin: <reason>` |
+| `--offline` | bool | false | Skip that ref check (warning; `remote_checked` is `false` in `--json`) |
 | `--force` | bool | false | Remove a managed block even if it was edited by hand. Without it, an edited block makes `unlink-remote` list the changed lines per file, exit `3` and change nothing |
 
 ```bash
@@ -940,7 +940,7 @@ flutree unlink-remote feature-login --pin core=v1.4.0 --offline
 flutree unlink-remote feature-login --force
 ```
 
-With `--json` it prints `flutree.unlink_remote/v1`: `{schema, workspace, unlinked, files[{repo, pubspec, status, pinned?, restored?}], overrides[], warnings?, remote_checked}`. Pinning a package that has no managed override is an input error (exit `2`) and changes nothing.
+With `--json` it prints `flutree.unlink_remote/v1`: `{schema, workspace, unlinked, files[{repo, pubspec, status, pinned?, restored?}], overrides[], warnings?, pins?[{package, ref, kind, checked}], remote_checked}`; `remote_checked` is `true` only when origin was asked about at least one pin (`false` without `--pin`, with `--offline`, or when every pin is a sha). Pinning a package that has no managed override is an input error (exit `2`) and changes nothing.
 
 ### check-unlinked
 

@@ -185,10 +185,12 @@ worktrees.
 3. After an explicit yes: ` + "`link_remote`" + ` with the same arguments, the answers and ` + "`confirm: true`" + `.
    Without the answers it returns ` + "`needs_user_input`" + ` and changes nothing.
 4. Before merging: ` + "`unlink_remote {name}`" + ` (asks the user too). ` + "`pin: {\"core\": \"v1.4.0\"}`" + ` replaces a managed
-   override with a pinned tag outside the block, for a package that was merged and tagged; the tag is looked up on
-   the package's origin first (git ls-remote --tags): a missing tag is an input error, an unreachable origin is
-   "could not check tag ... on origin: <reason>", and both write nothing (tell the user; ` + "`offline: true`" + ` skips the
-   check with a warning and ` + "`remote_checked: false`" + `, only if the user agrees). If somebody edited a managed block by
+   override with a pinned tag, branch or full commit sha outside the block, for a package that was merged and tagged; the
+   ref is looked up on the package's origin first (git ls-remote over tags and branches): a ref origin has as neither
+   is an input error, an unreachable origin is "could not check ref ... on origin: <reason>", and both write nothing
+   (tell the user; a sha cannot be looked up: it is accepted with a warning and ` + "`pins[].checked: false`" + `;
+   ` + "`offline: true`" + ` skips the check with a warning and ` + "`remote_checked: false`" + `, only if the user agrees;
+   ` + "`remote_checked`" + ` is also false when nothing was pinned). If somebody edited a managed block by
    hand the tool fails with a precondition error that lists the changed lines per file and changes nothing: show them
    to the user, and only if they accept losing those edits call again with ` + "`force: true`" + `.
 5. ` + "`check_unlinked {path?}`" + ` is read-only and tells whether any ` + "`pubspec.yaml`" + ` still holds a block (the same
