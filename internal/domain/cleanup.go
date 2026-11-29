@@ -223,6 +223,8 @@ type UnregisteredEntry struct {
 	UnmergedCommits int    `json:"unmerged_commits"`
 	BaseBranch      string `json:"base_branch,omitempty"`
 	BaseInferred    bool   `json:"base_inferred"`
+	// BaseSource is the one of PruneWorktree: config, origin_head, closest or flag.
+	BaseSource string `json:"base_source,omitempty"`
 	// BaseAmbiguous and BaseCandidates are the ones of PruneWorktree.
 	BaseAmbiguous  bool            `json:"base_ambiguous"`
 	BaseCandidates []BaseCandidate `json:"base_candidates,omitempty"`

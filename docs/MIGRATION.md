@@ -212,6 +212,8 @@ old behavior may notice.
 - **What changed:** `doctor --json` (and the `doctor` MCP tool) `merged_branches`
   items now carry `base_source` (`recorded`, `flag`, `config`, `origin_head` or
   `closest`) next to `base_branch` and `base_inferred`, as `prune` already did.
+  Unregistered live worktrees in `prune --include-unregistered --json` (and the
+  `prune` MCP tool) carry `base_source` next to `base_inferred` too.
   The `link_remote` MCP tool now words its errors with the tool arguments
   (`package_overrides`, `root_only_graph`, `via_hub`, `hub`, `on_conflict`,
   `on_unpushed`, `offline`) instead of the CLI flags; for example the

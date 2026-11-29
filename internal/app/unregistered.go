@@ -261,7 +261,7 @@ func (sc *unregisteredScanner) classifyLive(e *domain.UnregisteredEntry, owner s
 	wt := domain.PruneWorktree{Name: e.Name, Role: "unregistered", Path: e.Path, RepoRoot: owner, Branch: branch}
 	probeWorktree(sc.git, sc.bases, &wt, domain.RegistryRecord{Name: e.Name, Branch: branch, Path: e.Path, RepoRoot: owner})
 	e.Dirty, e.DirtyFiles, e.UnmergedCommits = wt.Dirty, wt.DirtyFiles, wt.UnmergedCommits
-	e.BaseBranch, e.BaseInferred = wt.BaseBranch, wt.BaseInferred
+	e.BaseBranch, e.BaseInferred, e.BaseSource = wt.BaseBranch, wt.BaseInferred, wt.BaseSource
 	e.BaseAmbiguous, e.BaseCandidates = wt.BaseAmbiguous, wt.BaseCandidates
 	unverified := worktreeUnverified(wt)
 	e.Safe = !wt.Dirty && wt.UnmergedCommits == 0 && !unverified

@@ -70,6 +70,9 @@ func TestPruneResolvesAnOrphanWorktreeOfARepositoryTheRegistryDoesNotKnow(t *tes
 	if e["safe"] != true {
 		t.Errorf("a clean orphan with nothing unmerged is safe: %v", e)
 	}
+	if e["base_inferred"] != true || e["base_branch"] != "main" || e["base_source"] != "closest" {
+		t.Errorf("an orphan has no recorded base, so it reports the inferred one: base_inferred=true base_branch=main base_source=closest, got %v", e)
+	}
 	human := runE2E(t, t.TempDir(), testEnv(home), "prune")
 	if !strings.Contains(human.stdout, "adhoc/root/stranger-wt") || strings.Contains(human.stdout, "never removed") {
 		t.Errorf("the text report must offer the orphan for removal:\n%s", human.stdout)
