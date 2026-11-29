@@ -852,7 +852,9 @@ func normalizeAssignmentKeys(git GitPort, repos []domain.DiscoveredFlutterRepo, 
 		// A base belongs to a repository (one worktree): "hub:pkg_a=main" is
 		// "hub=main".
 		if base, sub := domain.SplitRepoSelector(key); sub != "" {
-			key = base
+			if _, err := os.Stat(resolvePathSelector(key)); err != nil { // a folder whose name has a colon is a path, not a subpath
+				key = base
+			}
 		}
 		if looksLikePath(key) {
 			resolved := resolvePathSelector(key)
