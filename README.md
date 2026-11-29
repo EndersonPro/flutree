@@ -305,7 +305,7 @@ Detection never makes network calls: a client counts as present when its binary 
 | `prune` | Report the workspaces that are merged, broken, missing or stale, with size, age and what removal would lose. Read-only; `apply=true` removes the safe ones (plus any named in `select`, or every workspace with `all=true`) after confirmation; `include_unregistered=true` also removes the unregistered folders it lists; `base` forces the base of the merge checks. Branches are never deleted. |
 | `pubget` | Run `pub get` across the packages of a workspace. |
 | `verify_remote` | Check that a workspace resolves (and with `analyze=true` compiles) without its local overrides, in a temporary copy. Read-only for the workspace, but it runs network commands and needs git credentials. |
-| `link_remote` | Opt-in: write temporary git overrides (ticket branches) into every `pubspec.yaml` of a workspace so CI resolves them. Edits `pubspec.yaml`, so it always asks the user first; `dry_run=true` only reports. Conflicts with manual overrides and unpushed branches come back as questions (`on_conflict`, `on_unpushed`). |
+| `link_remote` | Opt-in: write temporary git overrides (ticket branches) into the `pubspec.yaml` of the root (every workspace package) and of each package that needs siblings for its own CI, so CI resolves them. Edits `pubspec.yaml`, so it always asks the user first; `dry_run=true` only reports. Conflicts with manual overrides and unpushed branches come back as questions (`on_conflict`, `on_unpushed`); `root_only_graph`, `package_overrides` and `offline` tune the plan, and an unreachable origin stops it (`could not check branches on origin`). |
 | `unlink_remote` | Remove exactly what `link_remote` wrote (byte-identical restore) and regenerate `pubspec_overrides.yaml`; `pin` replaces a managed override with a pinned tag/ref. Asks the user first. |
 | `check_unlinked` | Read-only: report the `pubspec.yaml` files under a path that still hold a flutree managed block (what CI and hooks run through `flutree check-unlinked`). |
 | `clean_worktree` | Clean the managed worktree that contains the server's working directory. |
@@ -418,14 +418,21 @@ One ticket that touches the app (`app`) and two package repositories (`core`, an
    flutree pubget abc-1
    ```
 
-3. **Link the branches for CI.** CI only sees the committed `pubspec.yaml`. `link-remote` writes temporary git overrides to the ticket branches inside a marked block of each repository's `pubspec.yaml`, and prints the push order.
+3. **Link the branches for CI.** CI only sees the committed `pubspec.yaml`. `link-remote` writes temporary git overrides to the ticket branches inside a marked block of the `pubspec.yaml` of the root (one override for every workspace package) and of each package repository that needs siblings (the ones in its own graph), and prints the push order and the delivery consequences below.
 
    ```bash
    flutree link-remote abc-1 --dry-run
    flutree link-remote abc-1
    ```
 
-4. **Commit and push in order**: leaf packages first (`core`), then the packages that depend on them (`ui`), the root last. flutree never commits or pushes.
+   What that means for delivery (the plan prints it too, and `--json` carries it as `delivery`):
+
+   - **A package's CI only passes once the sibling branches it points to are pushed**, so the push order covers the packages too, leaf first.
+   - **Mutual dependencies are a cycle.** If `core` and `ui` override each other, the plan lists them under `cycles` and both must be pushed before either CI can pass.
+   - **Every repository with a managed block runs `unlink-remote` (or `--pin` to the released tag) before merging into its base**, packages included, not only the root.
+   - **`check-unlinked` belongs in the CI of every repository**, packages included (snippets in [docs/usage.md](docs/usage.md#check-unlinked)).
+
+4. **Commit and push in order**: leaf packages first (`core`), then the packages that depend on them (`ui`), the root last. flutree never commits or pushes. If origin cannot be reached, step 3 stops with `could not check branches on origin: <reason>` instead of planning; `--offline` plans without that check (`remote_checked: false`).
 
 5. **Check what CI will resolve.** `verify-remote` resolves the root against the remote refs only, in a temporary copy, and changes nothing. It does not resolve the package repositories (their own CI does) and never refreshes a `pubspec.lock`: when a repository tracks one, run `pub get` in a clean checkout of its pushed branch (without `pubspec_overrides.yaml`), commit the lockfile and push again.
 
@@ -726,6 +733,8 @@ link_remote:                      # defaults for link-remote (a flag always wins
   via_hub: true
   on_unpushed: continue           # continue | abort
   on_conflict: keep               # take-over | keep | abort
+  package_overrides: graph        # graph | all | none
+  root_only_graph: false          # true: the root overrides only what its graph reaches
 cleanup:
   stale_days: 30                  # used by prune when --stale-days is not given
 ```
@@ -837,7 +846,7 @@ flutree verify-remote feature-login --analyze --json
 Opt-in. While a ticket spans several repositories you resolve packages locally through `pubspec_overrides.yaml`, but CI only sees the committed `pubspec.yaml`. `link-remote` writes temporary **git overrides** pointing at your ticket branches into the `pubspec.yaml` of every repository of the workspace, so CI resolves them too. **This is the one flutree command that edits `pubspec.yaml`**; `create`, `add-repo` and the rest never do.
 
 ```
-flutree link-remote <workspace> [--dry-run] [--on-conflict take-over|keep|abort] [--on-unpushed continue|abort] [--via-hub [--hub <package>]] [--non-interactive] [--json]
+flutree link-remote <workspace> [--dry-run] [--on-conflict take-over|keep|abort] [--on-unpushed continue|abort] [--via-hub [--hub <package>]] [--root-only-graph] [--package-overrides graph|all|none] [--offline] [--non-interactive] [--json]
 ```
 
 | Flag | Type | Default | Description |
@@ -847,9 +856,12 @@ flutree link-remote <workspace> [--dry-run] [--on-conflict take-over|keep|abort]
 | `--on-unpushed` | string | ask / abort | A branch is not on origin yet: `continue` (warn and link anyway) or `abort` |
 | `--via-hub` | bool | `false` | Link the hub (aggregator package) instead of every package behind it |
 | `--hub` | string | detected | Package name of the hub for `--via-hub` |
+| `--root-only-graph` | bool | `false` | The root overrides only the packages its dependency graph reaches, not every workspace package (see "Which overrides each repository gets") |
+| `--package-overrides` | string | `graph` | Which siblings each package repository overrides: `graph` (its resolved graph), `all` (every sibling) or `none` (only the root is linked) |
+| `--offline` | bool | `false` | Plan without asking origin which branches exist; the report warns and `--json` says `remote_checked: false` |
 | `--non-interactive` | bool | `false` | Never prompt. Without a terminal (or with `--json`) an undecided conflict or unpushed branch aborts with a clear error |
 
-What it writes, for every repository (root and packages) and for every OTHER workspace package it depends on, directly or transitively (through git or path dependencies and through a hub):
+What it writes, between the markers, is a git override per sibling package (see the next list for which repository gets which):
 
 ```yaml
 dependency_overrides:
@@ -863,12 +875,18 @@ dependency_overrides:
   # flutree:managed-end
 ```
 
-- **Surgical edit.** Only whole lines between the markers are added. Comments, order, blank lines and every entry outside the block stay byte-identical; if `dependency_overrides` does not exist it is created inside the block and removed with it. `unlink-remote` restores the file byte for byte (also without a final newline and with CRLF). A `dependency_overrides` written in flow style (`{}`) is refused with a clear error: convert it to block style first.
+- **Which overrides each repository gets.**
+  - **The root gets one for EVERY workspace package.** A package is in the workspace because the root consumes it, and the root's `dependency_overrides` apply to the whole graph, so they win over whatever a hub pins. This is the default even when the root reaches the packages only through a hub that is not a workspace member. `--root-only-graph` (or the profile's `link_remote.root_only_graph`) falls back to the strict graph rule: only what the root's `pubspec.yaml` reaches.
+  - **Each package repository gets one for every sibling in its own resolved graph.** Pub applies only the overrides of the package being resolved, so the root's overrides do not cover a package's own CI. The graph is detected from the package's `pubspec.lock` (tracked, or the local one `pub get` left in the worktree); without one, from the hub's `pubspec.yaml` in the pub cache (`$PUB_CACHE/git/<repo>-<sha>/<path>`) or in a local clone with the same origin URL; when neither is available link-remote stops with an explanation (run `pub get` there, or pass `--package-overrides all|none`), and never assumes "no dependency". `--package-overrides all` gives every package an override for every sibling (an override for a package outside the graph has no effect, it only adds lines); `none` links only the root.
+  - **Why each one is there.** Every entry carries a `reason` in the text report (`[direct]`, `[lockfile]`, `[hub]`, `[all]`) and in `--json`: `direct` (declared in that package's own `pubspec.yaml`), `lockfile` (listed in its `pubspec.lock`), `hub` (reached through another package's `pubspec.yaml`, including the hub's cached one) or `all` (the root rule, or `--package-overrides all`).
+  - **Nested packages.** A package that lives inside a repository (`packages/inner` of a mono repository) gets its own block in its own `pubspec.yaml`, with the siblings of other repositories it depends on; `unlink-remote` and `check-unlinked` handle those files too.
+  - **Nothing silently skipped.** A workspace with packages where nothing would be linked exits non-zero (for example "the root does not declare `<pkg>`; it is probably reached through `<dep>`; the root rule was disabled").
+- **Surgical edit.** Only whole lines between the markers are added. Comments, order, blank lines and every entry outside the block stay byte-identical; if `dependency_overrides` does not exist it is created inside the block and removed with it. `unlink-remote` restores the file byte for byte (also without a final newline and with CRLF). A file holds one block: with `--on-conflict take-over` the manual entries move into that block as `# flutree:was` comments (with the line they had) and go back exactly there on unlink. A `dependency_overrides` written in flow style (`{}`) is refused with a clear error: convert it to block style first.
 - **Real branches.** The ref is read from each worktree (`git`), never derived: one repository can be on `Feature/ABC-1/x` while the others are on `feature/abc-1/x`.
 - **Local resolution keeps working.** A `pubspec_overrides.yaml` replaces `dependency_overrides`, so the root's and every package's file is regenerated: committed overrides (the new git ones included) are carried and the workspace packages, including packages inside a repository's subfolder, are swapped to their worktree paths. A local `pub get` still resolves to the worktrees.
-- **Origin check.** Every referenced branch is looked up with `git ls-remote --heads` (nothing is fetched). An unreachable origin is the usual `fetch failed` git error. An unpushed branch is a warning with a continue/abort choice. The report ends with the push order: leaf packages first, packages that depend on them next, the root last.
+- **Origin check.** Every referenced branch is looked up with `git ls-remote --heads` (nothing is fetched) before anything is decided or written. If origin cannot be queried (authentication, HTTP 403, DNS, timeout) link-remote stops with `could not check branches on origin: <reason>` (a git error that still says `fetch failed`, as `verify-remote` reports it), and `--on-unpushed continue` does not hide it; `--offline` plans without the check (a warning in the text, `remote_checked: false` and no `branches` in `--json`). An unpushed branch is a warning with a continue/abort choice. The report ends with the push order, packages included: leaf packages first, packages that depend on them next, the root last; repositories that override each other are reported as a cycle (`cycles`) and all of them must be pushed before either CI can pass. It also prints the delivery consequences (`delivery`): every repository with a block, packages included, runs `unlink-remote` (or `--pin`) before merging into its base, and `check-unlinked` belongs in every repository's CI.
 - **`pubspec.lock`.** Repositories that track it are reported: it must be refreshed against the remote refs: run `pub get` in a clean checkout of the pushed branch (without `pubspec_overrides.yaml`) and commit the result. `flutree verify-remote` only checks that the root resolves against the remote refs, in a temporary copy, and never changes `pubspec.lock`.
-- **Hub.** With `--via-hub` the other repositories override the hub and the hub's own `pubspec.yaml` links its packages, instead of every transitive package in the root. The hub is detected from the dependency graph (a package repository that depends on two or more other workspace packages and that another repository depends on); several candidates need `--hub`. A matching [team profile](#profile) names the hub (`hub`) and supplies defaults for `--via-hub`, `--on-unpushed` and `--on-conflict` (a flag always wins; `profile` and `profile_defaults` in `--json` say what it supplied).
+- **Hub.** With `--via-hub` the other repositories override the hub and the hub's own `pubspec.yaml` links its packages, instead of every transitive package in the root. The hub is detected from the dependency graph (a package repository that depends on two or more other workspace packages and that another repository depends on); several candidates need `--hub`. A matching [team profile](#profile) names the hub (`hub`) and supplies defaults for `--via-hub`, `--on-unpushed`, `--on-conflict`, `--package-overrides` and `--root-only-graph` (a flag always wins; `profile` and `profile_defaults` in `--json` say what it supplied).
 - **Never commits.** flutree changes files only; you commit, push and merge. `status` and `doctor` show a linked workspace.
 
 ```bash
@@ -876,7 +894,7 @@ flutree link-remote feature-login --dry-run
 flutree link-remote feature-login --on-conflict take-over --on-unpushed continue
 ```
 
-With `--json` it prints `flutree.link_remote/v1`: `{schema, workspace, applied, dry_run, hub?, profile?, profile_defaults?, repos[{repo, role, package, pubspec, branch, base, status, entries[{package, url, ref, path?, repo, took_over?}], kept?}], conflicts[{repo, package, pubspec, existing, resolution?}], branches[{repo, branch, url, on_origin}], unpushed[], push_order[{order, repo, role, branch, path}], tracked_lockfiles[], overrides[], warnings?}`.
+With `--json` it prints `flutree.link_remote/v1`: `{schema, workspace, applied, dry_run, hub?, profile?, profile_defaults?, repos[{repo, role, package, pubspec, branch, base, status, entries[{package, url, ref, path?, repo, took_over?, reason}], kept?}], conflicts[{repo, package, pubspec, existing, resolution?}], branches[{repo, branch, url, on_origin}], unpushed[], push_order[{order, repo, role, branch, path}], tracked_lockfiles[], overrides[], warnings?, root_rule, package_overrides, remote_checked, cycles[[repo]], delivery[]}` (`root_rule` is `all`, `graph` or `hub`; the new fields are additive).
 
 ### unlink-remote
 

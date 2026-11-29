@@ -215,6 +215,9 @@ func TestManagedBlockTakeOverRoundTripIsByteIdentical(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			if n := strings.Count(linked, "# flutree:managed-begin"); n != 1 {
+				t.Fatalf("a take-over merges into ONE managed block, found %d:\n%s", n, linked)
+			}
 			layout, err := layoutOverrides(linked, splitLines(linked))
 			if err != nil {
 				t.Fatalf("linked content is not valid YAML: %v\n%s", err, linked)

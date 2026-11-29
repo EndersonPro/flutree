@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -25,7 +26,8 @@ type LinkRemoteService struct {
 }
 
 // WithProfiles makes link-remote pick the team profile that matches the root
-// repository: its link_remote defaults (via_hub, on_unpushed, on_conflict) and
+// repository: its link_remote defaults (via_hub, on_unpushed, on_conflict,
+// package_overrides, root_only_graph) and
 // its hub package name apply to whatever the caller did not give explicitly.
 func (s *LinkRemoteService) WithProfiles(matcher ProfileMatcher) *LinkRemoteService {
 	s.profiles = matcher
@@ -56,6 +58,14 @@ func (s *LinkRemoteService) applyProfile(input *domain.LinkRemoteInput, rootRepo
 		if input.OnConflict == "" && lr.OnConflict != "" {
 			input.OnConflict = lr.OnConflict
 			defaults["on_conflict"] = lr.OnConflict
+		}
+		if input.PackageOverrides == "" && lr.PackageOverrides != "" {
+			input.PackageOverrides = lr.PackageOverrides
+			defaults["package_overrides"] = lr.PackageOverrides
+		}
+		if !input.RootOnlyGraphSet && !input.RootOnlyGraph && lr.RootOnlyGraph != nil {
+			input.RootOnlyGraph = *lr.RootOnlyGraph
+			defaults["root_only_graph"] = fmt.Sprint(*lr.RootOnlyGraph)
 		}
 	}
 	// The configured hub names the hub only when the hub is in use; it is
@@ -132,10 +142,16 @@ func (s *LinkRemoteService) loadMembers(name string, remote bool) (string, []lin
 }
 
 type linkPlan struct {
-	member    int
+	member int
+	// pkgName and pubspec identify the package that holds the block: the one at
+	// the repository root, or a nested one (sub is its folder).
+	pkgName   string
+	pubspec   string
+	sub       string
 	original  string
 	stripped  string
 	entries   []blockEntry
+	reasons   map[string]string
 	nodes     map[string]pkgNode
 	conflicts map[string]string
 	takeOver  map[string]bool
@@ -150,6 +166,7 @@ func (s *LinkRemoteService) Run(input domain.LinkRemoteInput) (domain.LinkRemote
 	}{
 		{input.OnConflict, "--on-conflict", []string{domain.ConflictTakeOver, domain.ConflictKeep, domain.ConflictAbort}},
 		{input.OnUnpushed, "--on-unpushed", []string{domain.UnpushedContinue, domain.UnpushedAbort}},
+		{input.PackageOverrides, "--package-overrides", []string{domain.PackageOverridesGraph, domain.PackageOverridesAll, domain.PackageOverridesNone}},
 	} {
 		if v.value != "" && !containsString(v.ok, v.value) {
 			return domain.LinkRemoteResult{}, domain.NewError(domain.CategoryInput, 2,
@@ -164,10 +181,23 @@ func (s *LinkRemoteService) Run(input domain.LinkRemoteInput) (domain.LinkRemote
 	if err != nil {
 		return domain.LinkRemoteResult{}, err
 	}
+	mode := input.PackageOverrides
+	if mode == "" {
+		mode = domain.PackageOverridesGraph
+	}
+	useHub := input.ViaHub || strings.TrimSpace(input.Hub) != ""
+	rootRule := domain.RootRuleAll
+	switch {
+	case useHub:
+		rootRule = domain.RootRuleHub
+	case input.RootOnlyGraph:
+		rootRule = domain.RootRuleGraph
+	}
 	result := domain.LinkRemoteResult{
 		Schema: domain.LinkRemoteSchema, Workspace: ws, DryRun: input.DryRun, Profile: profileName, ProfileDefaults: profileDefaults,
 		Repos: []domain.LinkRemoteRepo{}, Conflicts: []domain.LinkRemoteConflict{}, Branches: []domain.LinkRemoteBranch{},
 		Unpushed: []string{}, PushOrder: []domain.LinkRemotePushStep{}, TrackedLockfiles: []string{}, Overrides: []string{},
+		RootRule: rootRule, PackageOverrides: mode, RemoteChecked: !input.Offline, Cycles: [][]string{}, Delivery: []string{},
 	}
 	if len(members) < 2 {
 		result.Warnings = append(result.Warnings, "The workspace has no package repositories, so there is nothing to link.")
@@ -178,23 +208,34 @@ func (s *LinkRemoteService) Run(input domain.LinkRemoteInput) (domain.LinkRemote
 		return result, err
 	}
 	hub := -1
-	if input.ViaHub || strings.TrimSpace(input.Hub) != "" {
+	if useHub {
 		if hub, err = graph.hubMember(input.Hub); err != nil {
 			return result, err
 		}
 		result.Hub = members[hub].pkgName
 	}
 
-	plans, err := s.planLinks(ws, graph, hub)
+	plans, err := s.planLinks(ws, graph, hub, mode, rootRule)
 	if err != nil {
 		return result, err
+	}
+	if !plansHaveEntries(plans) {
+		return result, emptyPlanError(graph, mode, rootRule)
 	}
 	for _, p := range plans {
 		m := members[p.member]
 		for _, name := range sortedPlanConflicts(p.conflicts) {
 			result.Conflicts = append(result.Conflicts, domain.LinkRemoteConflict{
-				Repo: m.repoName, Package: name, Pubspec: m.pubspec, Existing: p.conflicts[name]})
+				Repo: m.repoName, Package: name, Pubspec: p.pubspec, Existing: p.conflicts[name]})
 		}
+	}
+
+	// Ask origin before anything is decided or written: a failed look-up stops
+	// here, and no policy (--on-unpushed continue included) hides it.
+	if input.Offline {
+		result.Warnings = append(result.Warnings, "Offline: origin was not checked (--offline), so branches that are not pushed yet cannot be reported. CI cannot resolve the link until every branch it points to is on origin.")
+	} else if err := s.checkBranches(&result, members, plans); err != nil {
+		return result, err
 	}
 	if len(result.Conflicts) > 0 && !input.DryRun {
 		policy, err := s.settleConflicts(input, result.Conflicts)
@@ -208,10 +249,6 @@ func (s *LinkRemoteService) Run(input domain.LinkRemoteInput) (domain.LinkRemote
 			applyConflictPolicy(p, policy)
 		}
 	}
-
-	if err := s.checkBranches(&result, members, plans); err != nil {
-		return result, err
-	}
 	if len(result.Unpushed) > 0 && !input.DryRun {
 		if err := s.settleUnpushed(input, result.Unpushed); err != nil {
 			return result, err
@@ -220,27 +257,34 @@ func (s *LinkRemoteService) Run(input domain.LinkRemoteInput) (domain.LinkRemote
 
 	deps := map[int]map[int]bool{}
 	include := map[int]bool{0: true}
-	contents := map[int]string{}
+	contents := map[*linkPlan]string{}
+	planNodes := map[int]map[string]pkgNode{}
 	for _, p := range plans {
 		m := members[p.member]
-		repo := domain.LinkRemoteRepo{Repo: m.repoName, Role: m.role, Package: m.pkgName, Pubspec: m.pubspec,
+		repo := domain.LinkRemoteRepo{Repo: m.repoName, Role: m.role, Package: p.pkgName, Pubspec: p.pubspec,
 			Branch: m.branch, Base: m.base, Status: "planned", Entries: []domain.LinkRemoteEntry{}, Kept: p.kept}
 		if len(p.entries) > 0 {
 			include[p.member] = true
-			deps[p.member] = map[int]bool{}
+			if deps[p.member] == nil {
+				deps[p.member] = map[int]bool{}
+			}
+			if planNodes[p.member] == nil {
+				planNodes[p.member] = map[string]pkgNode{}
+			}
 		}
 		for _, e := range p.entries {
 			node := p.nodes[e.Package]
 			include[node.member], deps[p.member][node.member] = true, true
+			planNodes[p.member][node.name] = node
 			repo.Entries = append(repo.Entries, domain.LinkRemoteEntry{Package: e.Package, URL: e.URL, Ref: e.Ref,
-				Path: e.Path, Repo: members[node.member].repoName, TookOver: p.takeOver[e.Package]})
+				Path: e.Path, Repo: members[node.member].repoName, TookOver: p.takeOver[e.Package], Reason: p.reasons[e.Package]})
 		}
 		if len(p.entries) > 0 {
 			next, err := applyManagedBlock(p.stripped, ws, m.base, p.entries, p.takeOver)
 			if err != nil {
 				return result, fmt.Errorf("%s: %w", m.repoName, err)
 			}
-			contents[p.member] = next
+			contents[p] = next
 			if !input.DryRun {
 				repo.Status = "linked"
 				if next == p.original {
@@ -252,7 +296,7 @@ func (s *LinkRemoteService) Run(input domain.LinkRemoteInput) (domain.LinkRemote
 			// Nothing to link here any more, but an earlier block of this
 			// workspace must still go (for example keep after a take-over gives
 			// the manual entries back).
-			contents[p.member] = p.stripped
+			contents[p] = p.stripped
 			if !input.DryRun {
 				repo.Status = "unlinked"
 			}
@@ -263,12 +307,20 @@ func (s *LinkRemoteService) Run(input domain.LinkRemoteInput) (domain.LinkRemote
 		m := members[i]
 		result.PushOrder = append(result.PushOrder, domain.LinkRemotePushStep{Order: n + 1, Repo: m.repoName, Role: m.role, Branch: m.branch, Path: m.path})
 	}
+	for _, cycle := range dependencyCycles(members, deps) {
+		result.Cycles = append(result.Cycles, cycle)
+		result.Warnings = append(result.Warnings, "Cycle: "+strings.Join(cycle, " and ")+" override each other, so all of them must be pushed before either CI can pass.")
+	}
+	result.Delivery = deliveryNotes(ws, result.Cycles)
+	trackedSeen := map[string]bool{}
 	for _, p := range plans {
 		if len(p.entries) == 0 {
 			continue
 		}
 		m := members[p.member]
-		if tracked, err := s.git.TracksFile(m.path, "pubspec.lock"); err == nil && tracked {
+		lock := path.Join(p.sub, "pubspec.lock")
+		if tracked, err := s.git.TracksFile(m.path, lock); err == nil && tracked && !trackedSeen[m.repoName] {
+			trackedSeen[m.repoName] = true
 			result.TrackedLockfiles = append(result.TrackedLockfiles, m.repoName)
 			result.Warnings = append(result.Warnings, m.repoName+" tracks pubspec.lock: it must be refreshed against the remote refs. Run pub get in a clean checkout of the pushed branch (without pubspec_overrides.yaml) and commit it; flutree verify-remote "+ws+" only checks the root and never changes pubspec.lock. flutree never commits.")
 		}
@@ -281,17 +333,27 @@ func (s *LinkRemoteService) Run(input domain.LinkRemoteInput) (domain.LinkRemote
 	}
 
 	for _, p := range plans {
-		next, ok := contents[p.member]
+		next, ok := contents[p]
 		if !ok || next == p.original {
 			continue
 		}
-		if err := writeKeepingMode(members[p.member].pubspec, next); err != nil {
+		if err := writeKeepingMode(p.pubspec, next); err != nil {
 			return result, fmt.Errorf("%s: %w", members[p.member].repoName, err)
 		}
 	}
 	extras := map[int]overrideSet{}
 	for i := range members {
-		extras[i] = swapOverrides(members[i], graph, graph.closure(i, -1))
+		nodes := graph.closure(i, -1)
+		have := map[string]bool{}
+		for _, n := range nodes {
+			have[n.name] = true
+		}
+		for _, name := range sortedNodeNames(planNodes[i]) {
+			if !have[name] {
+				nodes = append(nodes, planNodes[i][name])
+			}
+		}
+		extras[i] = swapOverrides(members[i], graph, nodes)
 	}
 	if result.Overrides, err = s.regenerate(members, extras, nil); err != nil {
 		return result, err
@@ -300,12 +362,169 @@ func (s *LinkRemoteService) Run(input domain.LinkRemoteInput) (domain.LinkRemote
 	return result, nil
 }
 
-// planLinks computes, for every repository, the entries to write and the manual
-// overrides they collide with. Nothing is written.
-func (s *LinkRemoteService) planLinks(ws string, graph *linkGraph, hub int) ([]*linkPlan, error) {
-	var plans []*linkPlan
+func plansHaveEntries(plans []*linkPlan) bool {
+	for _, p := range plans {
+		if len(p.entries) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func sortedNodeNames(nodes map[string]pkgNode) []string {
+	names := make([]string, 0, len(nodes))
+	for name := range nodes {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
+}
+
+// emptyPlanError explains a plan that links nothing although the workspace has
+// packages: silence would look like success.
+func emptyPlanError(graph *linkGraph, mode, rootRule string) error {
+	var unlinked []string
+	for name, node := range graph.nodes {
+		if node.member != 0 {
+			unlinked = append(unlinked, name)
+		}
+	}
+	sort.Strings(unlinked)
+	var through []string
+	for _, d := range declaredDeps(graph.members[0].pubspec, true) {
+		if _, ok := graph.nodes[d.name]; ok {
+			continue
+		}
+		if _, _, git := gitSpec(d.spec); git {
+			through = append(through, d.name)
+		} else if _, isPath := pathSpec(d.spec); isPath {
+			through = append(through, d.name)
+		}
+	}
+	message := "Nothing would be linked: the root does not declare " + strings.Join(unlinked, ", ")
+	if len(through) > 0 {
+		message += "; it is probably reached through " + strings.Join(through, ", ")
+	}
+	var disabled []string
+	if rootRule != domain.RootRuleAll {
+		disabled = append(disabled, "the root rule was disabled ("+map[string]string{domain.RootRuleGraph: "--root-only-graph", domain.RootRuleHub: "--via-hub"}[rootRule]+")")
+	}
+	if mode == domain.PackageOverridesNone {
+		disabled = append(disabled, "packages are not linked (--package-overrides none)")
+	}
+	if len(disabled) > 0 {
+		message += "; " + strings.Join(disabled, " and ")
+	}
+	message += ". Nothing was changed."
+	return domain.NewError(domain.CategoryPrecondition, 3, message,
+		"Run without --root-only-graph so the root overrides every workspace package, or use --package-overrides graph|all so the packages are linked.", nil)
+}
+
+// dependencyCycles returns the groups of repositories that depend on each other
+// through link-remote overrides, as sorted repository names.
+func dependencyCycles(members []linkMember, deps map[int]map[int]bool) [][]string {
+	index := map[int]int{}
+	low := map[int]int{}
+	onStack := map[int]bool{}
+	var stack []int
+	next := 0
+	var groups [][]string
+	var visit func(v int)
+	visit = func(v int) {
+		index[v], low[v] = next, next
+		next++
+		stack = append(stack, v)
+		onStack[v] = true
+		var targets []int
+		for w := range deps[v] {
+			targets = append(targets, w)
+		}
+		sort.Ints(targets)
+		for _, w := range targets {
+			if _, seen := index[w]; !seen {
+				visit(w)
+				if low[w] < low[v] {
+					low[v] = low[w]
+				}
+			} else if onStack[w] && index[w] < low[v] {
+				low[v] = index[w]
+			}
+		}
+		if low[v] != index[v] {
+			return
+		}
+		var group []string
+		for {
+			w := stack[len(stack)-1]
+			stack = stack[:len(stack)-1]
+			onStack[w] = false
+			group = append(group, members[w].repoName)
+			if w == v {
+				break
+			}
+		}
+		if len(group) > 1 {
+			sort.Strings(group)
+			groups = append(groups, group)
+		}
+	}
+	var starts []int
+	for v := range deps {
+		starts = append(starts, v)
+	}
+	sort.Ints(starts)
+	for _, v := range starts {
+		if _, seen := index[v]; !seen {
+			visit(v)
+		}
+	}
+	sort.Slice(groups, func(i, j int) bool { return strings.Join(groups[i], ",") < strings.Join(groups[j], ",") })
+	return groups
+}
+
+// deliveryNotes says what a plan means for package CI and for merging.
+func deliveryNotes(ws string, cycles [][]string) []string {
+	notes := []string{
+		"A package's CI only passes once the sibling branches it points to are pushed: push in the order shown (leaf packages first, the root last).",
+	}
+	for _, cycle := range cycles {
+		notes = append(notes, "Cycle: "+strings.Join(cycle, " and ")+" point at each other's branch, so push all of them before expecting any of their CI to pass.")
+	}
+	return append(notes,
+		"Every repository that got a managed block, packages included and not only the root, must run 'flutree unlink-remote "+ws+"' before merging into its base branch.",
+		"To keep a package pinned to its released tag instead of removing the override, run 'flutree unlink-remote "+ws+" --pin <package>=<tag>' (--pin) before merging.",
+		"Add 'flutree check-unlinked' to the CI of every repository, packages included, so a managed block cannot be merged by mistake.",
+	)
+}
+
+// planLinks computes, for every pubspec.yaml that may get a block (the
+// repositories' own and the nested packages found in them), the entries to write
+// and the manual overrides they collide with. Nothing is written.
+func (s *LinkRemoteService) planLinks(ws string, graph *linkGraph, hub int, mode, rootRule string) ([]*linkPlan, error) {
+	resolver := &siblingResolver{graph: graph, hub: hub, registry: s.registry, git: s.git, cache: pubCacheDir()}
+	var requests []siblingRequest
 	for i, m := range graph.members {
-		raw, err := os.ReadFile(m.pubspec)
+		requests = append(requests, siblingRequest{member: i, name: m.pkgName, pubspec: m.pubspec})
+	}
+	var nested []pkgNode
+	for _, node := range graph.nodes {
+		if node.sub != "" {
+			nested = append(nested, node)
+		}
+	}
+	sort.Slice(nested, func(i, j int) bool { return nested[i].name < nested[j].name })
+	for _, node := range nested {
+		file := graph.nodeFile(node)
+		if _, err := os.Stat(file); err != nil {
+			continue
+		}
+		requests = append(requests, siblingRequest{member: node.member, sub: node.sub, name: node.name, pubspec: file})
+	}
+
+	var plans []*linkPlan
+	for _, req := range requests {
+		m := graph.members[req.member]
+		raw, err := os.ReadFile(req.pubspec)
 		if err != nil {
 			return nil, err
 		}
@@ -318,11 +537,24 @@ func (s *LinkRemoteService) planLinks(ws string, graph *linkGraph, hub int) ([]*
 				"The pubspec.yaml of '"+m.repoName+"' is already linked by workspace '"+removal.Foreign[0]+"'.",
 				"Run 'flutree unlink-remote "+removal.Foreign[0]+"' first: a pubspec can hold one managed block.", nil)
 		}
-		plan := &linkPlan{member: i, original: string(raw), stripped: stripped, nodes: map[string]pkgNode{}, takeOver: map[string]bool{}}
-		for _, node := range graph.closure(i, hub) {
-			owner := graph.members[node.member]
-			plan.entries = append(plan.entries, blockEntry{Package: node.name, URL: owner.url, Ref: owner.branch, Path: node.sub})
-			plan.nodes[node.name] = node
+		plan := &linkPlan{member: req.member, pkgName: req.name, pubspec: req.pubspec, sub: req.sub, original: string(raw), stripped: stripped,
+			nodes: map[string]pkgNode{}, reasons: map[string]string{}, takeOver: map[string]bool{}}
+		var siblings []sibling
+		if req.member == 0 && req.sub == "" {
+			switch rootRule {
+			case domain.RootRuleAll:
+				siblings = resolver.allSiblings(req)
+			default:
+				siblings = resolver.declaredSiblings(req)
+			}
+		} else if siblings, err = resolver.siblingsOf(req, mode); err != nil {
+			return nil, err
+		}
+		for _, sib := range siblings {
+			owner := graph.members[sib.node.member]
+			plan.entries = append(plan.entries, blockEntry{Package: sib.node.name, URL: owner.url, Ref: owner.branch, Path: sib.node.sub})
+			plan.nodes[sib.node.name] = sib.node
+			plan.reasons[sib.node.name] = sib.reason
 		}
 		if plan.conflicts, err = manualConflicts(stripped, plan.entries); err != nil {
 			return nil, fmt.Errorf("%s: %w", m.repoName, err)
@@ -411,7 +643,7 @@ func (s *LinkRemoteService) checkBranches(result *domain.LinkRemoteResult, membe
 		m := members[i]
 		onOrigin, err := s.git.RemoteHeadExists(m.path, m.branch)
 		if err != nil {
-			return err
+			return originCheckError(m.repoName, err)
 		}
 		result.Branches = append(result.Branches, domain.LinkRemoteBranch{Repo: m.repoName, Branch: m.branch, URL: m.url, OnOrigin: onOrigin})
 		if !onOrigin {
@@ -564,6 +796,7 @@ func (s *LinkRemoteService) Unlink(input domain.UnlinkRemoteInput) (domain.Unlin
 
 	type change struct {
 		member  int
+		pubspec string
 		content string
 		file    domain.UnlinkRemoteFile
 	}
@@ -571,30 +804,32 @@ func (s *LinkRemoteService) Unlink(input domain.UnlinkRemoteInput) (domain.Unlin
 	pinned := map[string]bool{}
 	removed := map[int][]string{}
 	for i, m := range members {
-		raw, err := os.ReadFile(m.pubspec)
-		if err != nil {
-			return result, err
-		}
-		next, removal, err := stripManagedBlock(string(raw), ws, input.Pin)
-		if err != nil {
-			return result, fmt.Errorf("%s: %w", m.repoName, err)
-		}
-		for _, other := range removal.Foreign {
-			result.Warnings = append(result.Warnings, m.repoName+" also holds a block of workspace '"+other+"', which was left alone.")
-		}
-		file := domain.UnlinkRemoteFile{Repo: m.repoName, Pubspec: m.pubspec, Status: "unchanged",
-			Pinned: removal.Pinned, Restored: removal.Restored}
-		if removal.Removed {
-			file.Status = "unlinked"
-			for name := range removal.Entries {
-				removed[i] = append(removed[i], name)
+		for _, pubspec := range workspacePubspecs(m) {
+			raw, err := os.ReadFile(pubspec)
+			if err != nil {
+				return result, err
 			}
-			for _, name := range removal.Pinned {
-				pinned[name] = true
+			next, removal, err := stripManagedBlock(string(raw), ws, input.Pin)
+			if err != nil {
+				return result, fmt.Errorf("%s: %w", m.repoName, err)
 			}
-			changes = append(changes, change{member: i, content: next, file: file})
+			for _, other := range removal.Foreign {
+				result.Warnings = append(result.Warnings, m.repoName+" also holds a block of workspace '"+other+"', which was left alone.")
+			}
+			file := domain.UnlinkRemoteFile{Repo: m.repoName, Pubspec: pubspec, Status: "unchanged",
+				Pinned: removal.Pinned, Restored: removal.Restored}
+			if removal.Removed {
+				file.Status = "unlinked"
+				for name := range removal.Entries {
+					removed[i] = append(removed[i], name)
+				}
+				for _, name := range removal.Pinned {
+					pinned[name] = true
+				}
+				changes = append(changes, change{member: i, pubspec: pubspec, content: next, file: file})
+			}
+			result.Files = append(result.Files, file)
 		}
-		result.Files = append(result.Files, file)
 	}
 	for _, name := range sortedPinNames(input.Pin) {
 		if !pinned[name] {
@@ -604,7 +839,7 @@ func (s *LinkRemoteService) Unlink(input domain.UnlinkRemoteInput) (domain.Unlin
 		}
 	}
 	for _, c := range changes {
-		if err := writeKeepingMode(members[c.member].pubspec, c.content); err != nil {
+		if err := writeKeepingMode(c.pubspec, c.content); err != nil {
 			return result, fmt.Errorf("%s: %w", members[c.member].repoName, err)
 		}
 		for i := range result.Files {
@@ -712,23 +947,62 @@ func (s *LinkRemoteService) CheckUnlinked(path string) (domain.CheckUnlinkedResu
 }
 
 // linkedPubspecs lists, among the given worktree folders, the pubspec.yaml files
-// that hold a managed block of the workspace (any workspace when ws is empty).
+// (the repository's own and those of nested packages) that hold a managed block
+// of the workspace (any workspace when ws is empty).
 func linkedPubspecs(ws string, worktrees ...string) []string {
 	files := []string{}
 	for _, dir := range worktrees {
-		file := filepath.Join(dir, "pubspec.yaml")
-		content, err := os.ReadFile(file)
-		if err != nil {
-			continue
-		}
-		for _, found := range findLinkedWorkspaces(string(content)) {
-			if ws == "" || found.Workspace == ws {
-				files = append(files, file)
-				break
+		for _, file := range append([]string{filepath.Join(dir, "pubspec.yaml")}, nestedLinkedPubspecs(dir)...) {
+			content, err := os.ReadFile(file)
+			if err != nil {
+				continue
+			}
+			for _, found := range findLinkedWorkspaces(string(content)) {
+				if ws == "" || found.Workspace == ws {
+					files = append(files, file)
+					break
+				}
 			}
 		}
 	}
 	return files
+}
+
+// workspacePubspecs lists the pubspec.yaml files unlink-remote looks at in a
+// repository: its own, then the nested packages' that hold a managed block.
+func workspacePubspecs(m linkMember) []string {
+	return append([]string{m.pubspec}, nestedLinkedPubspecs(m.path)...)
+}
+
+// buildOnlyDirs are never searched for nested pubspec.yaml files with a block:
+// platform folders and generated or third-party trees.
+var buildOnlyDirs = map[string]bool{"ios": true, "android": true, "macos": true, "windows": true, "linux": true, "web": true, "Pods": true}
+
+// nestedLinkedPubspecs finds, below dir (not following symlinks), the
+// pubspec.yaml files other than dir's own that hold a flutree managed block.
+func nestedLinkedPubspecs(dir string) []string {
+	var found []string
+	root := filepath.Join(dir, "pubspec.yaml")
+	_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if d.IsDir() {
+			if p != dir && (skippedDirs[d.Name()] || buildOnlyDirs[d.Name()] || strings.HasPrefix(d.Name(), ".")) {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if d.Name() != "pubspec.yaml" || p == root || d.Type()&fs.ModeSymlink != 0 {
+			return nil
+		}
+		if content, readErr := os.ReadFile(p); readErr == nil && len(findLinkedWorkspaces(string(content))) > 0 {
+			found = append(found, p)
+		}
+		return nil
+	})
+	sort.Strings(found)
+	return found
 }
 
 func sortedPlanConflicts(m map[string]string) []string {

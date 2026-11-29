@@ -31,7 +31,7 @@ Personal settings still win over the profile: `flutree config set --project <roo
 
 ## 2. Keep temporary links out of protected branches
 
-`flutree link-remote` writes temporary git overrides into `pubspec.yaml` so CI can build a ticket that spans several repositories. Those blocks must not reach `main` or `develop`. `flutree check-unlinked` exits non-zero when any `pubspec.yaml` still holds one.
+`flutree link-remote` writes temporary git overrides into `pubspec.yaml` so CI can build a ticket that spans several repositories. Those blocks must not reach `main` or `develop`. `flutree check-unlinked` exits non-zero when any `pubspec.yaml` still holds one. The root gets a block, and so does every package repository that needs sibling branches for its own CI (and a package nested inside a repository gets its own), so put `check-unlinked` in the CI of every repository, packages included, and have each of them run `flutree unlink-remote` (or `--pin <package>=<tag>`) before merging into its base. A package's CI only passes once the sibling branches it points to are pushed; `link-remote` prints the push order (leaf packages first) and reports cycles. The team profile can fix `link_remote.package_overrides` (`graph`, `all` or `none`) and `link_remote.root_only_graph` for everyone.
 
 Run it from the CI templates the team already shares, on pull requests that target a protected branch, or from a user-level global git hook on each developer's machine. Both snippets are in [docs/usage.md](usage.md#check-unlinked). Neither adds a file to the product repositories.
 

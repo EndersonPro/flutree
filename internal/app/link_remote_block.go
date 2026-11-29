@@ -3,6 +3,7 @@ package app
 import (
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/EndersonPro/flutree/internal/domain"
@@ -15,7 +16,8 @@ import (
 //
 //	# flutree:managed-begin <workspace>
 //	# Temporary: remove before merging into <base>
-//	[# flutree:was <a manual entry line link-remote took over>]
+//	[# flutree:was-at <line> [noeol]]        (one per manual entry link-remote took over,
+//	[# flutree:was <line of that entry>]      followed by the lines of the entry)
 //	[dependency_overrides:]                  (only when the block created the section)
 //	  <package>:
 //	    git:
@@ -27,6 +29,22 @@ import (
 // Removing exactly those lines gives the original file back. When the block was
 // appended to a file with no final newline, the end marker has no newline either,
 // and removing the block also removes the newline the block added.
+
+// wasGroup is a manual entry that link-remote took over: its lines are kept in
+// the managed block as "# flutree:was" comments so unlink gives them back. at is
+// the 0-based line the entry had in the file before link-remote (the entry is
+// put back exactly there); positioned is false for the older format, where the
+// lines come back at the block's own position. noEOL says the entry was the last
+// line of a file without a final newline.
+type wasGroup struct {
+	at         int
+	positioned bool
+	noEOL      bool
+	raws       []string
+}
+
+// wasAtPrefix starts a positioned group inside a block.
+const wasAtPrefix = "# flutree:was-at "
 
 // blockEntry is one git override the managed block carries.
 type blockEntry struct {
@@ -231,7 +249,7 @@ func entryLines(e blockEntry, indent int, eol string) []string {
 // blockLines renders the whole managed block. indent is the column of the
 // markers and entries; createSection adds the dependency_overrides key (and
 // puts the markers at column 0 and the entries at 2).
-func blockLines(workspace, base string, entries []blockEntry, was []string, indent int, createSection bool, eol string) []string {
+func blockLines(workspace, base string, entries []blockEntry, was []wasGroup, indent int, createSection bool, eol string) []string {
 	if createSection {
 		indent = 0
 	}
@@ -241,8 +259,17 @@ func blockLines(workspace, base string, entries []blockEntry, was []string, inde
 		note = "Temporary: remove before merging into the base branch"
 	}
 	lines := []string{pad + domain.ManagedBlockBegin + " " + workspace + eol, pad + "# " + note + eol}
-	for _, raw := range was {
-		lines = append(lines, pad+domain.ManagedBlockWas+raw+eol)
+	for _, group := range was {
+		if group.positioned {
+			header := fmt.Sprintf("%s%s%d", pad, wasAtPrefix, group.at)
+			if group.noEOL {
+				header += " noeol"
+			}
+			lines = append(lines, header+eol)
+		}
+		for _, raw := range group.raws {
+			lines = append(lines, pad+domain.ManagedBlockWas+raw+eol)
+		}
 	}
 	entryIndent := indent
 	if createSection {
@@ -313,25 +340,22 @@ func applyManagedBlock(content, workspace, base string, entries []blockEntry, ta
 		return "", err
 	}
 
-	// A taken-over entry is wrapped in place in a block of its own that holds
-	// only "# flutree:was" lines, so unlink gives it back exactly where it was,
-	// with its comments and neighbours untouched. Last to first keeps the line
-	// numbers of earlier entries valid.
+	// A taken-over entry leaves its place and moves into the one managed block as
+	// "# flutree:was" lines, tagged with the line it had so unlink gives it back
+	// exactly there, with its comments and neighbours untouched. Last to first
+	// keeps the line numbers of earlier entries valid.
+	var groups []wasGroup
 	for i := len(layout.entries) - 1; i >= 0; i-- {
 		loc := layout.entries[i]
 		if !takeOver[loc.name] {
 			continue
 		}
-		var raws []string
+		group := wasGroup{at: loc.first, positioned: true, noEOL: lineEOL(lines[loc.last]) == ""}
 		for _, line := range lines[loc.first : loc.last+1] {
-			raws = append(raws, lineBody(line))
+			group.raws = append(group.raws, lineBody(line))
 		}
-		wrapped := blockLines(workspace, base, nil, raws, loc.keyCol, false, eol)
-		if lineEOL(lines[loc.last]) == "" {
-			wrapped[len(wrapped)-1] = strings.TrimRight(wrapped[len(wrapped)-1], "\r\n")
-		}
-		rest := append([]string{}, lines[loc.last+1:]...)
-		lines = append(append(lines[:loc.first:loc.first], wrapped...), rest...)
+		groups = append([]wasGroup{group}, groups...)
+		lines = append(append([]string{}, lines[:loc.first]...), lines[loc.last+1:]...)
 	}
 
 	if layout.keyLine < 0 {
@@ -341,7 +365,7 @@ func applyManagedBlock(content, workspace, base string, entries []blockEntry, ta
 	if len(layout.entries) > 0 {
 		indent = layout.entries[0].keyCol
 	}
-	block := blockLines(workspace, base, entries, nil, indent, false, eol)
+	block := blockLines(workspace, base, entries, groups, indent, false, eol)
 	at := layout.keyLine + 1
 	if lineEOL(lines[layout.keyLine]) == "" {
 		// The key is the last line and has no newline: the block supplies one.
@@ -356,7 +380,7 @@ func applyManagedBlock(content, workspace, base string, entries []blockEntry, ta
 
 // appendBlock adds a block that creates dependency_overrides at the end of the
 // file. A file with no final newline gets one, and the end marker then has none.
-func appendBlock(lines []string, workspace, base string, entries []blockEntry, was []string, eol string) string {
+func appendBlock(lines []string, workspace, base string, entries []blockEntry, was []wasGroup, eol string) string {
 	block := blockLines(workspace, base, entries, was, 0, true, eol)
 	prefix := strings.Join(lines, "")
 	if prefix != "" && !strings.HasSuffix(prefix, "\n") {
@@ -413,16 +437,29 @@ func stripManagedBlock(content, workspace string, pin map[string]string) (string
 	for i := len(mine) - 1; i >= 0; i-- {
 		b := mine[i]
 		createdSection := false
-		var wasLines []string
+		var groups []*wasGroup
 		indent := 2
 		first := true
 		for n := b.begin; n <= b.end; n++ {
-			text := strings.TrimSpace(lineBody(lines[n]))
+			body := lineBody(lines[n])
+			text := strings.TrimSpace(body)
 			if text == "dependency_overrides:" {
 				createdSection = true
 			}
-			if idx := strings.Index(lineBody(lines[n]), domain.ManagedBlockWas); idx >= 0 {
-				wasLines = append(wasLines, lineBody(lines[n])[idx+len(domain.ManagedBlockWas):])
+			if strings.HasPrefix(text, wasAtPrefix) {
+				fields := strings.Fields(strings.TrimPrefix(text, wasAtPrefix))
+				group := &wasGroup{positioned: true}
+				if len(fields) > 0 {
+					group.at, _ = strconv.Atoi(fields[0])
+				}
+				group.noEOL = len(fields) > 1 && fields[1] == "noeol"
+				groups = append(groups, group)
+			} else if idx := strings.Index(body, domain.ManagedBlockWas); idx >= 0 {
+				if len(groups) == 0 {
+					groups = append(groups, &wasGroup{})
+				}
+				last := groups[len(groups)-1]
+				last.raws = append(last.raws, body[idx+len(domain.ManagedBlockWas):])
 			}
 		}
 		for _, loc := range layout.entries {
@@ -435,12 +472,23 @@ func stripManagedBlock(content, workspace string, pin map[string]string) (string
 			res.Entries[loc.name] = decodeBlockEntry(loc.name, loc.node)
 		}
 
+		// A group without a position (older blocks) comes back where the block
+		// was; a positioned one goes back to the line it had before link-remote.
 		var replacement []string
-		restored, restoredNames := filterWasLines(wasLines, pin)
-		for _, raw := range restored {
-			replacement = append(replacement, raw+eol)
+		var positioned []wasGroup
+		for _, group := range groups {
+			restored, restoredNames := filterWasLines(group.raws, pin)
+			res.Restored = append(res.Restored, restoredNames...)
+			if !group.positioned {
+				for _, raw := range restored {
+					replacement = append(replacement, raw+eol)
+				}
+				continue
+			}
+			if len(restored) > 0 {
+				positioned = append(positioned, wasGroup{at: group.at, noEOL: group.noEOL, raws: restored})
+			}
 		}
-		res.Restored = append(res.Restored, restoredNames...)
 
 		var pinLines []string
 		for _, name := range sortedPinNames(pin) {
@@ -469,6 +517,21 @@ func stripManagedBlock(content, workspace string, pin map[string]string) (string
 		}
 		next = append(next, replacement...)
 		next = append(next, lines[b.end+1:]...)
+		sort.SliceStable(positioned, func(a, b int) bool { return positioned[a].at < positioned[b].at })
+		for _, group := range positioned {
+			var back []string
+			for _, raw := range group.raws {
+				back = append(back, raw+eol)
+			}
+			if group.noEOL {
+				back[len(back)-1] = strings.TrimRight(back[len(back)-1], "\r\n")
+			}
+			at := group.at
+			if at > len(next) {
+				at = len(next)
+			}
+			next = append(next[:at:at], append(back, next[at:]...)...)
+		}
 		lines = next
 		res.Removed = true
 	}
