@@ -56,6 +56,7 @@ func newRootCmd(state *cliState) *cobra.Command {
 	root.AddCommand(
 		newCreateCmd(),
 		newAddRepoCmd(),
+		newRemoveRepoCmd(),
 		newConfigCmd(),
 		newProfileCmd(),
 		newListCmd(),
@@ -68,6 +69,8 @@ func newRootCmd(state *cliState) *cobra.Command {
 		newLinkRemoteCmd(),
 		newUnlinkRemoteCmd(),
 		newCheckUnlinkedCmd(),
+		newSyncCmd(),
+		newPushCmd(),
 		newCleanCmd(),
 		newUpdateCmd(),
 		newMCPCmd(),

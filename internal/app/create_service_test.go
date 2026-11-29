@@ -1086,3 +1086,278 @@ func (f *fakeCreateGit) RevParseGitDir(string) error { return nil }
 
 func (f *fakeCreateGit) DeleteMergedBranch(string, string) error { return nil }
 func (f *fakeCreateGit) DirtyFileCount(string) (int, error)      { return 0, nil }
+
+// --- packages that live in subfolders of a repository without a root pubspec ----
+
+// subpathRepos is a scope with an ordinary root, an ordinary package repository
+// and a hub whose pubspec.yaml files live in pkg_a/ and pkg_b/.
+func subpathRepos(t *testing.T) (root string, repos []domain.DiscoveredFlutterRepo) {
+	t.Helper()
+	setTestHome(t, t.TempDir())
+	root = t.TempDir()
+	write := func(rel, content string) {
+		path := filepath.Join(root, rel)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("root-app/pubspec.yaml", "name: root_app\n")
+	write("solo/pubspec.yaml", "name: solo_pkg\n")
+	write("hub/pkg_a/pubspec.yaml", "name: pkg_a\ndependencies:\n  pkg_b:\n    path: ../pkg_b\n")
+	write("hub/pkg_b/pubspec.yaml", "name: pkg_b\n")
+	hub := filepath.Join(root, "hub")
+	return root, []domain.DiscoveredFlutterRepo{
+		{Name: "hub", RepoRoot: hub, PackageName: "pkg_a", Subpath: "pkg_a"},
+		{Name: "hub", RepoRoot: hub, PackageName: "pkg_b", Subpath: "pkg_b"},
+		{Name: "root-app", RepoRoot: filepath.Join(root, "root-app"), PackageName: "root_app"},
+		{Name: "solo", RepoRoot: filepath.Join(root, "solo"), PackageName: "solo_pkg"},
+	}
+}
+
+func TestSplitRepoSelector(t *testing.T) {
+	cases := []struct{ in, repo, sub string }{
+		{"hub", "hub", ""},
+		{"hub:pkg_a", "hub", "pkg_a"},
+		{" hub:libs/pkg_a ", "hub", "libs/pkg_a"},
+		{"/abs/hub:pkg_a", "/abs/hub", "pkg_a"},
+		{`C:\code\hub`, `C:\code\hub`, ""},
+		{`C:\code\hub:pkg_a`, `C:\code\hub`, "pkg_a"},
+		{"hub:", "hub:", ""},
+		{"hub:/etc", "hub:/etc", ""},
+	}
+	for _, c := range cases {
+		if repo, sub := domain.SplitRepoSelector(c.in); repo != c.repo || sub != c.sub {
+			t.Errorf("SplitRepoSelector(%q) = (%q, %q), want (%q, %q)", c.in, repo, sub, c.repo, c.sub)
+		}
+	}
+	for _, bad := range []string{".", "..", "../x", "a/../../x", "/abs"} {
+		if _, ok := domain.CleanSubpath(bad); ok {
+			t.Errorf("CleanSubpath(%q) must be rejected", bad)
+		}
+	}
+	if got, ok := domain.CleanSubpath("libs//pkg_a/"); !ok || got != "libs/pkg_a" {
+		t.Errorf("CleanSubpath = %q, %v", got, ok)
+	}
+}
+
+func TestFindRepoBySelectorNeverGuessesAPackageOfARepositoryWithoutARootPubspec(t *testing.T) {
+	root, repos := subpathRepos(t)
+	hub := filepath.Join(root, "hub")
+	for _, sel := range []string{"hub", hub} {
+		if got, ok := findRepoBySelector(repos, sel); ok {
+			t.Fatalf("the bare repository %q must not pick a package: %+v", sel, got)
+		}
+	}
+	for _, sel := range []string{"hub:pkg_a", hub + ":pkg_a", "pkg_a"} {
+		if got, ok := findRepoBySelector(repos, sel); !ok || got.Subpath != "pkg_a" {
+			t.Fatalf("selector %q must pick pkg_a: %+v, %v", sel, got, ok)
+		}
+	}
+	for _, sel := range []string{"hub:pkg_c", "hub:..", "hub:."} {
+		if _, ok := findRepoBySelector(repos, sel); ok {
+			t.Fatalf("selector %q matches nothing", sel)
+		}
+	}
+	// An ordinary repository is selected exactly as before.
+	if got, ok := findRepoBySelector(repos, "solo"); !ok || got.PackageName != "solo_pkg" || got.Subpath != "" {
+		t.Fatalf("solo = %+v, %v", got, ok)
+	}
+}
+
+func TestBuildDryPlanGroupsThePackagesOfOneRepositoryIntoOneWorktree(t *testing.T) {
+	root, repos := subpathRepos(t)
+	svc := NewCreateService(&fakeCreateGit{repos: repos}, &fakeRegistry{}, &fakeCreatePrompt{})
+	plan, err := svc.BuildDryPlan(domain.CreateInput{
+		Name: "ticket", BaseBranch: "main", ExecutionScope: root, RootSelector: "root-app",
+		PackageSelectors:  []string{"hub:pkg_b", "hub:pkg_a", "solo"},
+		PackageBaseBranch: map[string]string{"hub": "develop", "solo:.": "x"}, NonInteractive: true, GenerateWorkspace: true,
+	})
+	if err != nil {
+		t.Fatalf("unexpected err: %v", err)
+	}
+	if len(plan.Packages) != 2 {
+		t.Fatalf("two members of hub plus solo are two worktrees: %+v", plan.Packages)
+	}
+	hub := plan.Packages[0]
+	if hub.Repo.Name != "hub" || hub.BaseBranch != "develop" || hub.Path != filepath.Join(plan.ContainerPath, "packages", "hub") {
+		t.Fatalf("hub plan = %+v", hub)
+	}
+	if got := hub.Repo.Members; len(got) != 2 || got[0] != (domain.RepoPackage{Name: "pkg_a", Subpath: "pkg_a"}) || got[1].Subpath != "pkg_b" {
+		t.Fatalf("members must be sorted by subpath: %+v", got)
+	}
+	if !strings.Contains(plan.OverrideContent, "pkg_a:\n    path: ../../packages/hub/pkg_a") ||
+		!strings.Contains(plan.OverrideContent, "pkg_b:\n    path: ../../packages/hub/pkg_b") {
+		t.Fatalf("each member is overridden with the path of its own subfolder:\n%s", plan.OverrideContent)
+	}
+	if len(plan.WorkspaceFolders) != 3 {
+		t.Fatalf("the workspace file opens the repository once: %v", plan.WorkspaceFolders)
+	}
+	// Each member has its own override file, next to its own pubspec.yaml.
+	if len(plan.PackageOverrides) != 1 || plan.PackageOverrides[0].Repo != "hub:pkg_a" ||
+		plan.PackageOverrides[0].Path != filepath.Join(plan.ContainerPath, "packages", "hub", "pkg_a", "pubspec_overrides.yaml") ||
+		!strings.Contains(plan.PackageOverrides[0].Content, "pkg_b:\n    path: ../pkg_b") {
+		t.Fatalf("package overrides = %+v", plan.PackageOverrides)
+	}
+}
+
+func TestBuildDryPlanAsksForExplicitSubpathsInsteadOfGuessing(t *testing.T) {
+	root, repos := subpathRepos(t)
+	svc := NewCreateService(&fakeCreateGit{repos: repos}, &fakeRegistry{}, &fakeCreatePrompt{})
+	base := domain.CreateInput{Name: "ticket", BaseBranch: "main", ExecutionScope: root, RootSelector: "root-app",
+		PackageBaseBranch: map[string]string{"hub": "main"}, NonInteractive: true}
+
+	bare := base
+	bare.PackageSelectors = []string{"hub"}
+	_, err := svc.BuildDryPlan(bare)
+	var appErr *domain.AppError
+	if !errors.As(err, &appErr) || appErr.Category != domain.CategoryInput {
+		t.Fatalf("a bare repository without a root pubspec.yaml is an input error, got %v", err)
+	}
+	for _, want := range []string{"pubspec.yaml", "hub:pkg_a", "hub:pkg_b"} {
+		if !strings.Contains(appErr.Message+" "+appErr.Hint, want) {
+			t.Fatalf("the error must mention %q: %+v", want, appErr)
+		}
+	}
+
+	wrong := base
+	wrong.PackageSelectors = []string{"hub:nope"}
+	if _, err := svc.BuildDryPlan(wrong); !errors.As(err, &appErr) || !strings.Contains(appErr.Hint, "hub:pkg_a") {
+		t.Fatalf("a wrong subpath lists the packages found: %v", err)
+	}
+
+	asRoot := base
+	asRoot.RootSelector = "hub:pkg_a"
+	if _, err := svc.BuildDryPlan(asRoot); !errors.As(err, &appErr) || !strings.Contains(appErr.Message, "root repository needs a pubspec.yaml") {
+		t.Fatalf("a package of a repository without a root pubspec cannot be the root: %v", err)
+	}
+}
+
+func TestBuildDryPlanAcceptsASubpathPathSelectorOutsideTheScope(t *testing.T) {
+	root, _ := subpathRepos(t)
+	hub := filepath.Join(root, "hub")
+	g := &fakeCreateGit{
+		repos: []domain.DiscoveredFlutterRepo{{Name: "root-app", RepoRoot: filepath.Join(root, "root-app"), PackageName: "root_app"}},
+	}
+	svc := NewCreateService(&fakeSubpathGit{fakeCreateGit: g, hub: hub}, &fakeRegistry{}, &fakeCreatePrompt{})
+	plan, err := svc.BuildDryPlan(domain.CreateInput{
+		Name: "ticket", BaseBranch: "main", ExecutionScope: root, RootSelector: "root-app",
+		PackageSelectors: []string{hub + ":pkg_a"}, PackageBaseBranch: map[string]string{hub + ":pkg_a": "main"}, NonInteractive: true,
+	})
+	if err != nil {
+		t.Fatalf("unexpected err: %v", err)
+	}
+	if len(plan.Packages) != 1 || len(plan.Packages[0].Repo.Members) != 1 || plan.Packages[0].Repo.Members[0].Subpath != "pkg_a" {
+		t.Fatalf("plan = %+v", plan.Packages)
+	}
+}
+
+// fakeSubpathGit adds the optional repository-package capability to a fake.
+type fakeSubpathGit struct {
+	*fakeCreateGit
+	hub string
+}
+
+func (f *fakeSubpathGit) InspectRepoPackage(repoRoot, subpath string) (domain.DiscoveredFlutterRepo, bool, error) {
+	if filepath.Clean(repoRoot) != f.hub {
+		return domain.DiscoveredFlutterRepo{}, false, nil
+	}
+	name, ok := map[string]string{"pkg_a": "pkg_a", "pkg_b": "pkg_b"}[subpath]
+	return domain.DiscoveredFlutterRepo{Name: "hub", RepoRoot: f.hub, PackageName: name, Subpath: subpath}, ok, nil
+}
+
+func (f *fakeSubpathGit) DetectRepoPackages(repoRoot string) ([]domain.DiscoveredFlutterRepo, error) {
+	if filepath.Clean(repoRoot) != f.hub {
+		return nil, nil
+	}
+	return []domain.DiscoveredFlutterRepo{
+		{Name: "hub", RepoRoot: f.hub, PackageName: "pkg_a", Subpath: "pkg_a"},
+		{Name: "hub", RepoRoot: f.hub, PackageName: "pkg_b", Subpath: "pkg_b"},
+	}, nil
+}
+
+func TestApplyRecordsTheSubpathsOnOneRecordAndOneWorktree(t *testing.T) {
+	root, repos := subpathRepos(t)
+	git := &fakeCreateGit{repos: repos}
+	reg := &fakeRegistry{}
+	svc := NewCreateService(git, reg, &fakeCreatePrompt{})
+	plan, err := svc.BuildDryPlan(domain.CreateInput{
+		Name: "ticket", BaseBranch: "main", ExecutionScope: root, RootSelector: "root-app",
+		PackageSelectors: []string{"hub:pkg_a", "hub:pkg_b", "solo"}, PackageBaseBranch: map[string]string{"hub": "main", "solo": "main"}, NonInteractive: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The fake git creates empty folders: put the members where a checkout would.
+	for _, pkg := range plan.Packages {
+		for _, m := range pkg.Repo.Members {
+			dir := filepath.Join(pkg.Path, m.Subpath)
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "pubspec.yaml"), []byte("name: "+m.Name+"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := os.MkdirAll(plan.Packages[1].Path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(filepath.Join(plan.Packages[1].Path, "pubspec.yaml"), []byte("name: solo_pkg\n"), 0o644)
+
+	result, err := svc.Apply(plan, domain.CreateApplyOptions{NonInteractive: true})
+	if err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	if strings.Join(result.SelectedPackages, ",") != "pkg_a,pkg_b,solo_pkg" {
+		t.Fatalf("selected_packages = %v", result.SelectedPackages)
+	}
+	worktreesOfHub := 0
+	for _, created := range git.created {
+		if strings.Contains(created, filepath.Join(root, "hub")+"::") {
+			worktreesOfHub++
+		}
+	}
+	if worktreesOfHub != 1 {
+		t.Fatalf("one worktree for the whole repository: %v", git.created)
+	}
+	byName := map[string]domain.RegistryRecord{}
+	for _, rec := range reg.records {
+		byName[rec.Name] = rec
+	}
+	if got := byName["ticket__pkg__hub"].Subpaths; strings.Join(got, ",") != "pkg_a,pkg_b" {
+		t.Fatalf("hub record subpaths = %v", got)
+	}
+	if byName["ticket__pkg__solo"].Subpaths != nil || byName["ticket"].Subpaths != nil {
+		t.Fatalf("ordinary records keep no subpaths: %+v", byName)
+	}
+}
+
+func TestApplyRollsBackWhenAMemberIsNotInTheWorktree(t *testing.T) {
+	root, repos := subpathRepos(t)
+	git := &fakeCreateGit{repos: repos}
+	reg := &fakeRegistry{}
+	svc := NewCreateService(git, reg, &fakeCreatePrompt{})
+	plan, err := svc.BuildDryPlan(domain.CreateInput{
+		Name: "ticket", BaseBranch: "main", ExecutionScope: root, RootSelector: "root-app",
+		PackageSelectors: []string{"hub:pkg_a"}, PackageBaseBranch: map[string]string{"hub": "main"}, NonInteractive: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The fake worktree is empty: the branch the worktree starts from has no pkg_a.
+	_, err = svc.Apply(plan, domain.CreateApplyOptions{NonInteractive: true})
+	var appErr *domain.AppError
+	if !errors.As(err, &appErr) || appErr.Category != domain.CategoryPrecondition || !strings.Contains(appErr.Message, "pkg_a") {
+		t.Fatalf("a member missing from the worktree is a precondition error naming it: %v", err)
+	}
+	hubWorktree := filepath.Join(plan.ContainerPath, "packages", "hub")
+	if len(git.removed) < 2 || !strings.Contains(strings.Join(git.removed, ","), hubWorktree) {
+		t.Fatalf("what was created must be rolled back: %v", git.removed)
+	}
+	if len(reg.records) != 0 {
+		t.Fatalf("nothing is registered for a failed create: %v", reg.records)
+	}
+}

@@ -315,3 +315,63 @@ func TestCreateWizardSaveScopeOnlyOfferedWhenScopeDiffersFromPersisted(t *testin
 		t.Fatalf("s must toggle the save-scope option off")
 	}
 }
+
+func hubWizardRepos() []domain.DiscoveredFlutterRepo {
+	return []domain.DiscoveredFlutterRepo{
+		{Name: "hub", PackageName: "pkg_a", RepoRoot: "/repos/hub", Subpath: "pkg_a"},
+		{Name: "hub", PackageName: "pkg_b", RepoRoot: "/repos/hub", Subpath: "pkg_b"},
+		{Name: "root-app", PackageName: "root_app", RepoRoot: "/repos/root-app"},
+		{Name: "solo", PackageName: "solo_pkg", RepoRoot: "/repos/solo"},
+	}
+}
+
+func TestCreateWizardNeverOffersAPackageOfARepositoryWithoutARootPubspecAsRoot(t *testing.T) {
+	m := newCreateWizardModel(CreateWizardInput{}, hubWizardRepos())
+	if m.repos[m.rootIndex].Subpath != "" {
+		t.Fatalf("the default root must have its own pubspec.yaml: %+v", m.repos[m.rootIndex])
+	}
+	for _, idx := range m.rootVisible() {
+		if m.repos[idx].Subpath != "" {
+			t.Fatalf("a package of a hub is not a root candidate: %+v", m.repos[idx])
+		}
+	}
+	// Selecting the root keeps every package of the hub as a package candidate.
+	m.refreshPackageCandidates(nil)
+	if len(m.packageCandidates) != 3 {
+		t.Fatalf("package candidates = %+v", m.packageCandidates)
+	}
+}
+
+func TestCreateWizardSelectsHubPackagesBySubpathAndAsksTheBaseOncePerRepository(t *testing.T) {
+	repos := hubWizardRepos()
+	if got := selectorFor(repos[0], repos); got != "hub:pkg_a" {
+		t.Fatalf("selector = %q", got)
+	}
+	if matchesSelector(repos[0], "hub") || matchesSelector(repos[0], "/repos/hub") {
+		t.Fatal("the bare repository must not select one of its packages")
+	}
+	for _, sel := range []string{"hub:pkg_a", "/repos/hub:pkg_a", "pkg_a"} {
+		if !matchesSelector(repos[0], sel) || matchesSelector(repos[1], sel) {
+			t.Fatalf("selector %q must match pkg_a only", sel)
+		}
+	}
+	if !matchesSelector(repos[3], "solo") {
+		t.Fatal("an ordinary repository keeps matching by name")
+	}
+
+	m := newCreateWizardModel(CreateWizardInput{RootSelector: "root-app", PackageSelectors: []string{"hub:pkg_a", "hub:pkg_b"}}, repos)
+	m.refreshPackageCandidates([]string{"hub:pkg_a", "hub:pkg_b"})
+	if len(m.selectedPackages) != 2 || m.selectedPackages[0].Subpath != "pkg_a" || m.selectedPackages[1].Subpath != "pkg_b" {
+		t.Fatalf("selected = %+v", m.selectedPackages)
+	}
+	m.step = stepBranches
+	m.branchFieldIndex = 3
+	m.pkgBaseIndex = 0
+	m.baseExists = nil
+	m.input.SetValue("develop")
+	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	next := updated.(createWizardModel)
+	if next.step != stepReview || next.pkgBaseBranch["hub"] != "develop" {
+		t.Fatalf("the two packages of one repository share one base prompt: step=%v bases=%v", next.step, next.pkgBaseBranch)
+	}
+}

@@ -59,6 +59,18 @@ type GitPort interface {
 	RevParseGitDir(path string) error
 }
 
+// RepoPackagePort is the optional git capability behind packages that live in
+// subfolders of a repository that has no pubspec.yaml at its root. A git adapter
+// without it only knows repositories with a root package.
+type RepoPackagePort interface {
+	// InspectRepoPackage reports whether <repoRoot>/<subpath> is a package of
+	// the git repository at repoRoot (a pubspec.yaml with a name).
+	InspectRepoPackage(repoRoot, subpath string) (domain.DiscoveredFlutterRepo, bool, error)
+	// DetectRepoPackages lists the packages exactly one level below repoRoot
+	// when it has no pubspec.yaml of its own; each carries its Subpath.
+	DetectRepoPackages(repoRoot string) ([]domain.DiscoveredFlutterRepo, error)
+}
+
 // LinkRemoteGitPort is the git capability behind link-remote.
 type LinkRemoteGitPort interface {
 	// CurrentBranch returns the branch checked out in the worktree ("" when
@@ -70,10 +82,27 @@ type LinkRemoteGitPort interface {
 	// branch exists, without fetching. An unreachable origin is a typed fetch
 	// error (domain.ErrFetchFailed).
 	RemoteHeadExists(repoRoot, branch string) (bool, error)
+	// RemoteTagExists asks origin with `git ls-remote --tags` whether the tag
+	// exists, without fetching. Errors are typed like RemoteHeadExists.
+	RemoteTagExists(repoRoot, tag string) (bool, error)
+	// RemoteRefKind asks origin (ls-remote over refs/tags and refs/heads, no
+	// fetch) what ref is: RemoteRefTag, RemoteRefBranch or "" when origin has
+	// neither. A tag wins over a branch of the same name. Errors are typed like
+	// RemoteHeadExists.
+	RemoteRefKind(repoRoot, ref string) (string, error)
 	// TracksFile reports whether file (relative to the worktree root) is tracked.
 	TracksFile(worktreePath, file string) (bool, error)
 	// EnsureLocalExclude adds pattern to the repository's local ignore file.
 	EnsureLocalExclude(worktreePath, pattern string) error
+}
+
+// UnpushedPort is the optional git capability behind the unpushed-work report of
+// complete. A git adapter without it reports nothing and blocks nothing.
+type UnpushedPort interface {
+	// UnpushedCommits lists, newest first, the commits of branch that are
+	// reachable from no origin ref. known is false when the repository has no
+	// origin remote-tracking ref (nothing can be said about what is pushed).
+	UnpushedCommits(repoRoot, branch string) (commits []domain.CommitRef, known bool, err error)
 }
 
 // WorktreeStatusPort is the optional git capability behind the SDK file
@@ -159,4 +188,90 @@ type UpdatePort interface {
 	CheckBrewInstalled() error
 	CheckOutdated(packageName string) (bool, string, string, error)
 	Upgrade(packageName string) (string, error)
+}
+
+// JoinGitPort is the optional git capability behind `create --from-existing`.
+// A git adapter without it cannot join existing branches.
+type JoinGitPort interface {
+	// InspectBranch reads what the repository knows about branch (matched
+	// case-insensitively, real name returned): where it exists and how far the
+	// local branch and origin are from each other. Online it fetches the
+	// matching origin branch (typed fetch error on failure); offline it uses
+	// the local refs. It never moves a local branch.
+	InspectBranch(repoRoot, branch string, offline bool) (domain.BranchState, error)
+	// SetUpstream makes the local branch track origin/<branch>.
+	SetUpstream(repoRoot, branch string) error
+	// CreateBranchFromOrigin creates the local branch from origin/<branch>.
+	CreateBranchFromOrigin(repoRoot, branch string) error
+	// FastForwardBranch moves the local branch to origin/<branch> only when it
+	// holds no commit of its own; never resets, rebases or forces.
+	FastForwardBranch(repoRoot, branch string) error
+}
+
+// SyncPort is the optional git capability behind `flutree sync`. A git adapter
+// without it cannot sync. No method moves a local branch other than the one
+// checked out in the worktree it is given.
+type SyncPort interface {
+	// FetchOriginBase fetches origin/<base> into its remote-tracking ref only.
+	// It returns domain.ErrSyncNoOrigin (no origin remote),
+	// domain.ErrOriginBaseMissing (origin has no such branch) or a typed
+	// domain.ErrFetchFailed error (origin unreachable).
+	FetchOriginBase(path, base string) error
+	// OriginBaseExists reports whether refs/remotes/origin/<base> exists locally.
+	OriginBaseExists(path, base string) bool
+	// SyncWorktreeState reports the branch and any merge/rebase in progress.
+	SyncWorktreeState(path string) (domain.SyncWorktreeState, error)
+	// AheadBehindOrigin counts HEAD against origin/<base> from local refs.
+	AheadBehindOrigin(path, base string) (ahead, behind int, err error)
+	// PredictSyncConflicts lists the files merging origin/<base> would conflict
+	// in, without touching the worktree.
+	PredictSyncConflicts(path, base string) ([]string, error)
+	// UpstreamChangedFiles lists the files origin/<base> changed since it
+	// diverged from HEAD.
+	UpstreamChangedFiles(path, base string) ([]string, error)
+	// HeadSHA returns the commit HEAD points to.
+	HeadSHA(path string) (string, error)
+	// ChangedFiles lists the files that differ between two commits.
+	ChangedFiles(path, from, to string) ([]string, error)
+	// SyncUpdate applies action (fast_forward, merge or rebase). On a conflict it
+	// aborts, verifies the worktree is restored and returns the files.
+	SyncUpdate(path, base, action string) (conflicts []string, err error)
+}
+
+// PushStatusPort is the optional git capability behind the ready-to-push
+// summary of status and the push plan. A git adapter without it reports every
+// branch as "unknown" and plans nothing. It reads local refs only.
+type PushStatusPort interface {
+	// OriginBranchTracked reports whether refs/remotes/origin/<branch> exists.
+	// known is false when the repository has no origin remote-tracking ref at
+	// all, so the missing ref proves nothing.
+	OriginBranchTracked(repoRoot, branch string) (tracked, known bool, err error)
+	// UpstreamIsOrigin reports whether branch already tracks origin/<branch>.
+	UpstreamIsOrigin(repoRoot, branch string) bool
+}
+
+// OriginBranchDeltaPort compares a branch with its own remote-tracking ref
+// (refs/remotes/origin/<branch>), not with every origin ref: UnpushedCommits
+// excludes whatever any origin branch contains, so it cannot say whether the
+// destination branch itself is current. Local refs only.
+type OriginBranchDeltaPort interface {
+	// OriginBranchDelta counts the commits of branch missing from
+	// origin/<branch> (ahead) and the commits of origin/<branch> missing from
+	// branch (behind). known is false when origin/<branch> does not exist locally.
+	OriginBranchDelta(repoRoot, branch string) (ahead, behind int, known bool, err error)
+}
+
+// RemoteHeadPort is the optional git capability behind `status --remote`: it
+// asks origin (ls-remote, no fetch) whether a branch exists. An unreachable
+// origin is a typed fetch error (domain.ErrFetchFailed).
+type RemoteHeadPort interface {
+	RemoteHeadExists(repoRoot, branch string) (bool, error)
+}
+
+// PushPort is the git capability behind `flutree push`: it pushes one branch
+// with `git push [-u] origin <branch>` and never forces.
+type PushPort interface {
+	// PushBranch returns git's combined output; a non-nil error means the push
+	// did not happen and the output says why.
+	PushBranch(repoRoot, branch string, setUpstream bool) (output string, err error)
 }

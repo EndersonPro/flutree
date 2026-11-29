@@ -93,6 +93,15 @@ type MCPServices struct {
 	// Profile serves the team profile tools. Optional: without it they answer
 	// with a precondition error.
 	Profile profileRunner
+	// Sync serves sync_workspace. Optional: without it the tool answers with a
+	// precondition error.
+	Sync syncRunner
+	// RemoveRepo serves remove_repo. Optional: without it the tool answers with
+	// a precondition error.
+	RemoveRepo removeRepoRunner
+	// Push serves push_workspace. Optional: without it the tool answers with a
+	// precondition error.
+	Push pushRunner
 }
 
 // projectConfigReader reads a root repository's project section (nil when absent).
@@ -155,6 +164,7 @@ func BuildServer(version string, services MCPServices) (*mcpserver.MCPServer, er
 	s.AddTool(buildListWorktreesTool(), makeListWorktreesHandler(services))
 	s.AddTool(buildCreateWorktreeTool(), makeCreateWorktreeHandler(services))
 	s.AddTool(buildAddRepoTool(), makeAddRepoHandler(services))
+	s.AddTool(buildRemoveRepoTool(), makeRemoveRepoHandler(services))
 	s.AddTool(buildCompleteWorktreeTool(), makeCompleteWorktreeHandler(services))
 	s.AddTool(buildPubGetTool(), makePubGetHandler(services))
 	s.AddTool(buildCleanWorktreeTool(), makeCleanWorktreeHandler(services))
@@ -176,6 +186,8 @@ func BuildServer(version string, services MCPServices) (*mcpserver.MCPServer, er
 	s.AddTool(buildLinkRemoteTool(), makeLinkRemoteHandler(services))
 	s.AddTool(buildUnlinkRemoteTool(), makeUnlinkRemoteHandler(services))
 	s.AddTool(buildCheckUnlinkedTool(), makeCheckUnlinkedHandler(services))
+	s.AddTool(buildSyncWorkspaceTool(), makeSyncWorkspaceHandler(services))
+	s.AddTool(buildPushWorkspaceTool(), makePushWorkspaceHandler(services))
 
 	s.AddTool(buildListProfilesTool(), makeListProfilesHandler(services))
 	s.AddTool(buildGetProfileTool(), makeGetProfileHandler(services))
@@ -202,7 +214,7 @@ type toolHandler = func(ctx context.Context, req mcplib.CallToolRequest) (*mcpli
 // buildListWorktreesTool defines the tool schema for list_worktrees.
 func buildListWorktreesTool() mcplib.Tool {
 	return mcplib.NewTool("list_worktrees",
-		mcplib.WithDescription("List the workspaces flutree manages (name, branch, root path, status, reason, package_count). status is validated for every worktree, never assumed: active (folder exists, git accepts it, the source repo lists it), missing (folder gone), broken (the folder exists but git does not accept it; reason is source_repo_missing, gitdir_missing or not_registered_in_source) or completed. A workspace takes the worst status of its worktrees (broken, then missing, then active). Use it first to see what already exists, and to check that a name is free before planning a new workspace. Read-only. Same data as the flutree://workspaces resource."),
+		mcplib.WithDescription("List the workspaces flutree manages (name, branch, root path, status, reason, package_count, member_count when a repository holds several packages in subfolders). status is validated for every worktree, never assumed: active (folder exists, git accepts it, the source repo lists it), missing (folder gone), broken (the folder exists but git does not accept it; reason is source_repo_missing, gitdir_missing or not_registered_in_source) or completed. A workspace takes the worst status of its worktrees (broken, then missing, then active). Use it first to see what already exists, and to check that a name is free before planning a new workspace. Read-only. Same data as the flutree://workspaces resource."),
 		mcplib.WithReadOnlyHintAnnotation(true), mcplib.WithDestructiveHintAnnotation(false),
 		mcplib.WithBoolean("show_all", mcplib.Description("Also list git worktrees that flutree does not manage (default false).")),
 		mcplib.WithBoolean("global_scope", mcplib.Description("List workspaces of every repository, not only the repository of the server's working directory. Agents usually want true (default false).")),
@@ -223,7 +235,7 @@ func buildCreateWorktreeTool() mcplib.Tool {
 		mcplib.WithString("base_branch", mcplib.Required(), mcplib.Description("Git branch to base the new worktree on (e.g. 'main', 'develop'). Required — if the user has not specified one, ask them instead of guessing.")),
 		mcplib.WithBoolean("sync_with_remote", mcplib.Description("Fetch the base branch from origin and branch from origin/<base_branch> instead of the local ref. Recommended to get the latest changes before creating. After a successful fetch the local base branch may also be fast-forwarded when safe, per sync.update_local_base (ask|always|never, default ask); see local_base_updates in the result.")),
 		mcplib.WithBoolean("no_package", mcplib.Description("Skip package discovery.")),
-		mcplib.WithArray("packages", mcplib.Description("Package selectors.")),
+		mcplib.WithArray("packages", mcplib.Description("Package selectors; \"<repo>:<subpath>\" for a package of a repository with no pubspec.yaml at its root.")),
 		mcplib.WithObject("package_base_branches", mcplib.Description("Per-package base branch overrides.")),
 		mcplib.WithBoolean("yes", mcplib.Description("Auto-confirm prompts (default true).")),
 		mcplib.WithBoolean("reuse_existing_branch", mcplib.Description("Reuse a branch if it already exists.")),
@@ -235,25 +247,26 @@ func buildCreateWorktreeTool() mcplib.Tool {
 // buildAddRepoTool defines the tool schema for add_repo.
 func buildAddRepoTool() mcplib.Tool {
 	return mcplib.NewTool("add_repo",
-		mcplib.WithDescription("Attach more Flutter repositories as package worktrees to an existing workspace and regenerate its pubspec_overrides.yaml. Use it when the user wants another package in a workspace that already exists (use create_workspace for a new one). Ask the user for the base branch of each added repo (package_base). Changes the filesystem and git branches."),
+		mcplib.WithDescription("Attach more Flutter repositories as package worktrees to an existing workspace and regenerate its pubspec_overrides.yaml. Use it when the user wants another package in a workspace that already exists (use create_workspace for a new one). Ask the user for the base branch of each added repo (package_base). A repository with no pubspec.yaml at its root (packages in subfolders, listed by discover_repos with a selector) is attached one package at a time as \"<repo>:<subpath>\": the first one creates the repository's single worktree, later ones join that same worktree (no new branch); a bare repository name is an input error that lists the candidates. The result lists added_repos (new worktrees) and added_packages (every \"<repo>:<subpath>\" attached). LINKED WORKSPACES: when link_remote linked the workspace (managed blocks in its pubspec.yaml files), add_repo re-runs link_remote for the new repositories (on_unpushed=continue: the new branch is not on origin yet, so the result warns) and reports link_refresh{applied, repos[{repo, status: linked|unchanged|unlinked, entries[{package, url, ref, path?, repo, reason}]}], warnings[], error?}; link_refresh is absent when the workspace is not linked. Pass relink=false only when the user asks to leave the managed blocks as they are (link_refresh.applied is then false and warns that link_remote must run again). When the refresh fails the repositories stay added, link_refresh.error says why and the tool result is an error: tell the user and fix the cause (usually origin unreachable) before running link_remote. Changes the filesystem and git branches."),
 		mcplib.WithString("workspace_name", mcplib.Required(), mcplib.Description("Target workspace name.")),
-		mcplib.WithArray("repos", mcplib.Required(), mcplib.Description("Repository selectors to add.")),
+		mcplib.WithArray("repos", mcplib.Required(), mcplib.Description("Repository selectors to add: name, package name or path to a Flutter repo, or \"<repo>:<subpath>\" for a package of a repository with no pubspec.yaml at its root (the exact selectors come from discover_repos)."), mcplib.WithStringItems()),
 		mcplib.WithString("scope", mcplib.Description("Execution scope path.")),
 		mcplib.WithObject("package_branch_source", mcplib.Description("Per-package branch source overrides.")),
-		mcplib.WithObject("package_base", mcplib.Description("Per-package base branch overrides.")),
+		mcplib.WithObject("package_base", mcplib.Description("Per-repository base branch, {\"<repo folder name or path>\": \"<branch>\"}; the packages of one repository share it (\"hub\", not \"hub:pkg_a\"). Ask the user.")),
 		mcplib.WithString("sync_policy", mcplib.Description("Sync policy: auto|always|never (default auto). When it syncs, the local base branch may also be fast-forwarded when safe, per sync.update_local_base; see local_base_updates in the result.")),
 		mcplib.WithBoolean("reuse_existing_branch", mcplib.Description("Reuse existing branches.")),
 		mcplib.WithArray("copy_root_files", mcplib.Description("Root files to copy. Pass [] to drop the project config's copy_root_files; omit it to use them.")),
+		mcplib.WithBoolean("relink", mcplib.Description("On a linked workspace, re-run link_remote so the managed blocks cover the new repositories (default true). Pass false only when the user asks to leave the blocks as they are.")),
 	)
 }
 
 // buildCompleteWorktreeTool defines the tool schema for complete_worktree.
 func buildCompleteWorktreeTool() mcplib.Tool {
 	return mcplib.NewTool("complete_worktree",
-		mcplib.WithDescription("DESTRUCTIVE, needs the user's approval: finish a workspace by removing its root and package worktrees from disk and marking it completed in the registry. Local branches are kept unless delete_merged_branches=true. Use it only when the user says the work is done. It refuses worktrees with uncommitted changes unless force=true: call workspace_status first, show the user what is dirty and ask before forcing. With delete_merged_branches=true, once the worktrees are gone each workspace branch merged into origin/<base> is deleted with git branch -d (never -D); the result lists every branch as deleted or kept with the reason in branches[]."),
+		mcplib.WithDescription("DESTRUCTIVE, needs the user's approval: finish a workspace by removing its root and package worktrees from disk and marking it completed in the registry. Local branches are kept unless delete_merged_branches=true. Use it only when the user says the work is done. It refuses worktrees with uncommitted changes unless force=true: call workspace_status first, show the user what is dirty and ask before forcing. Refusal and warnings: when it refuses a dirty worktree the error carries details.at_risk[{name, repo_root, branch, dirty_files[], dirty_count, unpushed_commits, unpushed[{sha, subject}]}] per repository (show it to the user before any force); a successful result lists the same shape in at_risk[] (absent when nothing is dirty or unpushed). Unpushed commits (on no origin ref) warn but never block: the branch is kept. With delete_merged_branches=true, once the worktrees are gone each workspace branch is checked with the same merge detector prune and doctor use: merged into origin/<base> is deleted with git branch -d (merge_method ancestor); a squash or rebase merge whose content is proven to be in origin/<base> is deleted with git branch -D (merge_method squash), only because of that proof; anything unproven is kept with a reason, and -D is never used otherwise. A branch with unpushed commits is never deleted (unpushed_commits says how many). A record without a recorded base gets an inferred one (configured default base, then origin/HEAD, then the closest of develop, main and master): the branch outcome then has base_branch, base_inferred=true and base_source; on a tie (base_ambiguous=true, base_candidates[{base, compared_to, merged, merge_method}]) the branch is kept: tell the user and never guess. The result lists every branch as deleted or kept with the reason in branches[{repo_root, branch, status, reason?, compared_to?, merge_method?, unpushed_commits?, base_branch?, base_inferred?, base_source?, base_ambiguous?, base_candidates?}]."),
 		mcplib.WithString("name", mcplib.Required(), mcplib.Description("Workspace name, as shown by list_worktrees.")),
 		mcplib.WithBoolean("force", mcplib.Description("Force removal even if the worktree is dirty.")),
-		mcplib.WithBoolean("delete_merged_branches", mcplib.Description("After removing the worktrees, delete each workspace branch that is merged into origin/<base> (git branch -d, never -D). Unmerged branches are kept and reported.")),
+		mcplib.WithBoolean("delete_merged_branches", mcplib.Description("After removing the worktrees, delete each workspace branch whose merge into origin/<base> is proven: git branch -d, or git branch -D only when the merge detector proves a squash or rebase merge (merge_method). Unmerged, unpushed, unproven and tied-base branches are kept and reported with a reason (for a tie there is no base argument: ask the user which base is right and record it with set_config project=<root> key=base_branch, then call again).")),
 		mcplib.WithBoolean("confirm", mcplib.Description("Set true only after the user explicitly approved this removal. Required when the client cannot ask the user itself; a client that can ask still asks.")),
 	)
 }

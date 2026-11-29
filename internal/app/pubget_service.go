@@ -3,6 +3,7 @@ package app
 import (
 	"errors"
 	"fmt"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -71,24 +72,52 @@ func (s *PubGetService) Run(input domain.PubGetInput) (domain.PubGetResult, erro
 	}, nil
 }
 
+// pubTarget is one folder pub get runs in: a repository, or one package of a
+// repository that holds several in subfolders.
+type pubTarget struct {
+	record  domain.RegistryRecord
+	subpath string
+}
+
+// pubTargets expands the records: a record with subpaths runs once per package,
+// in its own folder (the repository root has no pubspec.yaml), every other
+// record once at its root.
+func pubTargets(records []domain.RegistryRecord) []pubTarget {
+	var out []pubTarget
+	for _, rec := range records {
+		if len(rec.Subpaths) == 0 {
+			out = append(out, pubTarget{record: rec})
+			continue
+		}
+		for _, sub := range rec.Subpaths {
+			member := rec
+			member.Path = filepath.Join(rec.Path, filepath.FromSlash(sub))
+			out = append(out, pubTarget{record: member, subpath: sub})
+		}
+	}
+	return out
+}
+
 func (s *PubGetService) runPackages(records []domain.RegistryRecord, force bool) ([]domain.PubGetRepoResult, []string) {
-	if len(records) == 0 {
+	targets := pubTargets(records)
+	if len(targets) == 0 {
 		return []domain.PubGetRepoResult{}, nil
 	}
 
-	results := make([]domain.PubGetRepoResult, len(records))
+	results := make([]domain.PubGetRepoResult, len(targets))
 	failures := []string{}
 
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 
-	for i, record := range records {
+	for i, target := range targets {
 		i := i
-		record := record
+		target := target
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			result, err := s.runRepo(record, "package", force)
+			result, err := s.runRepo(target.record, "package", force)
+			result.Subpath = target.subpath
 			mu.Lock()
 			defer mu.Unlock()
 			if err != nil {

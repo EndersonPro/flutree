@@ -229,12 +229,34 @@ func RunCreateWizard(input CreateWizardInput, repos []domain.DiscoveredFlutterRe
 // selectorFor names a repo for the plan: its name, or its path when another
 // candidate shares the name.
 func selectorFor(repo domain.DiscoveredFlutterRepo, all []domain.DiscoveredFlutterRepo) string {
+	name := repo.Name
 	for _, other := range all {
 		if other.Name == repo.Name && domain.NormalizePath(other.RepoRoot) != domain.NormalizePath(repo.RepoRoot) {
-			return repo.RepoRoot
+			name = repo.RepoRoot
+			break
 		}
 	}
-	return repo.Name
+	if repo.Subpath != "" {
+		return name + ":" + repo.Subpath // a package of a repository with no root pubspec.yaml
+	}
+	return name
+}
+
+// repoKey identifies a candidate: a repository, or one package of a repository
+// that has no pubspec.yaml at its root (several share one RepoRoot).
+func repoKey(repo domain.DiscoveredFlutterRepo) string {
+	return domain.NormalizePath(repo.RepoRoot) + "|" + repo.Subpath
+}
+
+// firstRootIndex is the first candidate that can be a root: one with its own
+// pubspec.yaml (a package of a repository without one cannot).
+func firstRootIndex(repos []domain.DiscoveredFlutterRepo) int {
+	for i, repo := range repos {
+		if repo.Subpath == "" {
+			return i
+		}
+	}
+	return 0
 }
 
 func sortedRepos(repos []domain.DiscoveredFlutterRepo) []domain.DiscoveredFlutterRepo {
@@ -243,7 +265,10 @@ func sortedRepos(repos []domain.DiscoveredFlutterRepo) []domain.DiscoveredFlutte
 		if ordered[i].Name != ordered[j].Name {
 			return ordered[i].Name < ordered[j].Name
 		}
-		return ordered[i].RepoRoot < ordered[j].RepoRoot
+		if ordered[i].RepoRoot != ordered[j].RepoRoot {
+			return ordered[i].RepoRoot < ordered[j].RepoRoot
+		}
+		return ordered[i].Subpath < ordered[j].Subpath
 	})
 	return ordered
 }
@@ -296,9 +321,9 @@ func expandSelectorPath(selector string) string {
 func newCreateWizardModel(input CreateWizardInput, repos []domain.DiscoveredFlutterRepo) createWizardModel {
 	orderedRepos := sortedRepos(withSelectorRepos(input.Inspect, repos, append([]string{input.RootSelector}, input.PackageSelectors...)))
 
-	rootIndex := 0
+	rootIndex := firstRootIndex(orderedRepos)
 	for i, repo := range orderedRepos {
-		if matchesSelector(repo, input.RootSelector) {
+		if repo.Subpath == "" && matchesSelector(repo, input.RootSelector) {
 			rootIndex = i
 			break
 		}
@@ -479,7 +504,7 @@ func (m createWizardModel) View() string {
 			if m.pkgSelected[idx] {
 				marker = "◉"
 			}
-			b.WriteString(fmt.Sprintf("%s %s %s [%s]\n", cursor, marker, pkg.Name, pkg.PackageName))
+			b.WriteString(fmt.Sprintf("%s %s %s [%s]\n", cursor, marker, pkg.Selector(), pkg.PackageName))
 		}
 		b.WriteString("\n")
 		b.WriteString(m.hint(m.packagesHint(true)))
@@ -705,6 +730,10 @@ func (m createWizardModel) updateBranches(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			}
 			m.pkgBaseBranch[pkg.Name] = v
 			m.pkgBaseIndex++
+			// The packages of one repository share its worktree and its base.
+			for m.pkgBaseIndex < len(m.selectedPackages) && m.selectedPackages[m.pkgBaseIndex].RepoRoot == pkg.RepoRoot {
+				m.pkgBaseIndex++
+			}
 			m.errMsg = ""
 			if m.pkgBaseIndex >= len(m.selectedPackages) {
 				m.step = stepReview
@@ -897,7 +926,7 @@ func (m createWizardModel) reviewRows() [][]string {
 		if baseBranch == "" {
 			baseBranch = "develop"
 		}
-		rows = append(rows, []string{"package", pkg.Name, pkg.PackageName, m.branch, baseBranch})
+		rows = append(rows, []string{"package", pkg.Selector(), pkg.PackageName, m.branch, baseBranch})
 	}
 	return rows
 }
@@ -947,7 +976,7 @@ func (m createWizardModel) selectedPackageSelectors() []string {
 	selected := m.selectedPackagesFromMap()
 	out := make([]string, 0, len(selected))
 	for _, pkg := range selected {
-		out = append(out, pkg.Name)
+		out = append(out, pkg.Selector())
 	}
 	return out
 }
@@ -965,6 +994,21 @@ func matchesSelector(repo domain.DiscoveredFlutterRepo, selector string) bool {
 	if sel == "" {
 		return false
 	}
+	if repo.Subpath != "" {
+		// A package of a repository without a root pubspec.yaml is picked by
+		// "<repo>:<subpath>" (or its package name), never by the repository alone.
+		if repo.PackageName == sel {
+			return true
+		}
+		base, rawSub := domain.SplitRepoSelector(sel)
+		if rawSub != rawSubpathOf(repo) {
+			return false
+		}
+		if selectorIsPath(base) {
+			base = expandSelectorPath(base)
+		}
+		return repo.Name == base || domain.NormalizePath(repo.RepoRoot) == domain.NormalizePath(base)
+	}
 	if repo.Name == sel || repo.PackageName == sel {
 		return true
 	}
@@ -973,6 +1017,8 @@ func matchesSelector(repo domain.DiscoveredFlutterRepo, selector string) bool {
 	}
 	return domain.NormalizePath(repo.RepoRoot) == domain.NormalizePath(sel)
 }
+
+func rawSubpathOf(repo domain.DiscoveredFlutterRepo) string { return repo.Subpath }
 
 func trimLastRune(value string) string {
 	runes := []rune(value)
@@ -996,7 +1042,7 @@ func repoMatchesFilter(repo domain.DiscoveredFlutterRepo, filter string) bool {
 	if needle == "" {
 		return true
 	}
-	for _, field := range []string{repo.Name, repo.PackageName, repo.RepoRoot} {
+	for _, field := range []string{repo.Name, repo.PackageName, repo.RepoRoot, repo.Subpath} {
 		if strings.Contains(strings.ToLower(field), needle) {
 			return true
 		}
@@ -1008,7 +1054,7 @@ func repoMatchesFilter(repo domain.DiscoveredFlutterRepo, filter string) bool {
 func (m createWizardModel) rootVisible() []int {
 	out := make([]int, 0, len(m.repos))
 	for i, repo := range m.repos {
-		if repoMatchesFilter(repo, m.rootFilter) {
+		if repo.Subpath == "" && repoMatchesFilter(repo, m.rootFilter) {
 			out = append(out, i)
 		}
 	}
@@ -1289,9 +1335,9 @@ func (m createWizardModel) handleScan(msg scanResultMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.repos = sortedRepos(msg.repos)
-		m.rootIndex = 0
+		m.rootIndex = firstRootIndex(m.repos)
 		for i, repo := range m.repos {
-			if matchesSelector(repo, m.initRoot) {
+			if repo.Subpath == "" && matchesSelector(repo, m.initRoot) {
 				m.rootIndex = i
 				break
 			}
@@ -1342,7 +1388,7 @@ func (m *createWizardModel) adoptScope(dir string, repos []domain.DiscoveredFlut
 	m.scopeChosen = true
 	m.saveScope = true
 	m.rootChosen = false
-	m.rootIndex = 0
+	m.rootIndex = firstRootIndex(m.repos)
 	m.refreshPackageCandidates(nil)
 	m.resetChoices()
 	if m.nameConfirmed {
@@ -1356,7 +1402,7 @@ func (m *createWizardModel) adoptDirectRoot(root domain.DiscoveredFlutterRepo, p
 	seen := map[string]bool{}
 	all := make([]domain.DiscoveredFlutterRepo, 0, len(repos))
 	for _, repo := range repos {
-		key := domain.NormalizePath(repo.RepoRoot)
+		key := repoKey(repo)
 		if !seen[key] {
 			seen[key] = true
 			all = append(all, repo)
@@ -1364,7 +1410,7 @@ func (m *createWizardModel) adoptDirectRoot(root domain.DiscoveredFlutterRepo, p
 	}
 	m.repos = sortedRepos(all)
 	for i, repo := range m.repos {
-		if domain.NormalizePath(repo.RepoRoot) == domain.NormalizePath(root.RepoRoot) {
+		if repo.Subpath == "" && domain.NormalizePath(repo.RepoRoot) == domain.NormalizePath(root.RepoRoot) {
 			m.rootIndex = i
 		}
 	}
@@ -1381,18 +1427,18 @@ func (m *createWizardModel) adoptDirectRoot(root domain.DiscoveredFlutterRepo, p
 // addPackageRepos merges repos into the candidate set (deduplicated, never the
 // root), keeping the current selection; selectNew also selects them.
 func (m *createWizardModel) addPackageRepos(repos []domain.DiscoveredFlutterRepo, selectNew bool) {
-	rootKey := domain.NormalizePath(m.repos[m.rootIndex].RepoRoot)
+	rootKey := repoKey(m.repos[m.rootIndex])
 	selected := map[string]bool{}
 	for _, repo := range m.selectedPackagesFromMap() {
-		selected[domain.NormalizePath(repo.RepoRoot)] = true
+		selected[repoKey(repo)] = true
 	}
 	known := map[string]bool{}
 	for _, repo := range m.repos {
-		known[domain.NormalizePath(repo.RepoRoot)] = true
+		known[repoKey(repo)] = true
 	}
 	merged := append([]domain.DiscoveredFlutterRepo(nil), m.repos...)
 	for _, repo := range repos {
-		key := domain.NormalizePath(repo.RepoRoot)
+		key := repoKey(repo)
 		if key == rootKey {
 			continue
 		}
@@ -1406,14 +1452,14 @@ func (m *createWizardModel) addPackageRepos(repos []domain.DiscoveredFlutterRepo
 	}
 	m.repos = sortedRepos(merged)
 	for i, repo := range m.repos {
-		if domain.NormalizePath(repo.RepoRoot) == rootKey {
+		if repoKey(repo) == rootKey {
 			m.rootIndex = i
 		}
 	}
 	m.packageCandidates = make([]domain.DiscoveredFlutterRepo, 0, len(m.repos))
 	m.pkgSelected = map[int]bool{}
 	for _, repo := range m.repos {
-		key := domain.NormalizePath(repo.RepoRoot)
+		key := repoKey(repo)
 		if key == rootKey {
 			continue
 		}

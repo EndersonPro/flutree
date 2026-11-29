@@ -75,8 +75,9 @@ func createWorkspaceFlowPrompt(_ context.Context, req mcplib.GetPromptRequest) (
 3. Ask the user. One question at a time, offering real choices:
    - the workspace name (if not decided);
    - which repository is the root (if not decided);
-   - which repositories are packages (offer path_dependencies matches first; none is valid);
+   - which repositories are packages (offer path_dependencies matches first; none is valid). A repository that has no pubspec.yaml at its root but packages one level below it is listed by discover_repos once per package with a selector like hub:pkg_a: offer those and pass the exact selectors (it gets one worktree; one package_base per repository, for example {"hub": "main"});
    - the base branch of the root and of EVERY package. Call list_branches(repo_path=<repo_root>) for each repo and offer those branches.
+   - whether the ticket's branches already exist (pushed by a teammate, or kept after complete_worktree): if so pass from_existing=true to plan_create and create_workspace; the plan's branch_plan shows per repository whether its branch exists (source local, origin, both) or is new, so show it to the user. A diverged branch refuses the plan; never work around it.
    If a tool or the client asks the user directly, that is the same question: do not repeat it.
 4. Plan. Call plan_create(name=%q, root_repo=%q, base_branch=<root base>, packages=[...], package_base={"<package folder>": "<base branch>"}, scope=<folder>). It changes nothing. It returns worktree paths, branches, the full pubspec_overrides.yaml and the workspace file.
 5. Show the plan to the user in plain language and wait for an explicit yes. If they want changes, go back to step 3 and plan again.
@@ -96,11 +97,11 @@ func addPackageFlowPrompt(_ context.Context, req mcplib.GetPromptRequest) (*mcpl
 
 1. Inspect the workspace. Call workspace_status(name=%[1]q) (or read flutree://workspace/%[1]s): note its branch, its current packages and any dirty worktree. If it is unknown, call list_worktrees(global_scope=true) and ask the user which workspace they mean.
 2. Discover. Call get_config(key="scope.root"), then discover_repos(scope=<that folder or the one the user names>). Do not offer repositories that are already in the workspace.
-3. Ask the user which repositories to add. Call inspect_repo on candidates; the root's path_dependencies hint at what is missing.
+3. Ask the user which repositories to add. Call inspect_repo on candidates; the root's path_dependencies hint at what is missing. A repository without a pubspec.yaml at its root is attached one package at a time with its selector (hub:pkg_a); another package of an already attached one joins the same worktree.
 4. Ask the user the base branch of EACH repository to add. Call list_branches(repo_path=<repo_root>) for each and offer those branches.
 5. Summarize what will happen (new worktrees on the workspace branch, pubspec_overrides.yaml regenerated) and wait for an explicit yes: add_repo has no dry run.
 6. Add. Call add_repo(workspace_name=%[1]q, repos=[<selectors>], scope=<folder>, package_base={"<repo folder>": "<base branch>"}).
-7. Verify. Call workspace_status(name=%[1]q) to confirm the new package worktrees and the regenerated overrides, then pubget(name=%[1]q).`, ws)
+7. Verify. Call workspace_status(name=%[1]q) to confirm the new package worktrees and the regenerated overrides, then pubget(name=%[1]q). If the workspace is linked (workspace_status linked=true) add_repo also re-ran link_remote: read link_refresh in the result, tell the user about its warnings (the new branch is not on origin until pushed) and its error if any (the repositories stay added).`, ws)
 	return promptResult("Add packages to flutree workspace "+ws, text), nil
 }
 
@@ -112,6 +113,7 @@ func finishWorkspaceFlowPrompt(_ context.Context, req mcplib.GetPromptRequest) (
 	text := fmt.Sprintf(`You are finishing the flutree workspace %[1]q. This DELETES its worktree folders from disk (the local branches are kept), so be careful and never skip the user's approval.
 
 1. Inspect. Call workspace_status(name=%[1]q). List for the user every worktree path and branch, and flag each one with dirty=true (uncommitted changes).
+1b. Only one package? If the user wants to take a single package repository out of the workspace and keep working in it, do not complete it: ask which package, call remove_repo(name=%[1]q, repo=<package>, dry_run=true), show the plan (its branch is kept), and after an explicit yes call remove_repo again with confirm=true. The root cannot be removed that way.
 2. Dirty worktrees. If any is dirty, tell the user exactly what is at risk and ask whether to commit or stash first. Never use force=true unless the user explicitly says to discard those changes.
 2b. Remote link. If workspace_status shows linked=true, the pubspec.yaml files in linked_files hold temporary link_remote overrides (committed or not): tell the user they must be removed before merging and offer unlink_remote(name=%[1]q) (it asks the user; pin={package: tag} keeps a merged, tagged package pinned).
 3. Branches. Remind the user that the branches (%[2]s by default) stay in the original repositories; unpushed work lives there.

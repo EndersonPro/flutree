@@ -38,7 +38,7 @@ func registerResources(s *mcpserver.MCPServer, svc MCPServices) {
 
 	s.AddResource(
 		mcplib.NewResource(workspacesURI, "flutree workspaces",
-			mcplib.WithResourceDescription("JSON list of every workspace flutree manages (same rows as the list_worktrees tool with global_scope=true): name, branch, path, repo_root, status (active|missing|broken|completed), reason (when broken), package_count."),
+			mcplib.WithResourceDescription("JSON list of every workspace flutree manages (same rows as the list_worktrees tool with global_scope=true): name, branch, path, repo_root, status (active|missing|broken|completed), reason (when broken), package_count, member_count?."),
 			mcplib.WithMIMEType("application/json")),
 		func(_ context.Context, req mcplib.ReadResourceRequest) ([]mcplib.ResourceContents, error) {
 			rows, err := svc.List.Run(domain.ListInput{GlobalScope: true})

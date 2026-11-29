@@ -135,12 +135,17 @@ func (g *Gateway) fetchOrigin(repoRoot, branch string) (bool, error) {
 // absent; a typed fetch error means origin could not be queried; errNoOrigin
 // means there is no origin remote.
 func (g *Gateway) lsRemoteHead(repoRoot, branch string) (found bool, remoteURL string, err error) {
+	return g.lsRemoteRef(repoRoot, "heads", branch)
+}
+
+// lsRemoteRef is lsRemoteHead for refs/<kind>/<name>, kind being heads or tags.
+func (g *Gateway) lsRemoteRef(repoRoot, kind, name string) (found bool, remoteURL string, err error) {
 	remoteURL, err = g.run(repoRoot, "remote", "get-url", "origin")
 	if err != nil {
 		return false, "", errNoOrigin
 	}
 	remoteURL = strings.TrimSpace(remoteURL)
-	out, code, runErr := g.runExit(repoRoot, "ls-remote", "--exit-code", "--heads", "origin", "refs/heads/"+branch)
+	out, code, runErr := g.runExit(repoRoot, "ls-remote", "--exit-code", "--"+kind, "origin", "refs/"+kind+"/"+name)
 	switch code {
 	case 0:
 		return true, remoteURL, nil
@@ -168,6 +173,47 @@ func (g *Gateway) RemoteHeadExists(repoRoot, branch string) (bool, error) {
 			"link-remote writes the origin URL of every repository; add one with 'git remote add origin <url>'.", err)
 	}
 	return found, err
+}
+
+// RemoteTagExists reports whether tag is a tag of origin using
+// `git ls-remote --tags` only (nothing is fetched). Errors are typed like
+// RemoteHeadExists: an unreachable origin is domain.ErrFetchFailed.
+func (g *Gateway) RemoteTagExists(repoRoot, tag string) (bool, error) {
+	tag = strings.TrimSpace(tag)
+	if tag == "" {
+		return false, domain.NewError(domain.CategoryInput, 2, "Tag cannot be empty.", "", nil)
+	}
+	found, _, err := g.lsRemoteRef(repoRoot, "tags", tag)
+	if errors.Is(err, errNoOrigin) {
+		return false, domain.NewError(domain.CategoryPrecondition, 3,
+			"Repository '"+filepath.Base(repoRoot)+"' has no 'origin' remote.",
+			"Add one with 'git remote add origin <url>', or pass --offline to skip the check.", err)
+	}
+	return found, err
+}
+
+// RemoteRefKind reports whether ref is a tag ("tag"), a branch ("branch") or
+// neither ("") of origin, using `git ls-remote` only (nothing is fetched).
+func (g *Gateway) RemoteRefKind(repoRoot, ref string) (string, error) {
+	ref = strings.TrimSpace(ref)
+	if ref == "" {
+		return "", domain.NewError(domain.CategoryInput, 2, "Ref cannot be empty.", "", nil)
+	}
+	for _, kind := range []struct{ dir, name string }{{"tags", "tag"}, {"heads", "branch"}} {
+		found, _, err := g.lsRemoteRef(repoRoot, kind.dir, ref)
+		if errors.Is(err, errNoOrigin) {
+			return "", domain.NewError(domain.CategoryPrecondition, 3,
+				"Repository '"+filepath.Base(repoRoot)+"' has no 'origin' remote.",
+				"Add one with 'git remote add origin <url>', or pass --offline to skip the check.", err)
+		}
+		if err != nil {
+			return "", err
+		}
+		if found {
+			return kind.name, nil
+		}
+	}
+	return "", nil
 }
 
 // OriginURL returns the URL of the origin remote of the repository or worktree.
@@ -314,8 +360,28 @@ func (g *Gateway) RemoveWorktreeMetadata(repoRoot, worktreePath string) error {
 	if _, err := os.Lstat(worktreePath); err == nil {
 		return domain.NewError(domain.CategoryGit, 1, "Refusing to remove git metadata of a worktree whose folder exists.", worktreePath, nil)
 	}
-	_, err := g.run(repoRoot, "worktree", "remove", "--force", worktreePath)
+	// git lists linked worktrees by their resolved path, so a path that goes
+	// through a symlink (/tmp -> /private/tmp) would never match its entry.
+	_, err := g.run(repoRoot, "worktree", "remove", "--force", resolvePathLoose(worktreePath))
 	return err
+}
+
+// resolvePathLoose resolves the symlinks of the deepest existing ancestor of a
+// path that may no longer exist, and re-appends the rest.
+func resolvePathLoose(path string) string {
+	clean := filepath.Clean(path)
+	rest := ""
+	for cur := clean; ; {
+		if resolved, err := filepath.EvalSymlinks(cur); err == nil {
+			return filepath.Join(resolved, rest)
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return clean
+		}
+		rest = filepath.Join(filepath.Base(cur), rest)
+		cur = parent
+	}
 }
 
 // EnsureLocalExclude appends pattern to the repository's info/exclude. Linked
@@ -395,6 +461,34 @@ func (g *Gateway) StatusEntries(path string) ([]domain.StatusEntry, error) {
 		}
 	}
 	return entries, nil
+}
+
+// UnpushedCommits lists the commits of branch that no origin remote-tracking
+// ref contains. known is false when there is no origin ref at all. It reads
+// local refs only.
+func (g *Gateway) UnpushedCommits(repoRoot, branch string) ([]domain.CommitRef, bool, error) {
+	branch = strings.TrimSpace(branch)
+	if branch == "" {
+		return nil, false, nil
+	}
+	refs, err := g.run(repoRoot, "for-each-ref", "--count=1", "--format=%(refname)", "refs/remotes/origin/")
+	if err != nil || strings.TrimSpace(refs) == "" {
+		return nil, false, err
+	}
+	if !g.refExists(repoRoot, "refs/heads/"+branch+"^{commit}") {
+		return nil, false, nil
+	}
+	out, err := g.run(repoRoot, "log", "--format=%h%x09%s", "refs/heads/"+branch, "--not", "--remotes=origin")
+	if err != nil {
+		return nil, false, err
+	}
+	commits := []domain.CommitRef{}
+	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+		if sha, subject, ok := strings.Cut(line, "\t"); ok {
+			commits = append(commits, domain.CommitRef{Sha: sha, Subject: subject})
+		}
+	}
+	return commits, true, nil
 }
 
 // HeadFile returns the content of file (relative to the worktree root) at HEAD.
@@ -524,11 +618,15 @@ func (g *Gateway) DiscoverFlutterRepos(scope string) ([]domain.DiscoveredFlutter
 	for _, root := range keys {
 		if repo, ok := flutterRepoAt(root); ok {
 			repos = append(repos, repo)
+			continue
 		}
+		// No pubspec.yaml at the root: list the packages one level below it, each
+		// selected as <repo>:<subpath>.
+		repos = append(repos, packagesBelow(root)...)
 	}
 
 	if len(repos) == 0 {
-		return nil, domain.NewError(domain.CategoryPrecondition, 3, "No Flutter repositories were discovered in execution scope.", "A repository is considered Flutter when it has pubspec.yaml at repo root.", nil)
+		return nil, domain.NewError(domain.CategoryPrecondition, 3, "No Flutter repositories were discovered in execution scope.", "A repository is considered Flutter when it has pubspec.yaml at repo root, or, when it has none, packages exactly one level below it (select them as <repo>:<subpath>).", nil)
 	}
 
 	return repos, nil
@@ -542,6 +640,69 @@ func flutterRepoAt(root string) (domain.DiscoveredFlutterRepo, bool) {
 		return domain.DiscoveredFlutterRepo{}, false
 	}
 	return domain.DiscoveredFlutterRepo{Name: filepath.Base(root), RepoRoot: root, PackageName: pkgName}, true
+}
+
+// packagesBelow lists the packages exactly one level below root: the folders
+// with a pubspec.yaml that has a name. It returns nothing when root has its own
+// pubspec.yaml (an ordinary repository) or none of its subfolders is a package.
+// Hidden folders and generated or third-party trees are not searched.
+func packagesBelow(root string) []domain.DiscoveredFlutterRepo {
+	if _, err := os.Stat(filepath.Join(root, "pubspec.yaml")); err == nil {
+		return nil
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return nil
+	}
+	var out []domain.DiscoveredFlutterRepo
+	for _, entry := range entries {
+		name := entry.Name()
+		if !entry.IsDir() || strings.HasPrefix(name, ".") || skippedPackageDirs[name] {
+			continue
+		}
+		if pkgName, ok := readPubspecName(filepath.Join(root, name, "pubspec.yaml")); ok {
+			out = append(out, domain.DiscoveredFlutterRepo{Name: filepath.Base(root), RepoRoot: root, PackageName: pkgName, Subpath: name})
+		}
+	}
+	return out
+}
+
+// skippedPackageDirs are never taken for a package when detecting the packages
+// of a repository: they hold generated or third-party code.
+var skippedPackageDirs = map[string]bool{"build": true, "node_modules": true, "Pods": true, "vendor": true}
+
+// DetectRepoPackages lists the packages exactly one level below the root of a
+// repository that has no pubspec.yaml there. An ordinary repository, or a folder
+// that is not a git repository, has none.
+func (g *Gateway) DetectRepoPackages(repoRoot string) ([]domain.DiscoveredFlutterRepo, error) {
+	root := domain.NormalizePath(repoRoot)
+	if root == "" {
+		return nil, nil
+	}
+	if _, err := os.Stat(filepath.Join(root, ".git")); err != nil {
+		return nil, nil
+	}
+	return packagesBelow(root), nil
+}
+
+// InspectRepoPackage reports whether <repoRoot>/<subpath> is a package of the
+// git repository at repoRoot: a folder with a pubspec.yaml that has a name. The
+// subpath is relative to the repository root and may be nested deeper than one
+// level when the user names it.
+func (g *Gateway) InspectRepoPackage(repoRoot, subpath string) (domain.DiscoveredFlutterRepo, bool, error) {
+	root := domain.NormalizePath(repoRoot)
+	sub, ok := domain.CleanSubpath(subpath)
+	if root == "" || !ok {
+		return domain.DiscoveredFlutterRepo{}, false, nil
+	}
+	if _, err := os.Stat(filepath.Join(root, ".git")); err != nil {
+		return domain.DiscoveredFlutterRepo{}, false, nil
+	}
+	name, found := readPubspecName(filepath.Join(root, filepath.FromSlash(sub), "pubspec.yaml"))
+	if !found {
+		return domain.DiscoveredFlutterRepo{}, false, nil
+	}
+	return domain.DiscoveredFlutterRepo{Name: filepath.Base(root), RepoRoot: root, PackageName: name, Subpath: sub}, true, nil
 }
 
 // InspectFlutterRepo reports whether path itself is a Flutter repository: a
@@ -923,20 +1084,40 @@ func (g *Gateway) baseRef(repoRoot, base string) (ref, compared string, ok bool)
 	return "", "", false
 }
 
-// ClosestBase picks, among candidates, the base closest to branch by
-// merge-base distance (commits only on one side plus commits only on the
-// other, measured with rev-list --left-right --count). Candidates that do not
-// resolve are ignored; ties keep the order of candidates.
+// ClosestBase is the first of ClosestBases.
 func (g *Gateway) ClosestBase(repoRoot, branch string, candidates []string) (string, bool) {
-	branch = strings.TrimSpace(branch)
-	if branch == "" || !g.refExists(repoRoot, "refs/heads/"+branch+"^{commit}") {
+	best, ok := g.ClosestBases(repoRoot, branch, candidates)
+	if !ok {
 		return "", false
 	}
-	best, bestDistance := "", -1
+	return best[0], true
+}
+
+// ClosestBases picks, among candidates, every base at the smallest merge-base
+// distance (commits only on either side) from branch, in candidate order. More
+// than one entry means a tie: the closest base is ambiguous. Candidates that do
+// not resolve, or that are the branch itself, are skipped.
+func (g *Gateway) ClosestBases(repoRoot, branch string, candidates []string) ([]string, bool) {
+	branch = strings.TrimSpace(branch)
+	if branch == "" || !g.refExists(repoRoot, "refs/heads/"+branch+"^{commit}") {
+		return nil, false
+	}
+	var best []string
+	bestDistance := -1
+	seen := map[string]bool{}
 	for _, candidate := range candidates {
 		ref, _, ok := g.baseRef(repoRoot, candidate)
 		if !ok || candidate == branch {
 			continue
+		}
+		// Two candidates on the same commit (a seed master next to main) are
+		// the same base, not a tie.
+		if sha, err := g.run(repoRoot, "rev-parse", "--verify", "--quiet", ref+"^{commit}"); err == nil {
+			if sha = strings.TrimSpace(sha); seen[sha] {
+				continue
+			} else {
+				seen[sha] = true
+			}
 		}
 		out, err := g.run(repoRoot, "rev-list", "--left-right", "--count", ref+"...refs/heads/"+branch)
 		if err != nil {
@@ -951,11 +1132,14 @@ func (g *Gateway) ClosestBase(repoRoot, branch string, candidates []string) (str
 		if errL != nil || errR != nil {
 			continue
 		}
-		if d := left + right; bestDistance < 0 || d < bestDistance {
-			best, bestDistance = candidate, d
+		switch d := left + right; {
+		case bestDistance < 0 || d < bestDistance:
+			best, bestDistance = []string{candidate}, d
+		case d == bestDistance:
+			best = append(best, candidate)
 		}
 	}
-	return best, best != ""
+	return best, len(best) > 0
 }
 
 // SquashMergedInto reports whether branch has commits of its own whose combined

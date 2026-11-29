@@ -1771,12 +1771,12 @@ func TestMCPServeToolsListContainsAllTools(t *testing.T) {
 	}
 
 	wantTools := []string{
-		"list_worktrees", "create_worktree", "add_repo",
+		"list_worktrees", "create_worktree", "add_repo", "remove_repo",
 		"complete_worktree", "pubget", "clean_worktree",
 		"get_config", "set_config", "unset_config", "list_config", "get_version",
 		"discover_repos", "inspect_repo", "list_branches",
 		"plan_create", "create_workspace", "workspace_status", "doctor", "prune", "verify_remote",
-		"link_remote", "unlink_remote", "check_unlinked",
+		"link_remote", "unlink_remote", "check_unlinked", "sync_workspace", "push_workspace",
 		"list_profiles", "get_profile", "import_profile", "export_profile", "sync_profile", "remove_profile", "show_config",
 	}
 	if len(tools) != len(wantTools) {

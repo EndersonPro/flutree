@@ -156,23 +156,16 @@ func TestStablePathDoctorFixRepairsDeletedVersionedPath(t *testing.T) {
 	}
 }
 
-func TestStablePathDoctorFixRefusesCommentedJSONCWithoutForce(t *testing.T) {
+func TestStablePathDoctorFixKeepsCommentsInJSONCWithoutForce(t *testing.T) {
 	b := newBrewLayout(t)
 	vscode := filepath.Join(appDir(b.home, "Code"), "User", "mcp.json")
-	mustWrite(t, vscode, "{\n  // my servers\n  \"servers\": {\"flutree\": {\"type\":\"stdio\",\"command\":\""+b.cellar+"\",\"args\":[\"mcp\",\"serve\"]}}\n}\n")
+	original := "{\n  // my servers\n  \"servers\": {\"flutree\": {\"type\":\"stdio\",\"command\":\"" + b.cellar + "\",\"args\":[\"mcp\",\"serve\"]}}\n}\n"
+	mustWrite(t, vscode, original)
 	res := b.run(t, "mcp", "doctor", "--client", "vscode", "--fix", "--yes")
-	if res.code == 0 {
-		t.Fatalf("commented JSONC must be refused without --force:\n%s", res.stdout)
-	}
+	res.requireCode(t, 0)
 	data, _ := os.ReadFile(vscode)
-	if !strings.Contains(string(data), "// my servers") {
-		t.Fatalf("file must be untouched:\n%s", data)
-	}
-	forced := b.run(t, "mcp", "doctor", "--client", "vscode", "--fix", "--yes", "--force")
-	forced.requireCode(t, 0)
-	data, _ = os.ReadFile(vscode)
-	if !strings.Contains(string(data), b.shim) {
-		t.Fatalf("--force should rewrite to the stable path:\n%s", data)
+	if want := strings.Replace(original, b.cellar, b.shim, 1); string(data) != want {
+		t.Fatalf("only the command may change, comments stay (no --force needed):\nwant %q\ngot  %q", want, data)
 	}
 }
 

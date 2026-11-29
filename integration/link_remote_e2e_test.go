@@ -295,8 +295,11 @@ func TestLinkRemoteFollowsTransitiveDependenciesThroughAHubAndWritesPackageOverr
 			t.Errorf("root must override %s: %+v", pkg, res.Repos)
 		}
 	}
-	if hasEntry(res, "root-app", "mono") {
-		t.Error("mono is not a dependency of anything: it must not be overridden")
+	// The default root rule: every workspace package, even one nothing depends on
+	// (--root-only-graph, see TestLinkRemoteRootOnlyGraphKeepsTheStrictGraphRule,
+	// brings back the strict graph).
+	if !hasEntry(res, "root-app", "mono") {
+		t.Error("the root overrides every workspace package, mono included")
 	}
 	inner := entryOf(t, res, "root-app", "inner")
 	if inner.URL != s.origin["mono"] || inner.Path != "packages/inner" || inner.Repo != "mono" || inner.Ref != "feature/ticket-1" {
@@ -420,6 +423,115 @@ func TestLinkRemoteUnreachableOriginIsATypedNetworkError(t *testing.T) {
 		t.Fatalf("expected the typed fetch error, got code %d\n%s", res.code, res.stderr)
 	}
 	s.requirePubspecsUnchanged(t, "unreachable origin")
+}
+
+func TestLinkRemoteStopsBeforePlanningWhenOriginCannotBeChecked(t *testing.T) {
+	s := newLinkScenario(t)
+	s.pushAll(t)
+	runGit(t, s.wt["pkg-a"], "remote", "set-url", "origin", filepath.Join(s.home, "gone.git"))
+
+	for _, args := range [][]string{
+		{"link-remote", s.name, "--json"},
+		{"link-remote", s.name, "--dry-run", "--json"},
+		{"link-remote", s.name, "--on-unpushed", "continue", "--on-conflict", "take-over"}, // must not hide it
+	} {
+		res := s.run(t, args...)
+		if res.code == 0 || !strings.Contains(res.stderr, "could not check branches on origin: ") {
+			t.Fatalf("%v: expected 'could not check branches on origin: <reason>', got code %d\n%s", args, res.code, res.stderr)
+		}
+		if res.stdout != "" {
+			t.Errorf("%v: nothing is planned or printed on stdout:\n%s", args, res.stdout)
+		}
+	}
+	s.requirePubspecsUnchanged(t, "unreachable origin")
+}
+
+func TestLinkRemoteOfflinePlansWithoutAskingOrigin(t *testing.T) {
+	s := newLinkScenario(t)
+	runGit(t, s.wt["pkg-a"], "remote", "set-url", "origin", filepath.Join(s.home, "gone.git"))
+
+	res := s.link(t, "--offline", "--dry-run")
+	if res.RemoteChecked || len(res.Branches) != 0 || len(res.Unpushed) != 0 {
+		t.Errorf("offline asks nobody: remote_checked=%v branches=%v unpushed=%v", res.RemoteChecked, res.Branches, res.Unpushed)
+	}
+	if w := strings.Join(res.Warnings, "\n"); !strings.Contains(strings.ToLower(w), "offline") || !strings.Contains(w, "not checked") {
+		t.Errorf("the warning says origin was not checked: %s", w)
+	}
+	if len(res.PushOrder) == 0 || !hasEntry(res, "root-app", "pkg_a") {
+		t.Errorf("the plan is still complete: %+v", res)
+	}
+	text := s.run(t, "link-remote", s.name, "--offline", "--dry-run")
+	text.requireCode(t, 0)
+	if !strings.Contains(strings.ToLower(text.stdout), "offline") {
+		t.Errorf("the text report warns too:\n%s", text.stdout)
+	}
+	applied := s.link(t, "--offline")
+	if !applied.Applied || applied.RemoteChecked {
+		t.Errorf("offline can apply: %+v", applied)
+	}
+}
+
+func TestLinkRemoteTakeOverMergesIntoASingleManagedBlockPerFile(t *testing.T) {
+	s := newLinkScenario(t)
+	s.pushAll(t)
+	manual := s.pubspec["root-app"] + "\ndependency_overrides:\n  # mine\n  pkg_a:\n    path: ../manual/pkg_a\n  other:\n    path: ../manual/other\n  pkg_hub:\n    path: ../manual/pkg_hub\n"
+	writeFile(t, filepath.Join(s.wt["root-app"], "pubspec.yaml"), manual)
+
+	res := s.link(t, "--on-conflict", "take-over")
+	if !entryOf(t, res, "root-app", "pkg_a").TookOver || !entryOf(t, res, "root-app", "pkg_hub").TookOver {
+		t.Fatalf("both manual entries are taken over: %+v", res.Repos)
+	}
+	got := s.read(t, "root-app", "pubspec.yaml")
+	if n := strings.Count(got, "# flutree:managed-begin"); n != 1 {
+		t.Fatalf("a file holds ONE managed block, found %d:\n%s", n, got)
+	}
+	if strings.Count(got, "# flutree:managed-end") != 1 || !strings.Contains(got, "  other:\n    path: ../manual/other") {
+		t.Errorf("the untouched manual entry stays outside the block:\n%s", got)
+	}
+	relinked := s.link(t, "--on-conflict", "take-over")
+	if r, _ := repoResult(relinked, "root-app"); r.Status != "unchanged" {
+		t.Errorf("relinking the merged block is idempotent: %+v", r)
+	}
+	s.run(t, "unlink-remote", s.name).requireCode(t, 0)
+	if back := s.read(t, "root-app", "pubspec.yaml"); back != manual {
+		t.Errorf("unlink must give the manual file back byte for byte:\n--- want\n%s\n--- got\n%s", manual, back)
+	}
+}
+
+func TestLinkRemoteNestedPackageGetsItsOwnManagedBlock(t *testing.T) {
+	s := newLinkScenario(t)
+	s.pushAll(t)
+	// The nested package packages/inner of the mono repository depends on pkg_a.
+	nested := "name: inner\n" + linkSDK + "\ndependencies:\n  pkg_a:\n    git:\n      url: " + s.origin["pkg-a"] + "\n      ref: main\n"
+	writeFile(t, filepath.Join(s.wt["mono"], "packages", "inner", "pubspec.yaml"), nested)
+
+	res := s.link(t)
+	var found domain.LinkRemoteRepo
+	for _, r := range res.Repos {
+		if r.Package == "inner" {
+			found = r
+		}
+	}
+	wantFile := filepath.Join(s.wt["mono"], "packages", "inner", "pubspec.yaml")
+	if found.Pubspec != wantFile || len(found.Entries) != 1 || found.Entries[0].Package != "pkg_a" {
+		t.Fatalf("the nested package is reported with its own pubspec and entry: %+v", res.Repos)
+	}
+	got := s.read(t, "mono", "packages/inner/pubspec.yaml")
+	if strings.Count(got, "# flutree:managed-begin ticket-1") != 1 || !strings.Contains(got, "url: "+s.origin["pkg-a"]) {
+		t.Errorf("the nested pubspec.yaml holds its own block:\n%s", got)
+	}
+	if rootOfRepo := s.read(t, "mono", "pubspec.yaml"); rootOfRepo != s.pubspec["mono"] {
+		t.Errorf("the repository's root pubspec.yaml is not the nested package's:\n%s", rootOfRepo)
+	}
+	if check := s.run(t, "check-unlinked", s.wt["mono"]); check.code != 1 {
+		t.Errorf("check-unlinked sees the nested block, exit %d", check.code)
+	}
+	un := s.run(t, "unlink-remote", s.name, "--json")
+	un.requireCode(t, 0)
+	if back := s.read(t, "mono", "packages/inner/pubspec.yaml"); back != nested {
+		t.Errorf("unlink restores the nested pubspec.yaml byte for byte:\n%s", back)
+	}
+	s.requirePubspecsUnchanged(t, "after nested round trip")
 }
 
 func TestLinkRemotePrintsPushOrderLeavesFirstRootLast(t *testing.T) {
@@ -607,6 +719,8 @@ func TestCheckUnlinkedExitCodes(t *testing.T) {
 func TestUnlinkRemotePinReplacesTheManagedEntryOutsideTheBlock(t *testing.T) {
 	s := newLinkScenario(t)
 	s.pushAll(t)
+	runGit(t, s.wt["pkg-a"], "tag", "v1.0.0")
+	runGit(t, s.wt["pkg-a"], "push", "origin", "v1.0.0")
 	s.link(t)
 
 	if res := s.run(t, "unlink-remote", s.name, "--pin", "nothing=v1"); res.code != 2 || !strings.Contains(res.stderr, "no managed override") {

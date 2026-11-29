@@ -400,7 +400,9 @@ func resolveRepoPath(svc MCPServices, scope, selector string) string {
 // to exist on disk for path selectors. RepoRoot is empty when a name cannot be
 // located; Name is always set.
 func resolveRepo(svc MCPServices, scope, selector string) domain.DiscoveredFlutterRepo {
-	sel := strings.TrimSpace(selector)
+	// "<repo>:<subpath>" names a package of the repository: bases, project
+	// settings and paths belong to the repository itself.
+	sel := repoPart(strings.TrimSpace(selector))
 	if p := expandPath(sel); p != "" {
 		return domain.DiscoveredFlutterRepo{Name: filepath.Base(p), RepoRoot: filepath.Clean(p)}
 	}
@@ -434,6 +436,10 @@ func packageCandidates(svc MCPServices, scope, rootRepo string) []string {
 	var out []string
 	for _, r := range repos {
 		if r.Name == rootRepo || r.PackageName == rootRepo || (rootPath != "" && r.RepoRoot == rootPath) {
+			continue
+		}
+		if r.Selector != "" {
+			out = append(out, r.Selector) // a package of a repository without a root pubspec.yaml
 			continue
 		}
 		out = append(out, r.Name)
@@ -502,5 +508,39 @@ func localBaseConfirmer(ctx context.Context) func(string) (bool, error) {
 		}
 		b, _ := ans.content["confirm"].(bool)
 		return b, nil
+	}
+}
+
+// elicitChoice asks one closed-options question (an enum field named field). It
+// returns the chosen option, or a ready tool result when the user declined,
+// cancelled, answered something outside options, or picked "cancel": nothing may
+// be executed then. pending holds the result fields of that stop.
+func elicitChoice(ctx context.Context, message, field, title, description string, options []string, pending map[string]any) (string, *mcpCallToolResult) {
+	ans := askUser(ctx, message, map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			field: map[string]any{
+				"type":        "string",
+				"title":       title,
+				"description": description,
+				"enum":        options,
+			},
+		},
+		"required": []string{field},
+	})
+	switch ans.outcome {
+	case askAccepted:
+		// Fail closed: an accept without a valid option is a decline.
+		v, _ := ans.content[field].(string)
+		for _, o := range options {
+			if o == v && v != linkChoiceCancel {
+				return v, nil
+			}
+		}
+		return "", declinedResult(pending, askDeclined)
+	case askUnsupported:
+		return "", declinedResult(pending, askCancelled)
+	default:
+		return "", declinedResult(pending, ans.outcome)
 	}
 }

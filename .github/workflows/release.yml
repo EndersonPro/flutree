@@ -36,6 +36,10 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+      - name: Release notes check (MIGRATION and CHANGELOG)
+        # HEAD is at the release tag here: fails when docs/MIGRATION.md still
+        # has "Next release (unreleased)" or a section lacks "### Deprecated".
+        run: go test ./integration -run 'TestReleaseDiscipline|TestCheckReleaseNotes' -count=1
       - uses: goreleaser/goreleaser-action@v7
         with:
           # Pinned to concrete v2 release; update deliberately after vetting changelog.

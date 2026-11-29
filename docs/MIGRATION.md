@@ -10,6 +10,314 @@ Each item states what changed, who is affected and what to do.
 
 ## Next release (unreleased)
 
+### Fixed: sync in linked workspaces and push to an existing branch
+
+- `flutree sync` on a workspace linked by `link-remote` now works when the only uncommitted change of a
+  repository is the managed block: the block is set aside during the update and restored (or regenerated
+  when upstream changed the `pubspec.yaml`); `sync --offline` also keeps the link refresh offline.
+- `flutree push` and `status` (`ready_to_push`) compare a branch that already exists on origin with
+  `origin/<branch>` itself, not with every origin ref: a ticket branch fast-forwarded to a newer
+  `origin/main` is pushed, and a branch that only lags behind its own remote branch is skipped as
+  "behind origin". **Who is affected:** nobody who relied on the old, wrong "up to date" answer.
+
+### New: create --from-existing
+
+- `flutree create --from-existing` (MCP `from_existing` on `plan_create` and `create_workspace`) joins or
+  restores a ticket whose branches already exist. Per repository it uses the existing local or `origin`
+  branch (case-insensitive match, real name reported), creates it from the base branch only when neither
+  has it, fetches `origin` (never resets, rebases or forces), tracks `origin/<branch>`, fast-forwards a
+  local branch that is behind and keeps one that holds commits of its own. A branch that diverged from
+  `origin` refuses the create before anything is made (`precondition`, `details {repo, branch, ahead,
+  behind}`). `--json` / the plan add `branch_plan`; the result adds `linked`, `linked_files`,
+  `linked_as` and `warnings`. `--offline` (MCP `offline`) reads local refs. **Who is affected:** nobody:
+  the flags are new, plain `create` and `--reuse-existing-branch` behave as before.
+
+### New: sync
+
+- `flutree sync <workspace>` (MCP `sync_workspace`) brings `origin/<base>` into every repository of
+  a workspace, with a per-repository report (`flutree.sync/v1` in `--json`). A branch with no commits
+  of its own is fast-forwarded, one with its own commits gets `git merge --no-edit origin/<base>`;
+  `--ff-only` and `--rebase` are explicit. A dirty, detached, mid-merge or baseless repository is
+  skipped with a reason; a conflict is aborted and reported while the others still sync; the local
+  base branch is never moved. `--dry-run` plans without changing a worktree, `--offline` uses the
+  local refs, and applying needs `--yes` (MCP: confirmation). Exit `0` all synced, `1` conflict or
+  failure, `2` input or no confirmation, `3` a repository was skipped. Nothing existing changes.
+
+### New: `push` and `ready_to_push`
+
+- **What changed:** all additive. New command `flutree push <workspace> [--dry-run] [--yes] [--offline]` and
+  MCP tool `push_workspace` (33 tools with it): pushes the workspace branches in dependency order (leaves
+  first, root last), only `git push [-u] origin <branch>`, never forced, stopping at the first failure; without
+  `--yes` it prints the plan. `status --json` and `workspace_status` gain `ready_to_push` (unpushed commits and
+  branches missing on origin that have commits of their own, from local refs, no fetch; a new branch without commits stays visible per repo as `new_branch: true`); `status --remote` / `remote=true` asks origin.
+- **Who is affected:** consumers that validate JSON against a closed schema, and MCP clients that allow-list
+  tools by name (add `push_workspace`).
+- **What to do:** nothing, unless you adopt `push`.
+
+### Changed behavior
+
+- `flutree mcp doctor --fix` without a terminal and without `--yes` now prints the plan and then
+  `Confirmation required in non-interactive mode. Re-run interactively or provide --yes.` (exit
+  `2`, nothing changed) in text mode too, like `--json`; it used to end with `Prompt aborted by
+  user.` after a prompt nobody could answer. **What to do:** pass `--yes` in scripts.
+- `flutree unlink-remote` (MCP `unlink_remote`) now refuses to remove a managed block whose
+  content differs from what `link-remote` wrote. It lists the changed lines per file, fails with a `precondition` error (process exit `1`; MCP:
+  `isError` with category `precondition`) and changes nothing in any repository. New blocks carry
+  `# flutree:sum` fingerprint comment lines before `# flutree:managed-end`; blocks written by
+  older versions have none, are never checked and unlink as before. **Who is affected:** scripts
+  that edit a block by hand and then run `unlink-remote`. **What to do:** review the listed
+  lines, or pass `--force` (MCP `force: true`) to remove the block anyway. An unedited block
+  unlinks byte-identically as before, and an older flutree still removes a block written by
+  this version (it removes every line between the markers). When the `# flutree:sum` lines
+  themselves were edited the refusal says "the checksum lines were edited" instead of
+  listing every line of the block.
+- `unlink-remote --pin <package>=<ref>` (MCP `pin`) now looks the ref up on the package's
+  origin (`git ls-remote` over tags and branches) before writing anything: a tag or a branch
+  that exists on origin is accepted; a full 40-character commit sha cannot be looked up, so it
+  is accepted with a warning; a ref origin has as neither fails (exit `2`, "Ref '<ref>' ...
+  does not exist on origin"); an origin that cannot be asked is a `git` error `could not check
+  ref <ref> of <package> on origin: <reason>`; nothing is written in either failure.
+  **What to do:** push the tag or branch first, or pass `--offline` (MCP `offline: true`) to
+  skip the check. `--json` gains `remote_checked` (true only when origin was asked about at
+  least one pin: false without `--pin`, with `--offline`, or when every pin is a sha) and
+  `pins[{package, ref, kind, checked}]` (only when something was pinned).
+- `status` and `doctor` (and MCP `workspace_status` / `doctor`) report stale block overrides
+  (`stale_overrides[{file, package, ref, branch}]`, additive). Read-only.
+- `add-repo` (MCP `add_repo`) on a linked workspace (managed blocks written by `link-remote`) now
+  re-runs `link-remote` for the new repositories and reports `link_refresh` (`--json`; additive,
+  absent for a workspace that is not linked). If the refresh fails the add is kept, the error is
+  in `link_refresh.error` and the exit code is `1` (MCP: `isError`). **Who is affected:** anyone
+  who linked a workspace and then ran `add-repo`; the managed blocks used to stay as they were.
+  **What to do:** nothing; pass `--no-relink` (MCP `relink: false`) to keep the old behavior and
+  run `link-remote` yourself. A workspace that is not linked is unchanged.
+- New: `flutree remove-repo <workspace> --repo <selector> [--force] [--dry-run] [--yes]
+  [--no-relink]` and the MCP tool `remove_repo` (32 tools in total; additive, nothing existing
+  changes). It removes one package repository from a workspace (worktree, registry entry,
+  override entries, `.code-workspace` folder, managed blocks of a linked workspace) and keeps the
+  branch (the output prints `git branch -d <branch>`). **Who is affected:** MCP clients that
+  allow-list tools by name need `remove_repo` added. **What to do:** nothing, unless you adopt it.
+
+`list` (and `flutree://workspaces`) now counts the package repositories of a
+workspace from the whole registry, so `package_count` is no longer `0` when you
+run it inside the root repository and the packages live in other ones. A
+workspace with a repository whose packages live in subfolders also gets an
+additive `member_count` (the number of packages); it is omitted otherwise.
+
+### MCP `link_remote` asks its decisions through elicitation
+
+- **What changed:** a client that supports elicitation is now asked each
+  `link_remote` decision with a closed-options form instead of receiving
+  `needs_user_input` (`status: "decision_required"`): `on_conflict`
+  (`take-over` | `keep` | `abort`), `on_unpushed` (`continue` | `abort`) and,
+  when a package's dependency graph cannot be detected, `package_overrides`
+  (`all` | `none` | `cancel`; before, a `precondition` error). A declined or
+  cancelled form changes nothing and returns `user_declined`; an argument the
+  agent passes is never asked again. Clients that cannot elicit get exactly the
+  previous results.
+- **Who is affected:** agents on eliciting clients that handled
+  `decision_required` themselves now see those questions answered by the user
+  directly.
+
+### `mcp install --repair` applies without asking
+
+- **What changed:** nothing in behavior. `--repair` is the explicit order to
+  repair: it applies without a terminal and without a confirmation flag, and it
+  reports each changed file and its backup (text and `--json`). This is now
+  documented, together with the difference from `mcp doctor --fix`, which needs
+  `--yes` without a terminal.
+
+### `link-remote`: the root overrides every workspace package, packages get their own overrides
+
+- **What changed:** (1) By default the ROOT now gets a git override for EVERY
+  workspace package, not only for the ones its `pubspec.yaml` reaches. Before, a
+  root that reached the packages through a hub that is not a workspace member got
+  an empty plan and exit code `0`. `--root-only-graph` (or the profile key
+  `link_remote.root_only_graph: true`) brings back the strict graph rule. (2)
+  Package repositories get overrides for the siblings in their own resolved graph
+  (`pubspec.lock`, else the hub's cached or cloned `pubspec.yaml`); when that
+  graph cannot be detected `link-remote` now stops instead of skipping the
+  package. `--package-overrides graph|all|none` (profile key
+  `link_remote.package_overrides`) chooses: `all` links every sibling package (never the root app), `none`
+  only the root; a sibling of the same repository declared by git URL also gets
+  an override to the ticket branch. (3) A workspace with packages where nothing would be linked
+  exits non-zero with an explanation. (4) If origin cannot be queried
+  `link-remote` stops with `could not check branches on origin: <reason>` before
+  planning, also with `--on-unpushed continue`; `--offline` plans without the
+  check (`remote_checked: false`). (5) With `--on-conflict take-over` a file
+  holds ONE managed block (the manual entries move into it as `# flutree:was`
+  lines and `unlink-remote` still restores the file byte for byte); nested
+  packages inside a repository get their own block in their own `pubspec.yaml`,
+  and `unlink-remote` / `check-unlinked` handle those files. (6) `--json` and the
+  MCP result gain `root_rule`, `package_overrides`, `remote_checked`, `cycles`,
+  `delivery` and `entries[].reason`; nothing was renamed or removed.
+- **Who is affected:** anyone whose `link-remote` run now writes more overrides
+  (the root rule, package blocks), whose scripts relied on `link-remote` exiting
+  `0` with an empty plan or on a network failure being ignored, and CI that
+  counts the files holding a block.
+- **What to do:** review the plan with `--dry-run`. Pass `--root-only-graph` to
+  keep the old root behavior. When a package's graph cannot be detected, run
+  `pub get` in its worktree or pass `--package-overrides all|none`. Run
+  `unlink-remote` (or `--pin`) before merging every repository that got a block,
+  packages included, and put `check-unlinked` in the CI of every repository.
+
+### Packages that live in subfolders of a repository: `<repo>:<subpath>`
+
+- **What changed:** a git repository with no `pubspec.yaml` at its root but
+  packages exactly one level below it (a hub with `pkg_a/` and `pkg_b/`) used to
+  be rejected ("A repository is considered Flutter when it has pubspec.yaml at
+  repo root"). Now (1) `create --package` / `--repo` and `add-repo --repo` (and
+  the MCP `packages` / `repos`) accept `<repo>:<subpath>`; discovery
+  (`discover_repos`, the wizards) lists such a repository once per package, and
+  `inspect_repo` answers `is_flutter: false` with `packages`. (2) The repository
+  gets ONE worktree and one branch (`packages/<repo>`); each selected package is
+  a workspace member with its own name, the root's `pubspec_overrides.yaml` points
+  it at its own subfolder, and a member that needs overrides gets its own file
+  next to its own `pubspec.yaml`. `pubget` runs once per member, `status` lists
+  them under `members`, and `add-repo` of another package of an attached
+  repository joins the same worktree. (3) `link-remote` / `unlink-remote` treat
+  the repository as one member (one push step, a git override with
+  `path: <subpath>` per package, a managed block in each member that needs one).
+  (4) The registry record of such a repository gains an optional `subpaths`
+  list; `--json` and MCP results gain `added_packages`, `members`,
+  `selector` / `subpath` and `packages` only for these repositories. Nothing
+  was renamed or removed, and records written by older versions load unchanged.
+- **Who is affected:** scripts and agents that read `discover_repos`
+  rows (a repository without a root `pubspec.yaml` now appears once per package,
+  where it used to be absent), that iterate `selected_packages` (it lists member
+  names) or that pass a bare name for such a repository (it is an `input` error
+  that lists the candidates). Repositories with a root `pubspec.yaml` behave
+  exactly as before.
+- **What to do:** select those packages as `<repo>:<subpath>` and give the
+  repository one base (`--package-base hub=main`); read `subpath` / `selector`
+  from discovery instead of building the selector yourself. Nothing else changes.
+
+### `prune` and `doctor` resolve orphan worktrees, report removals honestly and flag base ties
+
+- **What changed:** (1) A live worktree under `~/Documents/worktrees` whose `.git`
+  file points to a repository the registry does not know used to be listed as
+  `foreign_git` and never removed. Its owner is now resolved from the `gitdir`
+  path and confirmed by that repository's own `git worktree list`; the folder is
+  a `live_worktree` with `owner_from_gitdir: true` and `repo_root` set, and
+  `prune --include-unregistered` removes it with `git worktree remove` in that
+  repository under the usual rules (uncommitted files shown, unpushed commits
+  refused unless named in `--select`). `foreign_git` remains only when the owner
+  cannot be resolved. (2) Paths given to git for a worktree whose folder is gone
+  are compared with symlinks resolved (`/tmp` vs `/private/tmp`), and `prune` no
+  longer says "registry entry and git metadata removed" when git refused to drop
+  the metadata: the message says it was NOT removed and `removed[].git_metadata`
+  (additive) lists, per worktree, `applied`, `already_gone`, `skipped` or
+  `failed` with git's message. When git refuses to drop the metadata (for
+  example a locked worktree) the workspace is reported as `failed` (not
+  `removed`), its registry entry is **kept** so a later `prune` or
+  `doctor --fix` can retry, `prune` exits non-zero, and the failed
+  `git_metadata` entry carries the additive field `manual_fix`: the exact
+  commands to run by hand (`git -C <repo> worktree remove --force --force
+  <path>`, `git -C <repo> worktree prune`, then `flutree prune --yes`).
+  `doctor --fix` reports the same `manual_fix` on the failed
+  `remove_worktree_metadata` result and keeps the registry entry; `complete`
+  is unchanged (best effort). (3) When several candidate
+  bases are equally close (for example `develop` and `main`), inference no longer
+  picks the first silently: worktrees carry `base_ambiguous: true` and
+  `base_candidates[{base, compared_to, merged, merge_method}]` (additive, in
+  `prune --json`, `unregistered[]` and `doctor --json` merged_branches items).
+  Merged into every tied base keeps the merged verdict; merged into only some of
+  them counts as unverified (never safe, so `--yes` does
+  not remove it); merged into none is only reported. `doctor` reports a merge
+  into one of the tied bases with the tie and acts on nothing. Two bases on the
+  same commit are one base, not a tie. `complete` does not infer bases and is
+  unchanged.
+- **Who is affected:** scripts that treated every `foreign_git` entry as
+  untouchable (orphan worktrees of other repositories are now `live_worktree`
+  and removable with `--include-unregistered`), that parsed the old success
+  message of a removal or treated a `removed` status as final when git still listed the worktree, or that relied on a squash-merged workspace with tied
+  bases being a safe candidate.
+- **What to do:** nothing for most users. Check `owner_from_gitdir` / `repo_root`
+  before removing an orphan, read `removed[].git_metadata` instead of the message,
+  and pass `--base <branch>` (MCP `base`) to decide a `base_ambiguous` worktree.
+
+### `doctor` items carry `base_source`; `link_remote` errors name tool arguments
+
+- **What changed:** `doctor --json` (and the `doctor` MCP tool) `merged_branches`
+  items now carry `base_source` (`recorded`, `flag`, `config`, `origin_head` or
+  `closest`) next to `base_branch` and `base_inferred`, as `prune` already did.
+  Unregistered live worktrees in `prune --include-unregistered --json` (and the
+  `prune` MCP tool) carry `base_source` next to `base_inferred` too.
+  The `link_remote` MCP tool now words its errors with the tool arguments
+  (`package_overrides`, `root_only_graph`, `via_hub`, `hub`, `on_conflict`,
+  `on_unpushed`, `offline`) instead of the CLI flags; for example the
+  no-detection-source error says to pass `package_overrides` `all` or `none`.
+  The CLI keeps its flag wording.
+- **Who is affected:** consumers that compare the exact doctor item field set,
+  and clients that match on the `--package-overrides` text of a `link_remote`
+  error.
+- **What to do:** ignore unknown fields; read the `package_overrides` argument
+  name instead of the flag. Nothing was renamed or removed.
+
+### `complete --delete-merged-branches` deletes proven squash merges, infers bases and lists what is at risk
+
+- **What changed:** (1) `complete --delete-merged-branches` now uses the same
+  merge detector as `prune` and `doctor`. A branch merged into `origin/<base>` is
+  still deleted with `git branch -d`; a branch whose squash or rebase merge is
+  proven (its content is already in `origin/<base>`) is now deleted with
+  `git branch -D`. Before, such a branch was kept as "not merged". `-D` is used
+  only with that proof; anything unproven is kept with a reason. Each outcome in
+  `branches[]` gains `merge_method` (`ancestor` or `squash`). (2) A record without
+  `base_branch` no longer keeps its branch with "no base branch recorded": the
+  base is inferred like `prune` does (configured default base, then `origin/HEAD`,
+  then the closest of `develop`, `main`, `master`) and the outcome shows
+  `base_branch`, `base_inferred`, `base_source`. On a tie the branch is kept and
+  `base_ambiguous` and `base_candidates` are reported (`complete` has no `--base`: the
+  message says to record `base_branch` with `config set --project`). Records with a recorded base
+  behave as before. (3) A branch with commits on no origin ref (unpushed) is never
+  deleted (`unpushed_commits` says how many); a squash-merged branch you never
+  pushed is therefore kept. (4) A refused dirty worktree now lists, per
+  repository, the uncommitted files and the unpushed commits in the message and in
+  `error.details.at_risk` (`--json`, MCP tool error); a completed result gains
+  `at_risk` when there are dirty files or unpushed commits (it is absent
+  otherwise). Unpushed commits warn but never block.
+- **Who is affected:** scripts and agents that relied on a squash-merged branch
+  surviving `complete --delete-merged-branches`, or that parsed the old "no base
+  branch recorded" reason. Output without the flag is unchanged except for the
+  additive `at_risk` field when something is dirty or unpushed.
+- **What to do:** nothing to keep the safe behavior. To keep a squash-merged
+  branch, do not pass `--delete-merged-branches` (branches are kept by default) or
+  recover it from the reflog. Push the branch first if you want it deleted.
+
+### `mcp install --repair` edits only the command in place
+
+- **What changed:** `flutree mcp install --repair` (and `mcp doctor --fix` /
+  `doctor --fix`, which share it) now replaces only the `command` value of the
+  flutree entry inside the original bytes of the client config. Key order,
+  indentation (spaces or tabs), line endings (LF or CRLF), unrelated keys and
+  servers, and comments (JSONC and TOML) stay exactly as they were. Before, JSON
+  files were re-serialized (keys sorted, 2-space indent) and TOML files were
+  re-marshaled, and a config with comments was refused unless `--force`. Repair
+  never adds an entry; `mcp install` without `--repair` is unchanged.
+- **Who is affected:** anyone who version-controls or diffs their client
+  configs (dotfiles), and scripts that passed `--force` to `--repair`/`--fix` to
+  allow comments.
+- **What to do:** nothing. `--force` is still accepted but no longer needed for
+  repair. A config whose flutree entry has a layout that cannot be edited in
+  place (for example a TOML inline table) and that has comments is reported as
+  an error and left untouched: change its `command` by hand.
+
+### Deprecated
+
+Every release lists its deprecations here (see "Release cadence for breaking
+changes" in `CONTRIBUTING.md`).
+
+- `flutree mcp doctor --force` is deprecated and has no effect: `--fix` edits
+  the `command` value in place and keeps comments, so nothing needs forcing. The
+  flag is still accepted and prints a warning on stderr (never on `--json`
+  stdout). Replacement: none, just drop the flag. Removal: next major version.
+- `flutree mcp install --repair --force` is deprecated in that combination for
+  the same reason: it prints a warning on stderr and the repair is unchanged.
+  Replacement: none, drop `--force`. `flutree mcp install --force` without
+  `--repair` is not deprecated and still overwrites existing entries. Removal of
+  the combination: next major version.
+
+## 2.3.0
+
 ### Deprecated
 
 None. Every release lists its deprecations here (see "Release cadence for

@@ -68,11 +68,30 @@ type PruneWorktree struct {
 	BaseBranch   string `json:"base_branch,omitempty"`
 	BaseInferred bool   `json:"base_inferred"`
 	BaseSource   string `json:"base_source,omitempty"`
+	// BaseAmbiguous is true when several candidate bases were at the same
+	// distance (only with base_source "closest"). BaseCandidates then lists every
+	// one with its own merged state, and BaseBranch is just the first of them.
+	// Merged into some but not all of them is never safe: the worktree counts as
+	// unverified (never safe; unmerged_commits keeps the real count against the
+	// first candidate) until a base is forced with --base.
+	BaseAmbiguous  bool            `json:"base_ambiguous"`
+	BaseCandidates []BaseCandidate `json:"base_candidates,omitempty"`
 	// MergeMethod says how Merged was established: ancestor, squash or forge_pr.
 	MergeMethod string `json:"merge_method,omitempty"`
 	// Warning explains a loss flutree cannot verify, for example
 	// "cannot verify unpushed work: branch <b> not found locally or on origin".
 	Warning string `json:"warning,omitempty"`
+}
+
+// BaseCandidate is one of several bases at the same distance from a branch:
+// the closest-base inference found a tie, so each candidate is checked.
+type BaseCandidate struct {
+	Base       string `json:"base"`
+	ComparedTo string `json:"compared_to,omitempty"`
+	// Merged is true when the branch is merged into this candidate (MergeMethod
+	// says how: ancestor, squash or forge_pr).
+	Merged      bool   `json:"merged"`
+	MergeMethod string `json:"merge_method,omitempty"`
 }
 
 // PruneLoss is what removing a workspace would throw away.
@@ -121,6 +140,23 @@ type PruneRemoval struct {
 	Message string `json:"message,omitempty"`
 	// Kind is "unregistered" for a folder removed with --include-unregistered.
 	Kind string `json:"kind,omitempty"`
+	// GitMetadata reports, per worktree whose folder was already gone, what
+	// happened to git's metadata in the source repository (applied,
+	// already_gone, skipped or failed). A "failed" entry means git still lists that worktree: the
+	// message never says the metadata was removed then.
+	GitMetadata []PruneMetadataResult `json:"git_metadata,omitempty"`
+}
+
+// PruneMetadataResult is the outcome of removing git's metadata of one worktree.
+type PruneMetadataResult struct {
+	Name    string `json:"name"`
+	Path    string `json:"path"`
+	Status  string `json:"status"` // applied | already_gone | skipped | failed
+	Message string `json:"message,omitempty"`
+	// ManualFix is present on a failed entry: the exact shell commands the user
+	// can run to drop git's metadata by hand. The registry entry is kept, so the
+	// last command (`flutree prune --yes`) then forgets it.
+	ManualFix []string `json:"manual_fix,omitempty"`
 }
 
 // PruneSummary counts the report.
@@ -151,14 +187,16 @@ type PruneReport struct {
 
 // Classes of an unregistered folder.
 const (
-	// UnregisteredLiveWorktree is a git worktree of a known source repository.
+	// UnregisteredLiveWorktree is a git worktree of a source repository: a known
+	// one, or one resolved from its gitdir (owner_from_gitdir).
 	UnregisteredLiveWorktree = "live_worktree"
 	// UnregisteredDeadGit is a checkout whose git metadata is gone.
 	UnregisteredDeadGit = "dead_git"
 	// UnregisteredEmptyOrNonGit is an empty or plain (non-git) folder, or a symlink.
 	UnregisteredEmptyOrNonGit = "empty_or_non_git"
-	// UnregisteredForeignGit is a healthy git checkout that no known source
-	// repository owns. It is listed but never removed by prune.
+	// UnregisteredForeignGit is a healthy git checkout whose owning repository
+	// cannot be resolved (neither from the registry nor from its gitdir). It is
+	// listed but never removed by prune.
 	UnregisteredForeignGit = "foreign_git"
 )
 
@@ -172,6 +210,10 @@ type UnregisteredEntry struct {
 	Symlink  bool   `json:"symlink,omitempty"`
 	RepoRoot string `json:"repo_root,omitempty"`
 	Branch   string `json:"branch,omitempty"`
+	// OwnerFromGitdir is true for a live_worktree whose repository (repo_root)
+	// the registry does not know: it was resolved from the gitdir in the
+	// folder's .git file and confirmed by that repository's worktree list.
+	OwnerFromGitdir bool `json:"owner_from_gitdir,omitempty"`
 	// SizeBytes sums regular files; symlinks are never followed.
 	SizeBytes int64 `json:"size_bytes"`
 	// Dirty/DirtyFiles: uncommitted files of a live worktree, or the files a
@@ -181,6 +223,11 @@ type UnregisteredEntry struct {
 	UnmergedCommits int    `json:"unmerged_commits"`
 	BaseBranch      string `json:"base_branch,omitempty"`
 	BaseInferred    bool   `json:"base_inferred"`
+	// BaseSource is the one of PruneWorktree: config, origin_head, closest or flag.
+	BaseSource string `json:"base_source,omitempty"`
+	// BaseAmbiguous and BaseCandidates are the ones of PruneWorktree.
+	BaseAmbiguous  bool            `json:"base_ambiguous"`
+	BaseCandidates []BaseCandidate `json:"base_candidates,omitempty"`
 	// Safe entries are removed by --include-unregistered --yes; the others need
 	// select. Removable is false for foreign_git: prune never removes it.
 	Safe      bool `json:"safe"`

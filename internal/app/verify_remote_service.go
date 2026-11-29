@@ -204,6 +204,7 @@ func classifyVerifyFailure(output string) string {
 		"could not read password", "terminal prompts disabled", "terminal prompt disabled",
 		"repository not found", "invalid username or password", "access denied", "host key verification failed",
 		"http 401", "http 403", "status code 401", "status code 403",
+		"returned error: 401", "returned error: 403",
 	} {
 		if strings.Contains(text, marker) {
 			return domain.VerifyKindCredentials

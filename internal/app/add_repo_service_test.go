@@ -983,3 +983,175 @@ func (f *fakeAddRepoGit) RevParseGitDir(string) error { return nil }
 
 func (f *fakeAddRepoGit) DeleteMergedBranch(string, string) error { return nil }
 func (f *fakeAddRepoGit) DirtyFileCount(string) (int, error)      { return 0, nil }
+
+// --- packages that live in subfolders of a repository without a root pubspec ----
+
+// fakeHubAddGit creates, in every new worktree, the two packages a hub holds.
+type fakeHubAddGit struct{ *fakeAddRepoGit }
+
+func (f *fakeHubAddGit) CreateWorktreeNew(repoRoot, path, branch, startPoint string) error {
+	f.createNewCalls = append(f.createNewCalls, repoRoot+"::"+path+"::"+branch+"::"+startPoint)
+	for _, pkg := range []string{"pkg_a", "pkg_b"} {
+		if err := os.MkdirAll(filepath.Join(path, pkg), 0o755); err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(path, pkg, "pubspec.yaml"), []byte("name: "+pkg+"\n"), 0o644); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func hubAddFixture(t *testing.T) (*fakeHubAddGit, *fakeAddRepoRegistry, string, string) {
+	t.Helper()
+	home := t.TempDir()
+	setTestHome(t, home)
+	container := filepath.Join(home, "Documents", "worktrees", "feature-login")
+	rootPath := filepath.Join(container, "root", "root-app")
+	if err := os.MkdirAll(rootPath, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(rootPath, "pubspec.yaml"), []byte("name: root_app\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rootRepo := filepath.Join(t.TempDir(), "root-repo")
+	hub := filepath.Join(t.TempDir(), "hub")
+	git := &fakeHubAddGit{&fakeAddRepoGit{discovered: []domain.DiscoveredFlutterRepo{
+		{Name: "root-app", RepoRoot: rootRepo, PackageName: "root_app"},
+		{Name: "hub", RepoRoot: hub, PackageName: "pkg_a", Subpath: "pkg_a"},
+		{Name: "hub", RepoRoot: hub, PackageName: "pkg_b", Subpath: "pkg_b"},
+	}}}
+	registry := &fakeAddRepoRegistry{records: []domain.RegistryRecord{{
+		Name: "feature-login", Branch: "feature/login", Path: rootPath, RepoRoot: rootRepo, Status: "active",
+	}}}
+	return git, registry, container, hub
+}
+
+func TestAddRepoAttachesSubpathPackagesToOneWorktreeAndTheNextOneJoinsIt(t *testing.T) {
+	git, registry, container, hub := hubAddFixture(t)
+	service := NewAddRepoService(git, registry, &fakeAddRepoPrompt{})
+	run := func(selectors ...string) domain.AddRepoResult {
+		t.Helper()
+		result, err := service.Run(domain.AddRepoInput{
+			WorkspaceName: "feature-login", ExecutionScope: ".", RepoSelectors: selectors,
+			SyncPolicy: domain.AddRepoSyncNever, NonInteractive: true, PackageBaseBranch: map[string]string{"hub": "main"},
+		})
+		if err != nil {
+			t.Fatalf("add-repo %v: %v", selectors, err)
+		}
+		return result
+	}
+
+	first := run("hub:pkg_a")
+	if len(git.createNewCalls) != 1 || strings.Join(first.AddedRepos, ",") != "hub" || strings.Join(first.AddedPackages, ",") != "hub:pkg_a" {
+		t.Fatalf("first: creates=%v result=%+v", git.createNewCalls, first)
+	}
+	last := registry.upserts[len(registry.upserts)-1]
+	if last.Name != "feature-login__pkg__hub" || strings.Join(last.Subpaths, ",") != "pkg_a" || last.Path != filepath.Join(container, "packages", "hub") {
+		t.Fatalf("record = %+v", last)
+	}
+	overrides, err := os.ReadFile(filepath.Join(container, "root", "root-app", "pubspec_overrides.yaml"))
+	if err != nil || !strings.Contains(string(overrides), "pkg_a:\n    path: ../../packages/hub/pkg_a") {
+		t.Fatalf("root overrides: %v\n%s", err, overrides)
+	}
+
+	// The next package of the same repository joins the worktree: no new branch.
+	second := run("hub:pkg_b")
+	if len(git.createNewCalls) != 1 || len(second.AddedRepos) != 0 || strings.Join(second.AddedPackages, ",") != "hub:pkg_b" {
+		t.Fatalf("second: creates=%v result=%+v", git.createNewCalls, second)
+	}
+	last = registry.upserts[len(registry.upserts)-1]
+	if strings.Join(last.Subpaths, ",") != "pkg_a,pkg_b" || last.CreatedAt != registry.upserts[len(registry.upserts)-2].CreatedAt {
+		t.Fatalf("the record gains the member and keeps its identity: %+v", last)
+	}
+	overrides, _ = os.ReadFile(filepath.Join(container, "root", "root-app", "pubspec_overrides.yaml"))
+	if !strings.Contains(string(overrides), "pkg_b:\n    path: ../../packages/hub/pkg_b") || !strings.Contains(string(overrides), "pkg_a:") {
+		t.Fatalf("root overrides must carry both members:\n%s", overrides)
+	}
+	_ = hub
+}
+
+func TestAddRepoAsksForTheSubpathAndRefusesAnAttachedMember(t *testing.T) {
+	git, registry, _, hub := hubAddFixture(t)
+	service := NewAddRepoService(git, registry, &fakeAddRepoPrompt{})
+	input := domain.AddRepoInput{WorkspaceName: "feature-login", ExecutionScope: ".", SyncPolicy: domain.AddRepoSyncNever, NonInteractive: true,
+		PackageBaseBranch: map[string]string{"hub": "main"}}
+
+	input.RepoSelectors = []string{"hub"}
+	_, err := service.Run(input)
+	var appErr *domain.AppError
+	if !errors.As(err, &appErr) || appErr.Category != domain.CategoryInput || !strings.Contains(appErr.Hint, "hub:pkg_a") || !strings.Contains(appErr.Hint, "hub:pkg_b") {
+		t.Fatalf("a bare repository lists its packages: %v", err)
+	}
+	if len(git.createNewCalls) != 0 {
+		t.Fatal("nothing may be created for an incomplete selection")
+	}
+
+	input.RepoSelectors = []string{"hub:pkg_a"}
+	if _, err := service.Run(input); err != nil {
+		t.Fatal(err)
+	}
+	input.RepoSelectors = []string{hub + ":pkg_a"}
+	if _, err := service.Run(input); !errors.As(err, &appErr) || !strings.Contains(appErr.Message, "already attached") {
+		t.Fatalf("an attached member is refused: %v", err)
+	}
+	ctx, err := service.BuildSelectionContext(AddRepoSelectionContextInput{WorkspaceName: "feature-login", ExecutionScope: "."})
+	if err != nil || len(ctx.Candidates) != 1 || ctx.Candidates[0].Selector() != "hub:pkg_b" {
+		t.Fatalf("the unattached member of an attached repository stays a candidate: %+v, %v", ctx.Candidates, err)
+	}
+}
+
+type fakeLinkRefresher struct {
+	runs    []domain.LinkRemoteInput
+	unlinks []domain.UnlinkRemoteInput
+	result  domain.LinkRemoteResult
+	err     error
+}
+
+func (f *fakeLinkRefresher) Run(in domain.LinkRemoteInput) (domain.LinkRemoteResult, error) {
+	f.runs = append(f.runs, in)
+	return f.result, f.err
+}
+
+func (f *fakeLinkRefresher) Unlink(in domain.UnlinkRemoteInput) (domain.UnlinkRemoteResult, error) {
+	f.unlinks = append(f.unlinks, in)
+	return domain.UnlinkRemoteResult{Unlinked: true, Files: []domain.UnlinkRemoteFile{{Repo: "app", Status: "unlinked"}}}, f.err
+}
+
+func TestRefreshManagedBlocksRunsLinkRemoteWithoutAskingAndContinuesPastUnpushedBranches(t *testing.T) {
+	fake := &fakeLinkRefresher{result: domain.LinkRemoteResult{
+		Applied:  true,
+		Warnings: []string{"Branch of 'core' is not on origin yet: push it before CI can resolve the link."},
+		Repos:    []domain.LinkRemoteRepo{{Repo: "app", Status: "linked"}},
+	}}
+	got := refreshManagedBlocks(fake, "ws", 2)
+	if len(fake.runs) != 1 || fake.runs[0].Name != "ws" || fake.runs[0].OnUnpushed != domain.UnpushedContinue || !fake.runs[0].NonInteractive || fake.runs[0].DryRun {
+		t.Fatalf("link-remote must run once, for real, never asking, continuing past unpushed branches: %+v", fake.runs)
+	}
+	if !got.Applied || got.Error != "" || len(got.Warnings) != 1 || len(got.Repos) != 1 || got.Repos[0].Entries == nil {
+		t.Errorf("refresh = %+v", got)
+	}
+}
+
+func TestRefreshManagedBlocksTakesTheRootBlockOutWhenNoPackageIsLeft(t *testing.T) {
+	fake := &fakeLinkRefresher{}
+	got := refreshManagedBlocks(fake, "ws", 0)
+	if len(fake.runs) != 0 || len(fake.unlinks) != 1 || fake.unlinks[0].Name != "ws" || !got.Applied || len(got.Repos) != 1 {
+		t.Errorf("runs=%v unlinks=%v refresh=%+v", fake.runs, fake.unlinks, got)
+	}
+}
+
+func TestRefreshManagedBlocksReportsAFailureWithItsHint(t *testing.T) {
+	fake := &fakeLinkRefresher{err: domain.NewError(domain.CategoryGit, 1, "could not check branches on origin", "authentication failed", nil)}
+	got := refreshManagedBlocks(fake, "ws", 1)
+	if got.Applied || !strings.Contains(got.Error, "could not check branches on origin") || !strings.Contains(got.Error, "authentication failed") {
+		t.Errorf("refresh = %+v", got)
+	}
+}
+
+func TestSkippedLinkRefreshSaysHowToRefreshLater(t *testing.T) {
+	got := skippedLinkRefresh("ws", "the managed blocks do not cover core ")
+	if got.Applied || len(got.Warnings) != 1 || !strings.Contains(got.Warnings[0], "flutree link-remote ws") || got.Repos == nil {
+		t.Errorf("refresh = %+v", got)
+	}
+}

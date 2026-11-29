@@ -21,7 +21,7 @@ func RenderCreateDryPlan(plan domain.CreateDryPlan) {
 		plan.Root.Path,
 	}}
 	for _, pkg := range plan.Packages {
-		rows = append(rows, []string{"package", pkg.Repo.Name, pkg.Repo.PackageName, pkg.Branch, pkg.BaseBranch, pkg.Path})
+		rows = append(rows, []string{"package", pkg.Repo.Name, packageColumn(pkg.Repo), pkg.Branch, pkg.BaseBranch, pkg.Path})
 	}
 	worktreeTable := renderTable([]string{"Role", "Repository", "Package", "Branch", "Base Branch", "Path"}, rows)
 
@@ -54,6 +54,18 @@ func RenderCreateDryPlan(plan domain.CreateDryPlan) {
 		b.WriteString(uiBodyStyle.Render(filesTable))
 		b.WriteString("\n")
 	}
+	if len(plan.BranchPlan) > 0 {
+		b.WriteString(uiIconStyle.Render("🌿") + uiSubheaderStyle.Render("Branch plan (create --from-existing)"))
+		b.WriteString("\n")
+		for _, line := range branchPlanLines(plan.BranchPlan, plan.Root.BaseBranch) {
+			b.WriteString(uiBodyStyle.Render(line))
+			b.WriteString("\n")
+		}
+		for _, w := range plan.Warnings {
+			b.WriteString(uiIconStyle.Render("⚠") + uiMutedStyle.Render(w))
+			b.WriteString("\n")
+		}
+	}
 	if plan.Profile != "" {
 		b.WriteString(uiIconStyle.Render("👥") + uiMutedStyle.Render("Team profile applied: "+plan.Profile+" (profile:"+plan.Profile+")"))
 		b.WriteString("\n")
@@ -64,6 +76,30 @@ func RenderCreateDryPlan(plan domain.CreateDryPlan) {
 	}
 	b.WriteString(safetyMsg)
 	fmt.Println(b.String())
+}
+
+// branchPlanLines renders one line per repository of a --from-existing plan:
+// the real branch, its source and how it will be used.
+func branchPlanLines(entries []domain.BranchPlanEntry, base string) []string {
+	lines := make([]string, 0, len(entries))
+	for _, e := range entries {
+		line := fmt.Sprintf("  %s  %s  source=%s", e.Repo, e.Branch, e.Source)
+		if e.RequestedBranch != "" {
+			line += " (matches requested " + e.RequestedBranch + ")"
+		}
+		switch e.Source {
+		case domain.BranchSourceNew:
+			line += " (will be created from " + base + ")"
+		case domain.BranchSourceOrigin:
+			line += " (tracks " + e.Upstream + ")"
+		case domain.BranchSourceBoth:
+			line += fmt.Sprintf(" ahead=%d behind=%d (tracks %s)", e.Ahead, e.Behind, e.Upstream)
+		case domain.BranchSourceLocal:
+			line += " (not on origin)"
+		}
+		lines = append(lines, line)
+	}
+	return lines
 }
 
 // configSourcesLine is the one-line summary of which layer decided each value,
@@ -132,6 +168,18 @@ func RenderCreateSuccess(result domain.CreateResult) {
 		b.WriteString("\n")
 		b.WriteString(KeyValue("Location", result.ContainerPath))
 	}
+	if len(result.BranchPlan) > 0 {
+		b.WriteString("\n")
+		b.WriteString(KeyValue("Branches", strings.TrimSpace(strings.Join(branchPlanLines(result.BranchPlan, ""), "; "))))
+	}
+	if result.Linked {
+		b.WriteString("\n")
+		note := "managed block already in " + fmt.Sprint(len(result.LinkedFiles)) + " pubspec file(s)"
+		if result.LinkedAs != "" {
+			note += " (named " + result.LinkedAs + "; nothing changed)"
+		}
+		b.WriteString(KeyValue("Linked", note))
+	}
 	writePackageOverrideSummary(&b, result.PackageOverrides)
 	writeSDKSummary(&b, result.SDKSetup)
 	writeLocalBaseSummary(&b, result.LocalBaseUpdates)
@@ -145,6 +193,9 @@ func RenderCreateSuccess(result domain.CreateResult) {
 	header := uiIconStyle.Render("✅") + uiSuccessHeader.Render("Worktree Created")
 	fmt.Println(header)
 	fmt.Println(SuccessBox(b.String()))
+	for _, w := range result.Warnings {
+		fmt.Fprintf(os.Stderr, "[warning] %s\n", w)
+	}
 	warnSDKFailures(result.SDKSetup)
 	warnPostCreateDirty(result.PostCreateDirty)
 }
@@ -251,10 +302,31 @@ func RenderCompleteSuccess(result domain.CompleteResult) {
 				b.WriteString("\n")
 			}
 			status := br.Status
+			if br.MergeMethod != "" && br.MergeMethod != "ancestor" {
+				status += " [merged via " + br.MergeMethod + "]"
+			}
+			if br.BaseInferred {
+				status += " [base " + br.BaseBranch + ", inferred]"
+			}
 			if br.Reason != "" {
 				status += " (" + br.Reason + ")"
 			}
 			b.WriteString(KeyValue("Branch", br.Branch+": "+status))
+		}
+	}
+
+	for _, r := range result.AtRisk {
+		if r.DirtyCount > 0 {
+			b.WriteString("\n")
+			b.WriteString(KeyValue("Removed uncommitted", r.Name+": "+strings.Join(r.DirtyFiles, ", ")))
+		}
+		if r.UnpushedCommits > 0 {
+			subjects := make([]string, 0, len(r.Unpushed))
+			for _, c := range r.Unpushed {
+				subjects = append(subjects, c.Sha+" "+c.Subject)
+			}
+			b.WriteString("\n")
+			b.WriteString(KeyValue("Unpushed", r.Branch+": "+strings.Join(subjects, "; ")+" (kept on the branch)"))
 		}
 	}
 
@@ -329,6 +401,10 @@ func RenderAddRepoSuccess(result domain.AddRepoResult) {
 	b.WriteString(KeyValue("Branch", result.SelectedBranch))
 	b.WriteString("\n")
 	b.WriteString(KeyValue("Added repos", strings.Join(result.AddedRepos, ", ")))
+	if len(result.AddedPackages) > 0 {
+		b.WriteString("\n")
+		b.WriteString(KeyValue("Added packages", strings.Join(result.AddedPackages, ", ")))
+	}
 	b.WriteString("\n")
 	b.WriteString(KeyValue("Override updated", result.OverridePath))
 	if result.Profile != "" {
@@ -405,8 +481,8 @@ func RenderList(rows []domain.ListRow, includeUnmanaged bool) {
 	tableRows := make([][]string, 0, len(rows))
 	for _, row := range rows {
 		displayName := row.Name
-		if row.PackageCount > 0 {
-			displayName = fmt.Sprintf("%s (+%d packages)", row.Name, row.PackageCount)
+		if n := max(row.PackageCount, row.MemberCount); n > 0 {
+			displayName = fmt.Sprintf("%s (+%d packages)", row.Name, n)
 		}
 		tableRows = append(tableRows, []string{displayName, row.Branch, statusWithReason(row.Status, row.Reason), listSize(row), listAge(row), row.Path})
 	}
@@ -443,6 +519,10 @@ func RenderWorkspaceStatus(status domain.WorkspaceStatus) {
 		b.WriteString("\n")
 		b.WriteString(KeyValue("Linked", fmt.Sprintf("yes: %d pubspec.yaml file(s) hold a flutree managed block; run 'flutree unlink-remote %s' before merging", len(status.LinkedFiles), status.Name)))
 	}
+	if status.ReadyToPush != nil {
+		b.WriteString("\n")
+		b.WriteString(KeyValue("Ready to push", ReadyToPushSummary(*status.ReadyToPush)))
+	}
 
 	worktrees := append([]domain.WorktreeStatus{status.Root}, status.Packages...)
 	rows := make([][]string, 0, len(worktrees))
@@ -456,6 +536,13 @@ func RenderWorkspaceStatus(status domain.WorkspaceStatus) {
 			dirty = "dirty"
 		}
 		rows = append(rows, []string{wt.Role, wt.Name, statusWithReason(wt.Status, wt.Reason), wt.Branch, dirty, aheadBehindCell(wt), wt.Path})
+		for _, member := range wt.Members {
+			overrides := "no pubspec_overrides.yaml"
+			if member.Overrides.Exists {
+				overrides = fmt.Sprintf("pubspec_overrides.yaml with %d entries", len(member.Overrides.Entries))
+			}
+			notes = append(notes, fmt.Sprintf("%s holds package %s at %s (%s)", wt.Name, member.Package, member.Subpath, overrides))
+		}
 		if wt.BaseWarning != "" {
 			notes = append(notes, wt.Name+": "+wt.BaseWarning)
 		}
@@ -471,6 +558,22 @@ func RenderWorkspaceStatus(status domain.WorkspaceStatus) {
 	for _, note := range notes {
 		fmt.Println(uiMutedStyle.Render("note: " + note))
 	}
+}
+
+// ReadyToPushSummary is the one-line text of the ready-to-push block of status:
+// how many commits are unpushed and which branches are missing on origin.
+func ReadyToPushSummary(r domain.ReadyToPush) string {
+	parts := []string{}
+	if r.TotalUnpushed > 0 {
+		parts = append(parts, fmt.Sprintf("%d unpushed commit(s)", r.TotalUnpushed))
+	}
+	if len(r.MissingOnOrigin) > 0 {
+		parts = append(parts, "branch not on origin: "+strings.Join(r.MissingOnOrigin, ", "))
+	}
+	if len(parts) == 0 {
+		return "nothing to push"
+	}
+	return strings.Join(parts, "; ") + "; 'flutree push <workspace> --dry-run' shows the plan"
 }
 
 func aheadBehindCell(wt domain.WorktreeStatus) string {
@@ -537,4 +640,17 @@ func RenderVerifyRemote(w io.Writer, result domain.VerifyRemoteResult) {
 	} else {
 		fmt.Fprintln(w, "Result: FAILED.")
 	}
+}
+
+// packageColumn shows the package of a repository, or the members of a
+// repository whose packages live in subfolders as "name (subpath), ...".
+func packageColumn(repo domain.DiscoveredFlutterRepo) string {
+	if len(repo.Members) == 0 {
+		return repo.PackageName
+	}
+	parts := make([]string, 0, len(repo.Members))
+	for _, m := range repo.Members {
+		parts = append(parts, m.Name+" ("+m.Subpath+")")
+	}
+	return strings.Join(parts, ", ")
 }

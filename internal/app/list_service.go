@@ -71,12 +71,20 @@ func (s *ListService) Run(input domain.ListInput) ([]domain.ListRow, error) {
 		validator.source(root)
 	}
 	managed := map[string]struct{}{}
-	packageCountByRoot := map[string]int{}
 	for _, rec := range records {
 		managed[filepath.Clean(rec.Path)] = struct{}{}
-		rootName, isPackage := splitPackageRecordName(rec.Name)
-		if isPackage {
-			packageCountByRoot[rootName]++
+	}
+	// The package worktrees of a workspace live in other source repositories, so
+	// they are counted from the whole registry, not from the repository list was
+	// run in. package_count is the number of package repositories; member_count
+	// the number of packages in them (a repository whose packages live in
+	// subfolders holds several).
+	packageCountByRoot := map[string]int{}
+	memberCountByRoot := map[string]int{}
+	for rootName, pkgs := range packagesByRoot {
+		packageCountByRoot[rootName] = len(pkgs)
+		for _, pkg := range pkgs {
+			memberCountByRoot[rootName] += max(1, len(pkg.Subpaths))
 		}
 	}
 
@@ -94,7 +102,7 @@ func (s *ListService) Run(input domain.ListInput) ([]domain.ListRow, error) {
 		}
 		state := workspaceState(validator, rec, packagesByRoot[rec.Name])
 		rowRecords = append(rowRecords, rec)
-		rows = append(rows, domain.ListRow{
+		row := domain.ListRow{
 			Name:         rec.Name,
 			Branch:       rec.Branch,
 			Path:         rec.Path,
@@ -102,7 +110,11 @@ func (s *ListService) Run(input domain.ListInput) ([]domain.ListRow, error) {
 			Status:       state.Status,
 			Reason:       state.Reason,
 			PackageCount: packageCountByRoot[rec.Name],
-		})
+		}
+		if members := memberCountByRoot[rec.Name]; members != packageCountByRoot[rec.Name] {
+			row.MemberCount = members
+		}
+		rows = append(rows, row)
 	}
 
 	// Size and age of each workspace; the walks run in parallel.

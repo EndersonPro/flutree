@@ -164,9 +164,9 @@ func TestE2EMCPListsToolsResourcesAndTemplate(t *testing.T) {
 		got[tool.Name] = tool.Description
 	}
 	for _, name := range []string{
-		"list_worktrees", "create_worktree", "add_repo", "complete_worktree", "pubget", "clean_worktree", "get_config", "set_config", "unset_config", "list_config", "get_version",
+		"list_worktrees", "create_worktree", "add_repo", "remove_repo", "complete_worktree", "pubget", "clean_worktree", "get_config", "set_config", "unset_config", "list_config", "get_version",
 		"discover_repos", "inspect_repo", "list_branches", "plan_create", "create_workspace", "workspace_status", "doctor", "prune", "verify_remote",
-		"link_remote", "unlink_remote", "check_unlinked",
+		"link_remote", "unlink_remote", "check_unlinked", "sync_workspace", "push_workspace",
 		"list_profiles", "get_profile", "import_profile", "export_profile", "sync_profile", "remove_profile", "show_config",
 	} {
 		desc, ok := got[name]
@@ -177,8 +177,8 @@ func TestE2EMCPListsToolsResourcesAndTemplate(t *testing.T) {
 			t.Errorf("tool %q needs a description that says when to use it, got %q", name, desc)
 		}
 	}
-	if len(got) != 30 {
-		t.Errorf("expected 30 tools, got %d: %v", len(got), got)
+	if len(got) != 33 {
+		t.Errorf("expected 33 tools, got %d: %v", len(got), got)
 	}
 	if !strings.Contains(got["create_worktree"], "create_workspace") {
 		t.Errorf("create_worktree must point to create_workspace, got %q", got["create_worktree"])
@@ -620,4 +620,116 @@ func TestE2EMCPWorkspaceStatusOmitsAheadBehindWithoutBase(t *testing.T) {
 			t.Errorf("ahead must be omitted for an unresolvable base: %v", wt)
 		}
 	}
+}
+
+// TestE2EMCPFromExistingPlansAndJoinsAnExistingTicket drives the whole JON flow
+// through MCP only: plan_create(from_existing) -> approval -> create_workspace.
+func TestE2EMCPFromExistingPlansAndJoinsAnExistingTicket(t *testing.T) {
+	ws := planFixture(t)
+	env := testEnv(ws.home)
+	accJonPush(t, ws.rootRepo, "feature/x", "ticket.txt", "x\n")
+
+	// An agent finds the argument in tools/list and in the instructions and guide.
+	var listed struct {
+		Tools []struct {
+			Name        string `json:"name"`
+			Description string `json:"description"`
+			InputSchema struct {
+				Properties map[string]any `json:"properties"`
+			} `json:"inputSchema"`
+		} `json:"tools"`
+	}
+	if err := json.Unmarshal(mcpRPC(t, ws.rootRepo, env, "tools/list", map[string]any{}), &listed); err != nil {
+		t.Fatal(err)
+	}
+	for _, def := range listed.Tools {
+		if def.Name != "plan_create" && def.Name != "create_workspace" {
+			continue
+		}
+		for _, arg := range []string{"from_existing", "offline"} {
+			if _, ok := def.InputSchema.Properties[arg]; !ok {
+				t.Errorf("%s must declare %s", def.Name, arg)
+			}
+		}
+		if !strings.Contains(def.Description, "from_existing") || !strings.Contains(def.Description, "branch_plan") {
+			t.Errorf("%s description must explain from_existing and branch_plan", def.Name)
+		}
+	}
+	instructions, _ := mcpInitializeResult(t, ws.rootRepo, env)
+	guide := readMCPResource(t, ws.rootRepo, env, "flutree://guide")
+	for name, text := range map[string]string{"instructions": instructions, "guide": guide} {
+		for _, want := range []string{"from_existing", "branch_plan", "linked_as", "offline=true"} {
+			if !strings.Contains(text, want) {
+				t.Errorf("%s must mention %s", name, want)
+			}
+		}
+	}
+
+	args := planArgs(ws, "ticket")
+	args["branch"] = "feature/x"
+	args["from_existing"] = true
+	plan := toolJSON(t, ws.rootRepo, env, "plan_create", args)
+	entries := map[string]map[string]any{}
+	for _, item := range asSlice(t, plan["branch_plan"]) {
+		entry := asMap(t, item)
+		entries[entry["repo"].(string)] = entry
+	}
+	if entries["root-app"]["source"] != "origin" || entries["core-pkg"]["source"] != "new" {
+		t.Fatalf("branch_plan = %v", entries)
+	}
+	assertNothingCreated(t, ws, filepath.Join(ws.home, "Documents", "worktrees", "ticket"))
+
+	// create_workspace without confirm shows the plan, with branch_plan, and creates nothing.
+	refused := toolJSON(t, ws.rootRepo, env, "create_workspace", args)
+	if refused["created"] != false || asMap(t, refused["plan"])["branch_plan"] == nil {
+		t.Fatalf("refusal = %v", refused)
+	}
+	args["confirm"] = true
+	created := toolJSON(t, ws.rootRepo, env, "create_workspace", args)
+	result := asMap(t, created["result"])
+	if created["created"] != true || result["branch_plan"] == nil {
+		t.Fatalf("created = %v", created)
+	}
+	if got := strings.TrimSpace(runGit(t, filepath.Join(ws.home, "Documents", "worktrees", "ticket", "root", "root-app"), "rev-parse", "--abbrev-ref", "feature/x@{upstream}")); got != "origin/feature/x" {
+		t.Errorf("upstream = %q", got)
+	}
+
+	// offline without from_existing is an input error.
+	bad := planArgs(ws, "other")
+	bad["offline"] = true
+	if cat := toolErrorCategory(t, ws.rootRepo, env, "plan_create", bad); cat != "input" {
+		t.Errorf("offline without from_existing: category %q, want input", cat)
+	}
+}
+
+func TestE2EMCPFromExistingDivergedIsAPreconditionErrorWithDetails(t *testing.T) {
+	ws := planFixture(t)
+	env := testEnv(ws.home)
+	accJonPush(t, ws.rootRepo, "feature/x", "ticket.txt", "origin\n")
+	runGit(t, ws.rootRepo, "fetch", "-q", "origin", "feature/x")
+	runGit(t, ws.rootRepo, "branch", "feature/x", "main")
+	runGit(t, ws.rootRepo, "checkout", "-q", "feature/x")
+	writeFile(t, filepath.Join(ws.rootRepo, "local.txt"), "local\n")
+	runGit(t, ws.rootRepo, "add", "local.txt")
+	runGit(t, ws.rootRepo, "commit", "-q", "-m", "local")
+	runGit(t, ws.rootRepo, "checkout", "-q", "main")
+
+	args := planArgs(ws, "ticket")
+	args["branch"] = "feature/x"
+	args["from_existing"] = true
+	res := callMCPTool(t, ws.rootRepo, env, "plan_create", args)
+	if !res.IsError {
+		t.Fatalf("a diverged branch must refuse the plan: %s", res.text(t))
+	}
+	var payload struct {
+		Category string         `json:"category"`
+		Details  map[string]any `json:"details"`
+	}
+	if err := json.Unmarshal([]byte(res.text(t)), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload.Category != "precondition" || payload.Details["repo"] != "root-app" || payload.Details["ahead"] != float64(1) || payload.Details["behind"] != float64(1) {
+		t.Fatalf("payload = %s", res.text(t))
+	}
+	assertNothingCreated(t, ws, filepath.Join(ws.home, "Documents", "worktrees", "ticket"))
 }

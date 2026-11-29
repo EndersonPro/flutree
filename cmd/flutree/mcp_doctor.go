@@ -10,6 +10,7 @@ import (
 	"github.com/EndersonPro/flutree/internal/domain"
 	"github.com/EndersonPro/flutree/internal/infra/mcpinstall"
 	"github.com/EndersonPro/flutree/internal/infra/prompt"
+	"github.com/mattn/go-isatty"
 	"github.com/spf13/cobra"
 )
 
@@ -27,7 +28,8 @@ type doctorReport struct {
 // command path or a failed handshake is an error (exit 1).
 func newMCPDoctorCmd() *cobra.Command {
 	var scope, clientFlag string
-	var fix, yes, nonInteractive, force bool
+	var fix, yes, nonInteractive bool
+	var force bool // deprecated, kept so existing scripts keep working
 	cmd := &cobra.Command{
 		Use:   "doctor",
 		Short: "Diagnose the flutree MCP installation (binary, client entries, server handshake)",
@@ -37,7 +39,7 @@ func newMCPDoctorCmd() *cobra.Command {
 			"An entry whose command lives in a versioned directory (for example a Homebrew Cellar path) breaks on upgrade and is a [WARN]. " +
 			"--fix rewrites only the command of flutree entries that are versioned or broken to the stable binary path, " +
 			"after showing the plan and asking for confirmation (--yes skips the prompt; required with --non-interactive). " +
-			"A config with comments is refused unless --force.\n\n" +
+			"The edit is made in place: key order, indentation, line endings and comments of the config are kept (--force is deprecated and has no effect).\n\n" +
 			"A detected client without a flutree entry is informational ([-]); a [WARN] is reserved for real warnings such as a temporary binary path; a broken command path or a failed handshake is an [ERR] and exits 1.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -53,7 +55,7 @@ func newMCPDoctorCmd() *cobra.Command {
 			bin := stable.Path
 			var fixes []mcpinstall.FixItem
 			if fix {
-				fixes, err = runMCPFix(cmd, installer, opts, bin, fixOptions{yes: yes, nonInteractive: nonInteractive, force: force})
+				fixes, err = runMCPFix(cmd, installer, opts, bin, fixOptions{yes: yes, nonInteractive: nonInteractive})
 				if err != nil {
 					return err
 				}
@@ -129,7 +131,8 @@ func newMCPDoctorCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&fix, "fix", false, "Rewrite versioned or broken flutree entries to the stable binary path")
 	cmd.Flags().BoolVar(&yes, "yes", false, "Apply --fix without asking for confirmation")
 	cmd.Flags().BoolVar(&nonInteractive, "non-interactive", false, "Disable prompts (--fix then requires --yes)")
-	cmd.Flags().BoolVar(&force, "force", false, "With --fix, rewrite configs that contain comments (comments are stripped)")
+	cmd.Flags().BoolVar(&force, "force", false, "Deprecated, no effect: --fix edits the command in place and keeps comments")
+	_ = cmd.Flags().MarkDeprecated("force", "it has no effect because the repair edits the command in place and keeps comments; it will be removed in the next major version, just drop the flag")
 	return cmd
 }
 
@@ -178,7 +181,7 @@ func (r mcpRepairer) Apply(fix domain.DoctorFix) (string, string, string) {
 	if err != nil || len(plan) == 0 {
 		return "skipped", "the entry no longer needs repair", ""
 	}
-	res := installer.ApplyFix(opts, plan, false)[0]
+	res := installer.ApplyFix(opts, plan)[0]
 	if res.Status != mcpinstall.OutcomeConfigured {
 		return "failed", res.Message, ""
 	}
@@ -193,7 +196,7 @@ func printIndented(out io.Writer, text, indent string) {
 	}
 }
 
-type fixOptions struct{ yes, nonInteractive, force bool }
+type fixOptions struct{ yes, nonInteractive bool }
 
 // runMCPFix plans the rewrites, shows them, asks for confirmation and applies
 // them. It returns nil items when there is nothing to fix.
@@ -215,15 +218,18 @@ func runMCPFix(cmd *cobra.Command, installer *mcpinstall.Installer, opts mcpinst
 		}
 		fmt.Fprintf(out, "Each file is copied to <file>%s<timestamp> before it is rewritten.\n", mcpinstall.BackupInfix)
 	}
-	// A prompt on stdout would corrupt --json output.
-	ok, err := prompt.New().Confirm("Apply these changes?", fo.nonInteractive || asJSON, fo.yes)
+	// A prompt on stdout would corrupt --json output, and a prompt nobody can
+	// answer (stdin is not a terminal) must say what is needed instead of
+	// failing with "Prompt aborted".
+	noTerminal := !isatty.IsTerminal(os.Stdin.Fd()) && !isatty.IsCygwinTerminal(os.Stdin.Fd())
+	ok, err := prompt.New().Confirm("Apply these changes?", fo.nonInteractive || asJSON || noTerminal, fo.yes)
 	if err != nil {
 		return nil, err
 	}
 	if !ok {
 		return nil, domain.NewError(domain.CategoryInput, 2, "Fix cancelled; no file was changed.", "", nil)
 	}
-	results := installer.ApplyFix(opts, plan, fo.force)
+	results := installer.ApplyFix(opts, plan)
 	if !asJSON {
 		for _, r := range results {
 			if r.Status == mcpinstall.OutcomeConfigured {

@@ -86,6 +86,7 @@ type overrideTarget struct {
 // renderOverrides computes the content of a pubspec_overrides.yaml and the
 // number of entries it carries (zero means nothing is needed).
 func renderOverrides(t overrideTarget) (string, int, error) {
+	t.packages = memberViews(t.packages)
 	pubspecDir := t.worktree
 	if t.fromSource {
 		pubspecDir = t.source
@@ -160,6 +161,55 @@ func dropStaleGenerated(existing, derived overrideSet, worktreePath string, pack
 			}
 		}
 	}
+}
+
+// memberViews expands a worktree that holds several packages in subfolders (its
+// repository has no pubspec.yaml at the root) into one view per package: Path and
+// Repo.RepoRoot point at the package's own folder, in the worktree and in the
+// source checkout, and Repo.PackageName is the package's name. Every override
+// computation works on packages, so it runs over the views; an ordinary worktree
+// (and a view) passes through unchanged.
+func memberViews(packages []domain.PlannedWorktree) []domain.PlannedWorktree {
+	out := make([]domain.PlannedWorktree, 0, len(packages))
+	for _, pkg := range packages {
+		if len(pkg.Repo.Members) == 0 {
+			out = append(out, pkg)
+			continue
+		}
+		for _, member := range pkg.Repo.Members {
+			sub := filepath.FromSlash(member.Subpath)
+			view := pkg
+			view.Repo = domain.DiscoveredFlutterRepo{
+				Name:        pkg.Repo.Name + ":" + member.Subpath,
+				RepoRoot:    filepath.Join(pkg.Repo.RepoRoot, sub),
+				PackageName: member.Name,
+				Subpath:     member.Subpath,
+			}
+			view.Path = filepath.Join(pkg.Path, sub)
+			out = append(out, view)
+		}
+	}
+	return out
+}
+
+// repoLevel returns the source checkout and the worktree of the repository a
+// member view belongs to.
+func repoLevel(view domain.PlannedWorktree) (source, worktree string) {
+	source, worktree = view.Repo.RepoRoot, view.Path
+	for range strings.Split(view.Repo.Subpath, "/") {
+		source, worktree = filepath.Dir(source), filepath.Dir(worktree)
+	}
+	return source, worktree
+}
+
+// overrideExcludeFor is the local git-exclude pattern of the override file of a
+// package: anchored at the repository root, so a member in a subfolder has the
+// folder in it.
+func overrideExcludeFor(pkg domain.PlannedWorktree) string {
+	if pkg.Repo.Subpath == "" {
+		return overrideExcludePattern
+	}
+	return "/" + pkg.Repo.Subpath + "/" + overrideFileName
 }
 
 // buildOverrideContent renders the override file shown in the dry plan, before
@@ -333,6 +383,10 @@ func sourceRepoRootOr(sourceRepoRoot, fallback string) string {
 type graphRepo struct {
 	source   string
 	worktree string
+	// repoLevel marks the whole repository of a package that lives in a
+	// subfolder: it only maps paths that land elsewhere inside the repository,
+	// and has no pubspec.yaml to read.
+	repoLevel bool
 }
 
 // deriveGraphOverrides turns the relative `path:` dependencies of the root and
@@ -352,13 +406,23 @@ func deriveGraphOverrides(rootWorktree, rootSource string, packages []domain.Pla
 	repos := []graphRepo{{source: rootSource, worktree: rootWorktree}}
 	ordered := append([]domain.PlannedWorktree(nil), packages...)
 	sort.SliceStable(ordered, func(i, j int) bool { return ordered[i].Repo.PackageName < ordered[j].Repo.PackageName })
+	seenRepoLevel := map[string]bool{}
 	for _, pkg := range ordered {
 		repos = append(repos, graphRepo{source: pkg.Repo.RepoRoot, worktree: pkg.Path})
+		if pkg.Repo.Subpath != "" {
+			if source, worktree := repoLevel(pkg); !seenRepoLevel[source] {
+				seenRepoLevel[source] = true
+				repos = append(repos, graphRepo{source: source, worktree: worktree, repoLevel: true})
+			}
+		}
 	}
 
 	derived := overrideSet{}
 	claimed := map[string]bool{}
 	for i, repo := range repos {
+		if repo.repoLevel {
+			continue
+		}
 		pubspecDir := repo.worktree
 		if fromSource {
 			pubspecDir = repo.source
@@ -582,6 +646,7 @@ func planPackageOverride(pkg domain.PlannedWorktree, all []domain.PlannedWorktre
 // worktree will get. Packages that need nothing are left out.
 func buildPackageOverridePlans(packages []domain.PlannedWorktree) []domain.PackageOverridePlan {
 	out := []domain.PackageOverridePlan{}
+	packages = memberViews(packages)
 	for _, pkg := range packages {
 		plan, err := planPackageOverride(pkg, packages, true)
 		if err != nil || (!plan.needed && plan.skipNote == "") {
@@ -600,6 +665,7 @@ func buildPackageOverridePlans(packages []domain.PlannedWorktree) []domain.Packa
 // excludes it locally. A package that needs no entry gets no file.
 func writePackageOverrides(git interface{ EnsureLocalExclude(string, string) error }, packages []domain.PlannedWorktree) ([]domain.PackageOverrideResult, error) {
 	results := []domain.PackageOverrideResult{}
+	packages = memberViews(packages)
 	for _, pkg := range packages {
 		plan, err := planPackageOverride(pkg, packages, false)
 		if err != nil {
@@ -619,7 +685,7 @@ func writePackageOverrides(git interface{ EnsureLocalExclude(string, string) err
 			} else {
 				result.Status = packageOverrideWritten
 			}
-			if err := git.EnsureLocalExclude(pkg.Path, overrideExcludePattern); err != nil {
+			if err := git.EnsureLocalExclude(pkg.Path, overrideExcludeFor(pkg)); err != nil {
 				return results, fmt.Errorf("%s: %w", pkg.Repo.Name, err)
 			}
 		}

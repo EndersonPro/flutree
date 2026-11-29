@@ -34,6 +34,13 @@ type BaseInferencePort interface {
 	ClosestBase(repoRoot, branch string, candidates []string) (string, bool)
 }
 
+// BaseTiePort is the optional git capability that reports ties: every
+// candidate at the smallest distance, in candidate order. Without it the
+// closest base is the single answer of BaseInferencePort.ClosestBase.
+type BaseTiePort interface {
+	ClosestBases(repoRoot, branch string, candidates []string) ([]string, bool)
+}
+
 // MergeDetectionPort is the optional git capability behind squash and
 // deleted-on-origin detection. A git adapter without it only detects
 // ancestry (a plain or fast-forward merge).
@@ -55,6 +62,12 @@ type DefaultBaseSource func(rec domain.RegistryRecord) string
 // tells the base.
 var closestBaseCandidates = []string{"develop", "main", "master"}
 
+// baseExistsGit is what the resolver needs of git beyond the optional
+// BaseInferencePort and BaseTiePort capabilities it looks for on the same value.
+type baseExistsGit interface {
+	BaseBranchExists(repoRoot, branch string) (bool, error)
+}
+
 // baseInference is the base chosen for one worktree.
 type baseInference struct {
 	Base string
@@ -62,6 +75,10 @@ type baseInference struct {
 	Source string
 	// Inferred is true when the base did not come from the registry record.
 	Inferred bool
+	// Ambiguous is true when several candidate bases were equally close: Base is
+	// the first of Candidates, which lists all of them.
+	Ambiguous  bool
+	Candidates []string
 }
 
 // baseResolver decides the base of a worktree: the forced one (--base), else
@@ -70,7 +87,7 @@ type baseInference struct {
 // must resolve in the repository; when nothing does, Base is empty and the
 // worktree stays unverified (never assumed merged).
 type baseResolver struct {
-	git         GitPort
+	git         baseExistsGit
 	forced      string
 	defaultBase DefaultBaseSource
 }
@@ -97,6 +114,16 @@ func (r baseResolver) resolve(rec domain.RegistryRecord) baseInference {
 	}
 	if base, found := port.OriginDefaultBranch(rec.RepoRoot); found && exists(base) {
 		return baseInference{Base: base, Source: BaseSourceOriginHead, Inferred: true}
+	}
+	if ties, ok := r.git.(BaseTiePort); ok {
+		if bases, found := ties.ClosestBases(rec.RepoRoot, rec.Branch, closestBaseCandidates); found {
+			inf := baseInference{Base: bases[0], Source: BaseSourceClosest, Inferred: true}
+			if len(bases) > 1 {
+				inf.Ambiguous, inf.Candidates = true, bases
+			}
+			return inf
+		}
+		return baseInference{}
 	}
 	if base, found := port.ClosestBase(rec.RepoRoot, rec.Branch, closestBaseCandidates); found {
 		return baseInference{Base: base, Source: BaseSourceClosest, Inferred: true}
@@ -140,6 +167,59 @@ func detectMerge(git GitPort, repoRoot, branch, base string) mergeVerdict {
 		}
 	}
 	return mergeVerdict{ComparedTo: comparedTo}
+}
+
+// evaluateBaseCandidates checks the branch against every tied base.
+func evaluateBaseCandidates(git GitPort, repoRoot, branch string, bases []string) []domain.BaseCandidate {
+	out := make([]domain.BaseCandidate, 0, len(bases))
+	for _, base := range bases {
+		verdict := detectMerge(git, repoRoot, branch, base)
+		out = append(out, domain.BaseCandidate{
+			Base: base, ComparedTo: verdict.ComparedTo,
+			Merged: verdict.Err == nil && verdict.Merged, MergeMethod: methodIfMerged(verdict),
+		})
+	}
+	return out
+}
+
+func methodIfMerged(v mergeVerdict) string {
+	if v.Err == nil && v.Merged {
+		return v.Method
+	}
+	return ""
+}
+
+// baseChoiceHint says how to choose the base in prune and doctor.
+const baseChoiceHint = "pass --base to choose"
+
+// describeAmbiguousBase explains a tie: which bases are equally close and
+// which of them the branch is merged into. choice says how the user resolves
+// it in the calling command (baseChoiceHint for commands with --base).
+func describeAmbiguousBase(candidates []domain.BaseCandidate, choice string) string {
+	names := make([]string, 0, len(candidates))
+	var merged, open []string
+	for _, c := range candidates {
+		names = append(names, c.Base)
+		if c.Merged {
+			label := c.Base
+			if c.MergeMethod != "" && c.MergeMethod != MergeMethodAncestor {
+				label += " (" + c.MergeMethod + ")"
+			}
+			merged = append(merged, label)
+		} else {
+			open = append(open, c.Base)
+		}
+	}
+	msg := "base is ambiguous: " + strings.Join(names, " and ") + " are equally close"
+	switch {
+	case len(merged) > 0 && len(open) > 0:
+		msg += "; merged into " + strings.Join(merged, ", ") + " but not into " + strings.Join(open, ", ")
+	case len(merged) > 0:
+		msg += "; merged into every one of them"
+	default:
+		msg += "; not merged into any of them"
+	}
+	return msg + "; " + choice
 }
 
 // NewDefaultBaseSource reads the configured default base of a record from the

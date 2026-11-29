@@ -129,6 +129,7 @@ func makeAddRepoHandler(svc MCPServices) toolHandler {
 				RootFiles:           req.GetStringSlice("copy_root_files", nil),
 				RootFilesGiven:      rootFilesGiven,
 				NonInteractive:      true,
+				NoRelink:            !req.GetBool("relink", true),
 
 				ConfirmLocalBaseUpdate: localBaseConfirmer(ctx),
 			}
@@ -136,7 +137,13 @@ func makeAddRepoHandler(svc MCPServices) toolHandler {
 			if err != nil {
 				return toToolError(err), nil
 			}
-			return marshalResult(result)
+			out, err := marshalResult(result)
+			if err == nil && out != nil && result.LinkRefresh != nil && result.LinkRefresh.Error != "" {
+				// The repositories were added; only the refresh of the managed
+				// blocks failed (the CLI exits 1 for the same case).
+				out.IsError = true
+			}
+			return out, err
 		})
 	}
 }
@@ -178,7 +185,7 @@ func describeCompletion(name string, force, deleteMerged bool, status *domain.Wo
 
 func branchesNote(deleteMerged bool) string {
 	if deleteMerged {
-		return " except the ones merged into origin/<base>, which are deleted with git branch -d"
+		return " except the ones merged into origin/<base>, which are deleted (git branch -d, or -D when a squash or rebase merge is proven)"
 	}
 	return ""
 }

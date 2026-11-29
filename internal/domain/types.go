@@ -2,8 +2,11 @@ package domain
 
 import (
 	"errors"
+	"path"
 	"path/filepath"
 	"regexp"
+	"sort"
+	"strings"
 )
 
 type ErrorCategory string
@@ -21,7 +24,10 @@ type AppError struct {
 	Message  string        `json:"message"`
 	Hint     string        `json:"hint,omitempty"`
 	Code     int           `json:"code"`
-	Cause    error         `json:"-"`
+	// Details is optional structured data for agents (for example the
+	// `at_risk` list of a refused complete). It is additive: absent when empty.
+	Details any   `json:"details,omitempty"`
+	Cause   error `json:"-"`
 }
 
 func (e *AppError) Error() string { return e.Message }
@@ -77,10 +83,89 @@ func RedactURLCredentials(text string) string {
 	return urlUserinfo.ReplaceAllString(text, "${1}***@")
 }
 
+// DiscoveredFlutterRepo is a Flutter repository, or one package of a
+// repository that has no pubspec.yaml at its root.
 type DiscoveredFlutterRepo struct {
 	Name        string
 	RepoRoot    string
 	PackageName string
+	// Subpath is set when this entry is one package that lives in a subfolder of
+	// RepoRoot (slash-separated, relative to it); the repository itself has no
+	// pubspec.yaml at its root. PackageName is then the name of that package and
+	// the entry is selected as "<repo>:<subpath>". Empty for an ordinary
+	// repository.
+	Subpath string
+	// Members are the selected packages of such a repository, set on the
+	// repository-level entry of a plan (Subpath and PackageName stay empty):
+	// one worktree is created for the whole repository and each member is a
+	// package of the workspace.
+	Members []RepoPackage
+}
+
+// RepoPackage is one package that lives in a subfolder of a repository.
+type RepoPackage struct {
+	// Name is the package name declared by <subpath>/pubspec.yaml.
+	Name string `json:"name"`
+	// Subpath is the folder of the package, relative to the repository root and
+	// slash-separated (the `path:` of its git overrides).
+	Subpath string `json:"subpath"`
+}
+
+// Selector is how a package of a repository without a root pubspec.yaml is
+// selected: "<repo>:<subpath>". An ordinary repository is selected by its name.
+func (r DiscoveredFlutterRepo) Selector() string {
+	if r.Subpath == "" {
+		return r.Name
+	}
+	return r.Name + ":" + r.Subpath
+}
+
+// SplitRepoSelector splits "<repo>:<subpath>" at its last colon. The repo part
+// is a name or a path; a Windows drive (C:\x) and a leading "/" after the
+// colon never count as a subpath. It returns the selector unchanged and an empty
+// subpath when there is none.
+func SplitRepoSelector(selector string) (repo, subpath string) {
+	sel := strings.TrimSpace(selector)
+	i := strings.LastIndex(sel, ":")
+	if i <= 0 || i == len(sel)-1 {
+		return sel, ""
+	}
+	base, rest := sel[:i], sel[i+1:]
+	if len(base) == 1 || strings.HasPrefix(rest, "/") || strings.HasPrefix(rest, `\`) {
+		return sel, ""
+	}
+	return base, rest
+}
+
+// CleanSubpath validates and normalizes a subpath: relative, inside the
+// repository, slash-separated and not the repository root itself.
+func CleanSubpath(subpath string) (string, bool) {
+	sub := path.Clean(strings.ReplaceAll(strings.TrimSpace(subpath), `\`, "/"))
+	if sub == "." || sub == ".." || strings.HasPrefix(sub, "../") || strings.HasPrefix(sub, "/") {
+		return "", false
+	}
+	return sub, true
+}
+
+// SortRepoPackages orders members by subpath.
+func SortRepoPackages(members []RepoPackage) {
+	sort.Slice(members, func(i, j int) bool { return members[i].Subpath < members[j].Subpath })
+}
+
+// PackageNames lists the package names of the repository: its members, or the
+// package at its root.
+func (r DiscoveredFlutterRepo) PackageNames() []string {
+	if len(r.Members) == 0 {
+		if r.PackageName == "" {
+			return nil
+		}
+		return []string{r.PackageName}
+	}
+	names := make([]string, 0, len(r.Members))
+	for _, m := range r.Members {
+		names = append(names, m.Name)
+	}
+	return names
 }
 
 // RepoSummary is one Flutter repository found in a folder, as agents see it.
@@ -89,6 +174,12 @@ type RepoSummary struct {
 	PackageName   string `json:"package_name"`
 	RepoRoot      string `json:"repo_root"`
 	CurrentBranch string `json:"current_branch"`
+	// Subpath and Selector are set for a package of a repository that has no
+	// pubspec.yaml at its root: such a repository is listed once per package
+	// found one level below its root, and only "<repo>:<subpath>" (Selector)
+	// selects it. Omitted for an ordinary repository.
+	Subpath  string `json:"subpath,omitempty"`
+	Selector string `json:"selector,omitempty"`
 }
 
 // RepoSDKPins reports the Flutter SDK versions a repository pins per manager.
@@ -112,6 +203,9 @@ type RepoInspection struct {
 	// PathDependencies maps a pubspec dependency (dependencies and
 	// dev_dependencies) to the `path:` it declares, exactly as written.
 	PathDependencies map[string]string `json:"path_dependencies"`
+	// Packages lists the packages found one level below the root of a repository
+	// that has no pubspec.yaml there; each is selected as "<repo>:<subpath>".
+	Packages []RepoPackage `json:"packages,omitempty"`
 }
 
 // BranchList is the set of start points available in a repository.
@@ -175,6 +269,10 @@ type WorktreeStatus struct {
 	// Overrides describes the pubspec_overrides.yaml of a package worktree; it
 	// is omitted for the root, whose file is WorkspaceStatus.Overrides.
 	Overrides *OverridesInfo `json:"pubspec_overrides,omitempty"`
+	// Members lists the packages of a repository whose packages live in
+	// subfolders (one worktree, several members), each with its own
+	// pubspec_overrides.yaml. Omitted for an ordinary repository.
+	Members []MemberStatus `json:"members,omitempty"`
 	// BaseBranch, Ahead and Behind compare the worktree HEAD with the base it
 	// was created from. They are omitted when the registry has no base or the
 	// base no longer resolves; AheadBehindNote then says why.
@@ -190,6 +288,14 @@ type WorktreeStatus struct {
 	// explains a non-zero value.
 	LocalBaseBehind *int   `json:"local_base_behind,omitempty"`
 	BaseWarning     string `json:"base_warning,omitempty"`
+}
+
+// MemberStatus is one package of a worktree that holds several packages.
+type MemberStatus struct {
+	Package   string        `json:"package"`
+	Subpath   string        `json:"subpath"`
+	Path      string        `json:"path"`
+	Overrides OverridesInfo `json:"pubspec_overrides"`
 }
 
 // BaseComparison is the result of comparing a worktree HEAD with its base.
@@ -230,6 +336,13 @@ type WorkspaceStatus struct {
 	// managed block (link-remote); LinkedFiles lists those files.
 	Linked      bool     `json:"linked"`
 	LinkedFiles []string `json:"linked_files"`
+	// StaleOverrides lists the managed-block overrides whose ref no longer
+	// matches the real current branch of the repository they point to; empty
+	// when none is stale. Re-run link-remote to refresh them.
+	StaleOverrides []StaleOverride `json:"stale_overrides"`
+	// ReadyToPush summarizes the unpushed commits and the branches missing on
+	// origin, from local refs (see ReadyToPush).
+	ReadyToPush *ReadyToPush `json:"ready_to_push"`
 }
 
 type RegistryRecord struct {
@@ -242,6 +355,11 @@ type RegistryRecord struct {
 	// BaseBranch is the base the worktree's branch was created from, as the
 	// user gave it. Optional: records written before it existed omit it.
 	BaseBranch string `json:"base_branch,omitempty"`
+	// Subpaths are the packages of a repository that has no pubspec.yaml at its
+	// root: the worktree holds all of them and each subfolder is a workspace
+	// member. Optional and additive: records written before it existed, and every
+	// ordinary repository, omit it and keep the package at the repository root.
+	Subpaths []string `json:"subpaths,omitempty"`
 }
 
 type RegistryDocument struct {
@@ -428,8 +546,13 @@ type ListRow struct {
 	Status   string `json:"status"`
 	// Reason explains a broken status (source_repo_missing, gitdir_missing,
 	// not_registered_in_source); it is omitted otherwise.
-	Reason       string `json:"reason,omitempty"`
-	PackageCount int    `json:"package_count"`
+	Reason string `json:"reason,omitempty"`
+	// PackageCount is the number of package repositories of the workspace.
+	PackageCount int `json:"package_count"`
+	// MemberCount is the number of packages in them; present only when it differs
+	// from PackageCount (a repository whose packages live in subfolders holds
+	// several).
+	MemberCount int `json:"member_count,omitempty"`
 	// SizeBytes is the disk size of the workspace (root plus packages) and
 	// AgeDays its age; both are omitted for unmanaged worktrees. Stale is true
 	// when AgeDays exceeds cleanup.stale_days.
@@ -453,6 +576,29 @@ type CompleteInput struct {
 	DeleteMergedBranches bool
 }
 
+// CommitRef is one commit, by abbreviated sha and subject.
+type CommitRef struct {
+	Sha     string `json:"sha"`
+	Subject string `json:"subject"`
+}
+
+// WorktreeAtRisk is what completing a worktree would lose or leave unpushed: its
+// uncommitted files (lost with the folder) and the commits of its branch that
+// are on no origin ref (they survive on the kept branch).
+type WorktreeAtRisk struct {
+	Name     string `json:"name"`
+	RepoRoot string `json:"repo_root"`
+	Branch   string `json:"branch"`
+	// DirtyFiles lists up to 50 paths of `git status --porcelain`; DirtyCount
+	// is the full number.
+	DirtyFiles []string `json:"dirty_files,omitempty"`
+	DirtyCount int      `json:"dirty_count"`
+	// UnpushedCommits counts the commits reachable from the branch and from no
+	// origin ref; Unpushed lists the newest 20.
+	UnpushedCommits int         `json:"unpushed_commits"`
+	Unpushed        []CommitRef `json:"unpushed,omitempty"`
+}
+
 // Branch outcomes reported by complete --delete-merged-branches.
 const (
 	BranchDeleted = "deleted"
@@ -468,6 +614,21 @@ type BranchOutcome struct {
 	// branch was checked against.
 	Reason     string `json:"reason,omitempty"`
 	ComparedTo string `json:"compared_to,omitempty"`
+	// MergeMethod says how the merge was proven: ancestor (deleted with
+	// git branch -d) or squash (content already in origin/<base>, deleted with
+	// -D only because of that proof).
+	MergeMethod string `json:"merge_method,omitempty"`
+	// UnpushedCommits is set when the branch holds commits that are on no
+	// origin ref: such a branch is never deleted.
+	UnpushedCommits int `json:"unpushed_commits,omitempty"`
+	// BaseBranch, BaseInferred and BaseSource describe a base inferred for a
+	// record without base_branch (a recorded base is not repeated);
+	// BaseAmbiguous and BaseCandidates report a tie between bases.
+	BaseBranch     string          `json:"base_branch,omitempty"`
+	BaseInferred   bool            `json:"base_inferred,omitempty"`
+	BaseSource     string          `json:"base_source,omitempty"`
+	BaseAmbiguous  bool            `json:"base_ambiguous,omitempty"`
+	BaseCandidates []BaseCandidate `json:"base_candidates,omitempty"`
 }
 
 type CompleteResult struct {
@@ -477,6 +638,9 @@ type CompleteResult struct {
 	StaleCleaned  bool           `json:"stale_cleaned"`
 	// Branches is present only with DeleteMergedBranches.
 	Branches []BranchOutcome `json:"branches,omitempty"`
+	// AtRisk lists the worktrees that had uncommitted files (removed with
+	// --force) or unpushed commits (kept on their branch). Absent when none.
+	AtRisk []WorktreeAtRisk `json:"at_risk,omitempty"`
 }
 
 type PubTool string
@@ -496,6 +660,9 @@ type PubGetRepoResult struct {
 	Path string  `json:"path"`
 	Tool PubTool `json:"tool"`
 	Role string  `json:"role"`
+	// Subpath is set when pub get ran in one package of a repository that holds
+	// several (Path is then that package's folder).
+	Subpath string `json:"subpath,omitempty"`
 }
 
 type PubGetResult struct {
@@ -539,6 +706,12 @@ type CreateInput struct {
 	// PackageBaseBranch or the project config) an input error instead of a prompt
 	// or the default. Agents set it: they must ask the user, never guess.
 	RequirePackageBase bool
+	// FromExisting joins or restores a ticket whose branches already exist
+	// (create --from-existing): every repository uses its existing local or
+	// origin branch and creates it only when neither has it. Offline reads
+	// local refs instead of asking origin; it only applies with FromExisting.
+	FromExisting bool
+	Offline      bool
 }
 
 type PlannedWorktree struct {
@@ -591,12 +764,21 @@ type CreateDryPlan struct {
 	// (project section over global config); empty means "read the global config".
 	SDKManager      SDKManager
 	UpdateLocalBase string
+	// FromExisting, Offline, BranchPlan and Warnings are set by
+	// create --from-existing: the per-repository branch decision made while planning.
+	FromExisting bool
+	Offline      bool
+	BranchPlan   []BranchPlanEntry
+	Warnings     []string
 }
 
 type CreateApplyOptions struct {
 	NonInteractive      bool
 	ReuseExistingBranch bool
 	SyncWithRemote      bool
+	// FromExisting and Offline: see CreateInput.
+	FromExisting bool
+	Offline      bool
 	// ConfirmLocalBaseUpdate answers the sync.update_local_base=ask question.
 	// Nil means there is nobody to ask: the update is skipped.
 	ConfirmLocalBaseUpdate func(message string) (bool, error) `json:"-"`
@@ -627,6 +809,17 @@ type CreateResult struct {
 	ConfigSources ConfigSources `json:"config_sources,omitempty"`
 	// Profile names the team profile applied ("" and omitted without one).
 	Profile string `json:"profile,omitempty"`
+	// BranchPlan is the per-repository branch decision of create --from-existing.
+	BranchPlan []BranchPlanEntry `json:"branch_plan,omitempty"`
+	// Linked is true when a created worktree already holds a flutree managed
+	// block (pushed by the ticket's previous workspace); LinkedFiles lists the
+	// pubspec files and LinkedAs the workspace name the block names when it is
+	// not this workspace. Nothing is changed in those files.
+	Linked      bool         `json:"linked,omitempty"`
+	LinkedFiles []LinkedFile `json:"linked_files,omitempty"`
+	LinkedAs    string       `json:"linked_as,omitempty"`
+	// Warnings are non-fatal notes, for example that --offline used local refs.
+	Warnings []string `json:"warnings,omitempty"`
 }
 
 // AgentDirFor returns the directory a coding agent should be opened from and
@@ -661,14 +854,20 @@ type AddRepoInput struct {
 	SyncPolicy          AddRepoSyncPolicy
 	ReuseExistingBranch bool
 	NonInteractive      bool
+	// NoRelink keeps the managed blocks of a linked workspace as they are
+	// instead of re-running link-remote for the new repositories.
+	NoRelink bool
 	// ConfirmLocalBaseUpdate answers the sync.update_local_base=ask question.
 	// Nil means there is nobody to ask: the update is skipped.
 	ConfirmLocalBaseUpdate func(message string) (bool, error) `json:"-"`
 }
 
 type AddRepoResult struct {
-	WorkspaceName  string   `json:"workspace_name"`
-	AddedRepos     []string `json:"added_repos"`
+	WorkspaceName string   `json:"workspace_name"`
+	AddedRepos    []string `json:"added_repos"`
+	// AddedPackages lists, as "<repo>:<subpath>", the packages attached from
+	// repositories that have no pubspec.yaml at their root. Omitted otherwise.
+	AddedPackages  []string `json:"added_packages,omitempty"`
 	OverridePath   string   `json:"override_path"`
 	SelectedBranch string   `json:"selected_branch"`
 	// ContainerPath, AgentDir and AgentDirReason: see CreateResult. After
@@ -689,6 +888,9 @@ type AddRepoResult struct {
 	ConfigSources ConfigSources `json:"config_sources,omitempty"`
 	// Profile names the team profile applied ("" and omitted without one).
 	Profile string `json:"profile,omitempty"`
+	// LinkRefresh reports the managed blocks re-written for the new
+	// repositories; present only when the workspace is linked.
+	LinkRefresh *LinkRefresh `json:"link_refresh,omitempty"`
 }
 
 type UpdateInput struct {
@@ -772,10 +974,20 @@ type DoctorItem struct {
 	SizeBytes *int64 `json:"size_bytes,omitempty"`
 	// Kind classifies an unregistered folder (registry_vs_disk check).
 	Kind string `json:"kind,omitempty"`
-	// BaseBranch, BaseInferred and MergeMethod describe a merged_branches item.
+	// BaseBranch, BaseInferred, BaseSource and MergeMethod describe a
+	// merged_branches item. BaseSource says where the base came from: recorded,
+	// flag, config, origin_head or closest.
 	BaseBranch   string `json:"base_branch,omitempty"`
 	BaseInferred bool   `json:"base_inferred,omitempty"`
+	BaseSource   string `json:"base_source,omitempty"`
 	MergeMethod  string `json:"merge_method,omitempty"`
+	// BaseAmbiguous and BaseCandidates are set when several bases were at the
+	// same distance: every candidate is listed with its own merged state.
+	BaseAmbiguous  bool            `json:"base_ambiguous,omitempty"`
+	BaseCandidates []BaseCandidate `json:"base_candidates,omitempty"`
+	// StaleOverrides is set on a linked_overrides item that reports a stale
+	// managed-block override (its ref no longer matches the repository branch).
+	StaleOverrides []StaleOverride `json:"stale_overrides,omitempty"`
 }
 
 // DoctorCheck groups the findings of one check; Status is the worst of its items.
@@ -804,6 +1016,10 @@ type DoctorFixResult struct {
 	Message string `json:"message,omitempty"`
 	// Backup is the copy of the config file taken before a repair_mcp_entry fix.
 	Backup string `json:"backup,omitempty"`
+	// ManualFix is present on a failed remove_worktree_metadata fix and on the
+	// remove_registry_entry fix that was kept because of it: the shell commands
+	// that drop git's metadata by hand before running `flutree doctor --fix` again.
+	ManualFix []string `json:"manual_fix,omitempty"`
 }
 
 // DoctorReport is the versioned document printed by `flutree doctor --json`

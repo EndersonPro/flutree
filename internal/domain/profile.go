@@ -42,6 +42,11 @@ type ProfileLinkRemote struct {
 	ViaHub     *bool  `json:"via_hub,omitempty" yaml:"via_hub,omitempty"`
 	OnUnpushed string `json:"on_unpushed,omitempty" yaml:"on_unpushed,omitempty"`
 	OnConflict string `json:"on_conflict,omitempty" yaml:"on_conflict,omitempty"`
+	// PackageOverrides is graph, all or none (link-remote --package-overrides).
+	PackageOverrides string `json:"package_overrides,omitempty" yaml:"package_overrides,omitempty"`
+	// RootOnlyGraph makes the root override only what its graph reaches
+	// (link-remote --root-only-graph) instead of every workspace package.
+	RootOnlyGraph *bool `json:"root_only_graph,omitempty" yaml:"root_only_graph,omitempty"`
 }
 
 // ProfileSDK is the sdk section of a profile.
@@ -183,6 +188,11 @@ func (p Profile) Validate(name string) error {
 		default:
 			return invalid("link_remote.on_unpushed", "Use continue or abort.")
 		}
+		switch lr.PackageOverrides {
+		case "", PackageOverridesGraph, PackageOverridesAll, PackageOverridesNone:
+		default:
+			return invalid("link_remote.package_overrides", "Use graph, all or none.")
+		}
 	}
 	return nil
 }
@@ -270,6 +280,10 @@ func (p Profile) Flatten() map[string]string {
 		}
 		set("link_remote.on_unpushed", lr.OnUnpushed)
 		set("link_remote.on_conflict", lr.OnConflict)
+		set("link_remote.package_overrides", lr.PackageOverrides)
+		if lr.RootOnlyGraph != nil {
+			set("link_remote.root_only_graph", fmt.Sprint(*lr.RootOnlyGraph))
+		}
 	}
 	if d := p.StaleDays(); d > 0 {
 		set("cleanup.stale_days", fmt.Sprint(d))

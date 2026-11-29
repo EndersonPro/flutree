@@ -60,6 +60,7 @@ Enable it once per clone with `git config core.hooksPath .githooks`. Skip it onl
 - **End-to-end first.** New behavior is covered by tests in `integration/` that build the `flutree` binary and run it the way a user does, asserting stdout, stderr, exit code and the files or Git state it leaves behind.
 - Write a unit test only when an end-to-end test cannot reach the behavior (for example, a race, a rare error branch, or a pure parsing helper).
 - Use the helpers in `integration/e2e_helpers_test.go`: `runE2E` (separate stdout/stderr), `createWorkspace` (real `flutree create`), and `newFakeToolchain` (stub `flutter`/`dart` that record each call).
+- **Acceptance catalog.** Tests that cover a case of the acceptance catalog are named `TestACC_<ID>_<Behavior>` (for example `TestACC_LNK17_...`) and live in `integration/acceptance_*_test.go`; run them with `go test ./integration -run TestACC_`. Update the ID's row in [docs/acceptance.md](docs/acceptance.md) in the same change.
 - Keep every test hermetic: point `HOME` at `t.TempDir()` and never touch real repositories or user config.
 
 ### Operating systems
@@ -110,6 +111,19 @@ flutree follows semantic versioning; release-please computes the version from Co
 - Batch breaking changes into planned major versions instead of shipping them one by one. Announce the planned major in an issue and in `docs/MIGRATION.md` before it ships.
 - A deprecation lands in a minor release first, with a warning, and the old form keeps working for at least one minor version before the major removes it.
 - Every release note has a `### Deprecated` section listing what was deprecated in that release and what replaces it, or `None`. The release-please PR generates the rest of the CHANGELOG entry; the maintainer adds the `### Deprecated` section to that entry in the release PR before merging it.
+
+### Release notes check
+
+`integration/release_discipline_test.go` (part of `go test ./...`, offline, any OS) enforces the two rules above for every version after v2.2.0 (the cutoff; older entries are history and are never rewritten):
+
+- every `## X.Y.Z` section of `docs/MIGRATION.md` and every `CHANGELOG.md` release entry has a `### Deprecated` section (even `None`), and so does the "Next release (unreleased)" section;
+- a version whose tag exists (the `VERSION` file's tag, or a `vX.Y.Z` tag at `HEAD`) has a `## X.Y.Z` section in `docs/MIGRATION.md`, and while `HEAD` is at that tag no "Next release (unreleased)" heading remains.
+
+The release jobs (`release-please.yml` and `release.yml`) run the check with `HEAD` at the tag before goreleaser publishes anything.
+
+The check also runs in PR CI, before the tag exists. When `VERSION` (or `.release-please-manifest.json` when there is no `VERSION`) is greater than the latest `vX.Y.Z` tag and than the v2.2.0 cutoff, which is what the release-please PR looks like, `go test ./...` requires: a `## X.Y.Z` section in `docs/MIGRATION.md` with `### Deprecated`; no "Next release (unreleased)" heading that still carries content; and a `CHANGELOG.md` entry for X.Y.Z with `### Deprecated`. **The release-please PR therefore fails its tests until the maintainer adds `### Deprecated` to the CHANGELOG entry and moves the "Next release (unreleased)" content under `## X.Y.Z` in `docs/MIGRATION.md`** (steps below); push those edits to the release PR branch and the check goes green. When `VERSION` equals the latest tag (normal development) nothing is pending and the rules above apply as before. The check needs the tags, so the job that runs `go test ./...` must check out with `fetch-depth: 0`; without tags it cannot tell a release PR from normal development and skips the pending rule.
+
+Maintainer step at release time, in the release-please PR: (1) add `### Deprecated` to the new CHANGELOG entry; (2) in `docs/MIGRATION.md`, rename "Next release (unreleased)" to `## X.Y.Z` (the version being released), keeping its `### Deprecated` and items; (3) merge. Start a new "Next release (unreleased)" section (with `### Deprecated`) when the next change needs a migration note.
 
 ## Style Guides
 

@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/EndersonPro/flutree/internal/domain"
@@ -333,5 +334,124 @@ func TestMergedPRCoversTipRequiresTheCurrentTip(t *testing.T) {
 	}
 	if _, ok := mergedPRCoversTip([]byte(`not json`), "ccc333"); ok {
 		t.Fatal("unparseable output is no evidence")
+	}
+}
+
+func TestClosestBasesReportsTiesAndIgnoresCandidatesOnTheSameCommit(t *testing.T) {
+	dir := t.TempDir()
+	gitT(t, dir, "init", "-q", "-b", "main")
+	writeAndCommit(t, dir, "base.txt", "base\n", "base")
+	gitT(t, dir, "branch", "master")
+	gitT(t, dir, "checkout", "-q", "-b", "develop")
+	writeAndCommit(t, dir, "d.txt", "d\n", "develop only")
+	gitT(t, dir, "checkout", "-q", "main")
+	gitT(t, dir, "checkout", "-q", "-b", "feature")
+	writeAndCommit(t, dir, "f.txt", "f\n", "feature")
+	gitT(t, dir, "checkout", "-q", "main")
+	writeAndCommit(t, dir, "m.txt", "m\n", "main only")
+
+	g := &Gateway{}
+	// develop (1+1) and main (1+1) tie; master sits on the old commit (0+1) and wins alone.
+	if got, ok := g.ClosestBases(dir, "feature", []string{"develop", "main"}); !ok || len(got) != 2 || got[0] != "develop" || got[1] != "main" {
+		t.Fatalf("ClosestBases = %v, %v; develop and main are equally far", got, ok)
+	}
+	if got, ok := g.ClosestBases(dir, "feature", []string{"develop", "main", "master"}); !ok || len(got) != 1 || got[0] != "master" {
+		t.Fatalf("ClosestBases = %v, %v; master is the closest alone", got, ok)
+	}
+	if got, _ := g.ClosestBase(dir, "feature", []string{"develop", "main"}); got != "develop" {
+		t.Errorf("ClosestBase keeps returning the first of a tie, got %q", got)
+	}
+	// Two candidates on the same commit are one base, not a tie.
+	gitT(t, dir, "branch", "trunk", "main")
+	if got, _ := g.ClosestBases(dir, "feature", []string{"main", "trunk"}); len(got) != 1 || got[0] != "main" {
+		t.Errorf("same-commit candidates are one base, got %v", got)
+	}
+}
+
+// --- repositories whose packages live in subfolders -------------------------------
+
+func writeFileT(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDiscoverListsThePackagesOneLevelBelowARepositoryWithoutARootPubspec(t *testing.T) {
+	scope := t.TempDir()
+	// An ordinary repository: its root package, and its nested example, count once.
+	writeFileT(t, filepath.Join(scope, "app", ".git", "HEAD"), "ref\n")
+	writeFileT(t, filepath.Join(scope, "app", "pubspec.yaml"), "name: app\n")
+	writeFileT(t, filepath.Join(scope, "app", "example", "pubspec.yaml"), "name: app_example\n")
+	// A hub: no pubspec.yaml at the root.
+	hub := filepath.Join(scope, "hub")
+	writeFileT(t, filepath.Join(hub, ".git", "HEAD"), "ref\n")
+	writeFileT(t, filepath.Join(hub, "pkg_b", "pubspec.yaml"), "name: pkg_b\n")
+	writeFileT(t, filepath.Join(hub, "pkg_a", "pubspec.yaml"), "name: pkg_a\n")
+	writeFileT(t, filepath.Join(hub, "notes", "README.md"), "no package\n")
+	writeFileT(t, filepath.Join(hub, ".dart_tool", "pubspec.yaml"), "name: hidden\n")
+	writeFileT(t, filepath.Join(hub, "build", "pubspec.yaml"), "name: built\n")
+	writeFileT(t, filepath.Join(hub, "deep", "deeper", "pubspec.yaml"), "name: too_deep\n")
+
+	repos, err := (&Gateway{}).DiscoverFlutterRepos(scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, r := range repos {
+		got = append(got, r.Name+"|"+r.PackageName+"|"+r.Subpath)
+	}
+	want := []string{"app|app|", "hub|pkg_a|pkg_a", "hub|pkg_b|pkg_b"}
+	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] || got[2] != want[2] {
+		t.Fatalf("discovered = %v, want %v", got, want)
+	}
+	if repos[1].Selector() != "hub:pkg_a" || repos[1].RepoRoot != hub {
+		t.Fatalf("selector/root = %q, %q", repos[1].Selector(), repos[1].RepoRoot)
+	}
+}
+
+func TestDiscoverWithNothingFlutterMentionsTheSubpathForm(t *testing.T) {
+	scope := t.TempDir()
+	writeFileT(t, filepath.Join(scope, "docs", ".git", "HEAD"), "ref\n")
+	writeFileT(t, filepath.Join(scope, "docs", "README.md"), "x\n")
+	_, err := (&Gateway{}).DiscoverFlutterRepos(scope)
+	var appErr *domain.AppError
+	if !errors.As(err, &appErr) || appErr.Category != domain.CategoryPrecondition || !strings.Contains(appErr.Hint, "<repo>:<subpath>") {
+		t.Fatalf("hint must mention <repo>:<subpath>: %v", err)
+	}
+}
+
+func TestInspectRepoPackageAndDetectRepoPackages(t *testing.T) {
+	root := t.TempDir()
+	writeFileT(t, filepath.Join(root, ".git", "HEAD"), "ref\n")
+	writeFileT(t, filepath.Join(root, "pkg_a", "pubspec.yaml"), "name: pkg_a\n")
+	writeFileT(t, filepath.Join(root, "libs", "deep", "pubspec.yaml"), "name: deep\n")
+	g := &Gateway{}
+
+	if repo, ok, _ := g.InspectRepoPackage(root, "pkg_a"); !ok || repo.PackageName != "pkg_a" || repo.Subpath != "pkg_a" || repo.RepoRoot != root {
+		t.Fatalf("pkg_a = %+v, %v", repo, ok)
+	}
+	// Naming a deeper package explicitly is allowed; detection only goes one level.
+	if repo, ok, _ := g.InspectRepoPackage(root, "libs/deep"); !ok || repo.Subpath != "libs/deep" {
+		t.Fatalf("libs/deep = %+v, %v", repo, ok)
+	}
+	for _, bad := range []string{"", ".", "..", "../x", "missing"} {
+		if _, ok, _ := g.InspectRepoPackage(root, bad); ok {
+			t.Errorf("subpath %q must not be a package", bad)
+		}
+	}
+	found, _ := g.DetectRepoPackages(root)
+	if len(found) != 1 || found[0].Subpath != "pkg_a" {
+		t.Fatalf("detected = %+v", found)
+	}
+	writeFileT(t, filepath.Join(root, "pubspec.yaml"), "name: root_pkg\n")
+	if found, _ := g.DetectRepoPackages(root); len(found) != 0 {
+		t.Fatalf("a repository with a root pubspec.yaml has no packages to detect: %+v", found)
+	}
+	if _, ok, _ := g.InspectRepoPackage(t.TempDir(), "pkg_a"); ok {
+		t.Fatal("a folder that is not a git repository has no packages")
 	}
 }

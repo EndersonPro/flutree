@@ -71,6 +71,10 @@ func (p *ProjectConfigService) Show(root string) (domain.ConfigShowResult, error
 			}
 			add("link_remote.on_unpushed", lr.OnUnpushed, src)
 			add("link_remote.on_conflict", lr.OnConflict, src)
+			add("link_remote.package_overrides", lr.PackageOverrides, src)
+			if lr.RootOnlyGraph != nil {
+				add("link_remote.root_only_graph", strconv.FormatBool(*lr.RootOnlyGraph), src)
+			}
 		}
 	}
 	sort.SliceStable(out.Settings, func(i, j int) bool { return out.Settings[i].Key < out.Settings[j].Key })

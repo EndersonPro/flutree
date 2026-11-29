@@ -16,6 +16,11 @@ const (
 	// ManagedBlockWas prefixes, inside a block, a line of a manual override
 	// that link-remote took over; unlink-remote gives those lines back.
 	ManagedBlockWas = "# flutree:was "
+	// ManagedBlockSum prefixes the checksum lines of a block: one short hash per
+	// other line of the block, so unlink-remote can tell whether the block still
+	// holds exactly what flutree wrote. Blocks written before it existed have
+	// none and are never checked.
+	ManagedBlockSum = "# flutree:sum"
 )
 
 // Conflict policies for a manual override of a package that link-remote also
@@ -30,6 +35,43 @@ const (
 const (
 	UnpushedContinue = "continue"
 	UnpushedAbort    = "abort"
+)
+
+// Modes of --package-overrides: which sibling packages a package repository
+// gets a git override for. The root is decided by the root rule, not by them.
+const (
+	// PackageOverridesGraph links the siblings in the package's resolved graph
+	// (the default).
+	PackageOverridesGraph = "graph"
+	// PackageOverridesAll links every sibling workspace package.
+	PackageOverridesAll = "all"
+	// PackageOverridesNone links only the root.
+	PackageOverridesNone = "none"
+)
+
+// Reasons an override is written (LinkRemoteEntry.Reason).
+const (
+	// LinkReasonDirect: the package's own pubspec.yaml declares the sibling.
+	LinkReasonDirect = "direct"
+	// LinkReasonLockfile: the sibling is in the package's pubspec.lock.
+	LinkReasonLockfile = "lockfile"
+	// LinkReasonHub: the sibling is reached through another package (a hub or
+	// any other dependency whose pubspec.yaml names it).
+	LinkReasonHub = "hub"
+	// LinkReasonAll: the sibling is linked because of the "all" rule (the root
+	// rule, or --package-overrides all), not because a graph reaches it.
+	LinkReasonAll = "all"
+)
+
+// Root rules reported in LinkRemoteResult.RootRule.
+const (
+	// RootRuleAll: the root overrides every workspace package (the default).
+	RootRuleAll = "all"
+	// RootRuleGraph: the root overrides only what its dependency graph reaches
+	// (--root-only-graph).
+	RootRuleGraph = "graph"
+	// RootRuleHub: --via-hub decides what the root overrides.
+	RootRuleHub = "hub"
 )
 
 // LinkRemoteInput selects the workspace to link and how to settle the decisions
@@ -50,6 +92,16 @@ type LinkRemoteInput struct {
 	ViaHubSet bool
 	// NonInteractive forbids prompts: an undecided choice becomes an error.
 	NonInteractive bool
+	// RootOnlyGraph makes the root override only the packages its dependency
+	// graph reaches instead of every workspace package. RootOnlyGraphSet marks it
+	// as given by the caller, even when false, so the profile default does not apply.
+	RootOnlyGraph    bool
+	RootOnlyGraphSet bool
+	// PackageOverrides is graph (default), all or none; see the PackageOverrides*
+	// constants. Empty means "the profile's value, else graph".
+	PackageOverrides string
+	// Offline plans without asking origin which branches exist.
+	Offline bool
 }
 
 // LinkRemoteEntry is one git override written into a pubspec.yaml.
@@ -62,6 +114,8 @@ type LinkRemoteEntry struct {
 	Repo string `json:"repo"`
 	// TookOver is true when it replaced a manual entry (kept in the block).
 	TookOver bool `json:"took_over,omitempty"`
+	// Reason says why the sibling is linked: direct, lockfile, hub or all.
+	Reason string `json:"reason,omitempty"`
 }
 
 // LinkRemoteRepo is the outcome for one repository of the workspace.
@@ -143,6 +197,20 @@ type LinkRemoteResult struct {
 	// gave none: any of via_hub, hub, on_conflict and on_unpushed (value as
 	// text). A client uses it to know which decisions are already made.
 	ProfileDefaults map[string]string `json:"profile_defaults,omitempty"`
+	// RootRule is all (the root overrides every workspace package), graph
+	// (--root-only-graph) or hub (--via-hub).
+	RootRule string `json:"root_rule"`
+	// PackageOverrides is the mode applied to the package repositories: graph,
+	// all or none.
+	PackageOverrides string `json:"package_overrides"`
+	// RemoteChecked is false when origin was not asked (--offline): then
+	// branches is empty and unpushed branches cannot be reported.
+	RemoteChecked bool `json:"remote_checked"`
+	// Cycles lists groups of repositories that override each other: all of a
+	// group must be pushed before the CI of any of them can pass.
+	Cycles [][]string `json:"cycles"`
+	// Delivery lists what the plan means for package CI and for merging.
+	Delivery []string `json:"delivery"`
 }
 
 // UnlinkRemoteInput selects the workspace to unlink. Pin maps a package name
@@ -150,6 +218,11 @@ type LinkRemoteResult struct {
 type UnlinkRemoteInput struct {
 	Name string
 	Pin  map[string]string
+	// Force removes a managed block even when its content differs from what
+	// link-remote wrote (edited by hand); the edits are lost.
+	Force bool
+	// Offline skips the check that every pinned tag exists on its origin.
+	Offline bool
 }
 
 // UnlinkRemoteFile is one pubspec.yaml unlink-remote handled.
@@ -172,6 +245,34 @@ type UnlinkRemoteResult struct {
 	Files     []UnlinkRemoteFile `json:"files"`
 	Overrides []string           `json:"overrides"`
 	Warnings  []string           `json:"warnings,omitempty"`
+	// RemoteChecked is true only when origin was asked about at least one pin
+	// (a tag or a branch). It is false without --pin, with --offline, and when
+	// every pin is a commit sha (which ls-remote cannot look up).
+	RemoteChecked bool `json:"remote_checked"`
+	// Pins reports each applied pin: its package, ref, kind (tag, branch, sha
+	// or ref when it was not looked up) and whether origin was asked. Omitted
+	// without pins.
+	Pins []UnlinkRemotePin `json:"pins,omitempty"`
+}
+
+// UnlinkRemotePin is one pin applied by `unlink-remote --pin`.
+type UnlinkRemotePin struct {
+	Package string `json:"package"`
+	Ref     string `json:"ref"`
+	// Kind is tag or branch (found on origin), sha (a full commit id, never
+	// asked from origin) or ref (--offline: not looked up).
+	Kind    string `json:"kind"`
+	Checked bool   `json:"checked"`
+}
+
+// StaleOverride is a managed-block override whose ref no longer matches the
+// branch checked out in the repository it points to (the branch was renamed or
+// switched after link-remote ran). Re-running link-remote refreshes it.
+type StaleOverride struct {
+	File    string `json:"file"`
+	Package string `json:"package"`
+	Ref     string `json:"ref"`
+	Branch  string `json:"branch"`
 }
 
 // LinkedFile is a pubspec.yaml that holds a flutree managed block.

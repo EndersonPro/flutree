@@ -211,3 +211,75 @@ func TestLinkToolDescriptionsTellAnAgentWhatToAskAndWhatTheyEdit(t *testing.T) {
 		}
 	}
 }
+
+func TestLinkRemotePassesTheRootRulePackageOverridesAndOfflineArguments(t *testing.T) {
+	fake := &fakeLinkRemoteRunner{plan: linkPlanFixture()}
+	h := makeLinkRemoteHandler(MCPServices{LinkRemote: fake})
+
+	callJSON(t, h, map[string]any{"name": "ws", "dry_run": true, "root_only_graph": true, "package_overrides": "all", "offline": true})
+	got := fake.runs[len(fake.runs)-1]
+	if !got.RootOnlyGraph || !got.RootOnlyGraphSet || got.PackageOverrides != domain.PackageOverridesAll || !got.Offline {
+		t.Errorf("input = %+v", got)
+	}
+
+	callJSON(t, h, map[string]any{"name": "ws", "dry_run": true})
+	got = fake.runs[len(fake.runs)-1]
+	if got.RootOnlyGraph || got.RootOnlyGraphSet || got.PackageOverrides != "" || got.Offline {
+		t.Errorf("an argument the caller did not pass stays unset so the profile can supply it: %+v", got)
+	}
+}
+
+func TestLinkRemoteToolDescribesTheGapsAnAgentNeedsToKnow(t *testing.T) {
+	tool := buildLinkRemoteTool()
+	for _, want := range []string{
+		"EVERY workspace package", "root_only_graph", "package_overrides", "pubspec.lock", "pub cache",
+		"could not check branches on origin", "offline", "remote_checked", "cycles", "reason", "delivery",
+		"nothing would be linked is an error",
+	} {
+		if !strings.Contains(tool.Description, want) {
+			t.Errorf("link_remote description lacks %q", want)
+		}
+	}
+	for _, arg := range []string{"root_only_graph", "package_overrides", "offline"} {
+		if _, ok := tool.InputSchema.Properties[arg]; !ok {
+			t.Errorf("link_remote has no %s argument", arg)
+		}
+	}
+	for _, want := range []string{"package_overrides", "root_only_graph", "could not check branches on origin", "cycles", "offline"} {
+		if !strings.Contains(serverInstructions, want) {
+			t.Errorf("the server instructions lack %q", want)
+		}
+		if !strings.Contains(guideMarkdown, want) {
+			t.Errorf("flutree://guide lacks %q", want)
+		}
+	}
+}
+
+func TestToolArgumentWordingNamesToolArgumentsInsteadOfCLIFlags(t *testing.T) {
+	orig := domain.NewError(domain.CategoryPrecondition, 3,
+		"Cannot tell which sibling packages pkg_a reaches.",
+		"Run pub get, or pass --package-overrides all or --package-overrides none; --root-only-graph and --on-conflict keep.", nil)
+	got := toolArgumentWording(orig)
+	var appErr *domain.AppError
+	if !errors.As(got, &appErr) {
+		t.Fatalf("want an AppError, got %T", got)
+	}
+	if strings.Contains(appErr.Hint, "--") {
+		t.Errorf("hint still names a CLI flag: %q", appErr.Hint)
+	}
+	for _, want := range []string{"package_overrides all", "package_overrides none", "root_only_graph", "on_conflict"} {
+		if !strings.Contains(appErr.Hint, want) {
+			t.Errorf("hint = %q, want %q", appErr.Hint, want)
+		}
+	}
+	if appErr.Category != domain.CategoryPrecondition || appErr.Code != 3 {
+		t.Errorf("category and code are kept, got %s/%d", appErr.Category, appErr.Code)
+	}
+	if !strings.Contains(orig.Hint, "--package-overrides") {
+		t.Errorf("the service error (the CLI wording) must stay untouched: %q", orig.Hint)
+	}
+	plain := errors.New("boom")
+	if toolArgumentWording(plain) != plain {
+		t.Error("non-app errors pass through")
+	}
+}

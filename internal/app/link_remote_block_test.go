@@ -215,6 +215,9 @@ func TestManagedBlockTakeOverRoundTripIsByteIdentical(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			if n := strings.Count(linked, "# flutree:managed-begin"); n != 1 {
+				t.Fatalf("a take-over merges into ONE managed block, found %d:\n%s", n, linked)
+			}
 			layout, err := layoutOverrides(linked, splitLines(linked))
 			if err != nil {
 				t.Fatalf("linked content is not valid YAML: %v\n%s", err, linked)
@@ -234,5 +237,50 @@ func TestManagedBlockTakeOverRoundTripIsByteIdentical(t *testing.T) {
 				t.Fatalf("take-over round trip is not byte-identical\n--- original\n%q\n--- linked\n%q\n--- restored\n%q", original, linked, restored)
 			}
 		})
+	}
+}
+
+func TestManagedBlockEditsDetectsChangedAddedAndRemovedLines(t *testing.T) {
+	linked, err := applyManagedBlock(blockTestBase+"dependency_overrides:\n  other: ^2.0.0\n", "ws", "main", blockTestEntries, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if edits := managedBlockEdits(linked, "ws"); len(edits) != 0 {
+		t.Fatalf("an untouched block has no edits: %+v", edits)
+	}
+	if edits := managedBlockEdits(strings.ReplaceAll(linked, "\n", "\r\n"), "ws"); len(edits) != 0 {
+		t.Fatalf("line endings are not edits: %+v", edits)
+	}
+	if edits := managedBlockEdits(linked, "other-ws"); len(edits) != 0 {
+		t.Fatalf("another workspace's block is not checked: %+v", edits)
+	}
+
+	changed := strings.Replace(linked, "ref: Feature/ABC-1/x", "ref: hand-edited", 1)
+	edits := managedBlockEdits(changed, "ws")
+	if len(edits) != 1 || len(edits[0].Changed) != 1 || !strings.Contains(edits[0].Changed[0], "ref: hand-edited") || edits[0].Missing != 1 {
+		t.Errorf("a changed line = one changed, one gone: %+v", edits)
+	}
+	added := strings.Replace(linked, "# flutree:managed-end", "  # note\n# flutree:managed-end", 1)
+	if edits := managedBlockEdits(added, "ws"); len(edits) != 1 || len(edits[0].Changed) != 1 || edits[0].Missing != 0 {
+		t.Errorf("an added line: %+v", edits)
+	}
+	removed := strings.Replace(linked, "      path: packages/pkg_b\n", "", 1)
+	if edits := managedBlockEdits(removed, "ws"); len(edits) != 1 || len(edits[0].Changed) != 0 || edits[0].Missing != 1 {
+		t.Errorf("a removed line: %+v", edits)
+	}
+
+	// A block written before the fingerprint existed is never checked and still unlinks.
+	var old []string
+	for _, line := range splitLines(changed) {
+		if !strings.Contains(line, "# flutree:sum") {
+			old = append(old, line)
+		}
+	}
+	if edits := managedBlockEdits(strings.Join(old, ""), "ws"); len(edits) != 0 {
+		t.Errorf("an old block has no fingerprint: %+v", edits)
+	}
+	back, removal, err := stripManagedBlock(strings.Join(old, ""), "ws", nil)
+	if err != nil || !removal.Removed || strings.Contains(back, "flutree:") {
+		t.Errorf("an old block still unlinks: %v %v\n%s", err, removal, back)
 	}
 }

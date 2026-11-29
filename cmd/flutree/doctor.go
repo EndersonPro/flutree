@@ -35,9 +35,9 @@ func newDoctorCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "doctor",
 		Short: "Diagnose the flutree state (registry, worktrees, source repos, branches, disk, MCP binary)",
-		Long: "Read-only health report: registry entries whose folder is gone and orphan worktree folders, broken worktrees, " +
+		Long: "Read-only health report: registry entries whose folder is gone and orphan worktree folders (a live worktree of a repository the registry does not know is resolved from its .git file and offered to `flutree prune --include-unregistered`), broken worktrees, " +
 			"prunable `git worktree list --porcelain` entries per source repository, workspaces whose source clone no longer " +
-			"exists, branches already merged into origin/<base> (the local base when there is no origin ref; also squash or rebase merges; a record without a recorded base gets an inferred one, marked base_inferred, and --base <branch> forces it), dirty worktrees, " +
+			"exists, branches already merged into origin/<base> (the local base when there is no origin ref; also squash or rebase merges; a record without a recorded base gets an inferred one, marked base_inferred, and --base <branch> forces it; when several bases are equally close the item carries base_ambiguous and base_candidates and nothing is acted on), dirty worktrees, " +
 			"disk size per workspace and the health of the MCP binary.\n\n" +
 			"Output is grouped by check with [OK]/[WARN]/[ERR]; --json prints the stable document with schema \"flutree.doctor/v1\". " +
 			"Exit code 0 when there is no [ERR], 1 otherwise.\n\n" +
@@ -128,6 +128,12 @@ func renderDoctorReport(w io.Writer, report domain.DoctorReport, fixRequested bo
 			fmt.Fprintf(w, "  - %s %s: %s (%s)\n", r.Action, r.Subject, r.Status, r.Message)
 			if r.Backup != "" {
 				fmt.Fprintf(w, "      backup: %s\n", r.Backup)
+			}
+			if len(r.ManualFix) > 0 {
+				fmt.Fprintln(w, "      Manual fix (run these, then `flutree doctor --fix` again):")
+				for _, c := range r.ManualFix {
+					fmt.Fprintf(w, "        %s\n", c)
+				}
 			}
 		}
 	case len(report.Fixes) > 0 && !fixRequested:

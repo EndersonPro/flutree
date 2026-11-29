@@ -279,7 +279,9 @@ func orphanMessage(e domain.UnregisteredEntry) string {
 	b.WriteString("worktree folder is not in the registry (orphan, " + e.Kind + ")")
 	switch {
 	case e.Kind == domain.UnregisteredForeignGit:
-		b.WriteString("; flutree never removes it")
+		b.WriteString("; its owning repository cannot be resolved, so flutree never removes it")
+	case e.OwnerFromGitdir:
+		b.WriteString("; it belongs to " + e.RepoRoot + ", which is not in the registry; `flutree prune --include-unregistered` removes it with `git worktree remove` in that repository after showing its uncommitted files and refusing unpushed commits unless selected; doctor --fix never deletes folders")
 	case e.Symlink:
 		b.WriteString("; `flutree prune --include-unregistered` removes the link only")
 	default:
@@ -402,11 +404,25 @@ func (s *DoctorService) checkMerged(records []domain.RegistryRecord, states map[
 		}
 		item := domain.DoctorItem{
 			Status: domain.DoctorWarn, Subject: rec.Name,
-			BaseBranch: inferred.Base, BaseInferred: inferred.Inferred,
+			BaseBranch: inferred.Base, BaseInferred: inferred.Inferred, BaseSource: inferred.Source,
 		}
 		note := ""
 		if inferred.Inferred {
 			note = " [base '" + inferred.Base + "' inferred: " + describeBaseSource(inferred.Source) + "]"
+		}
+		if inferred.Ambiguous {
+			item.BaseAmbiguous = true
+			item.BaseCandidates = evaluateBaseCandidates(s.git, rec.RepoRoot, rec.Branch, inferred.Candidates)
+			anyMerged := false
+			for _, c := range item.BaseCandidates {
+				anyMerged = anyMerged || c.Merged
+			}
+			if anyMerged {
+				item.Message = "branch '" + rec.Branch + "': " + describeAmbiguousBase(item.BaseCandidates, baseChoiceHint) +
+					"; flutree does not act on a guess"
+				items = append(items, item)
+			}
+			continue
 		}
 		switch {
 		case verdict.Err != nil:
@@ -484,9 +500,11 @@ func (s *DoctorService) checkDirty(records []domain.RegistryRecord, states map[s
 // managed block (link-remote): those edits are temporary and must not be merged.
 func (s *DoctorService) checkLinked(records []domain.RegistryRecord) domain.DoctorCheck {
 	byWorkspace := map[string][]string{}
+	worktrees := map[string][]string{}
 	var names []string
 	for _, rec := range records {
 		root, _ := splitPackageRecordName(rec.Name)
+		worktrees[root] = append(worktrees[root], rec.Path)
 		for _, file := range linkedPubspecs("", rec.Path) {
 			if _, seen := byWorkspace[root]; !seen {
 				names = append(names, root)
@@ -502,6 +520,12 @@ func (s *DoctorService) checkLinked(records []domain.RegistryRecord) domain.Doct
 			Status: domain.DoctorWarn, Subject: name, Path: files[0],
 			Message: fmt.Sprintf("linked to remote refs: %d pubspec.yaml file(s) hold a flutree managed block; run 'flutree unlink-remote %s' before merging", len(files), name),
 		})
+		for _, st := range staleOverrides(s.git, name, files, worktrees[name]) {
+			items = append(items, domain.DoctorItem{
+				Status: domain.DoctorWarn, Subject: name, Path: st.File, StaleOverrides: []domain.StaleOverride{st},
+				Message: fmt.Sprintf("stale override of %s: the managed block points at ref '%s' but the repository is on branch '%s'; run 'flutree link-remote %s' again to refresh it", st.Package, st.Ref, st.Branch, name),
+			})
+		}
 	}
 	return domain.DoctorCheck{ID: domain.DoctorCheckLinked, Title: "Linked workspaces (link-remote)", Status: domain.DoctorWarn, Items: items}
 }
@@ -596,6 +620,9 @@ func (s *DoctorService) ApplyFixes(fixes []domain.DoctorFix) []domain.DoctorFixR
 	sort.SliceStable(ordered, func(i, j int) bool { return rank(ordered[i].Action) < rank(ordered[j].Action) })
 	remover := goneRecordRemover{git: s.git, registry: s.registry}
 	results := make([]domain.DoctorFixResult, 0, len(ordered))
+	// Registry entries that must stay because git refused to drop the metadata
+	// of their worktree (or of a package of the workspace): name -> manual fix.
+	kept := map[string][]string{}
 	for _, fix := range ordered {
 		res := domain.DoctorFixResult{Action: fix.Action, Subject: fix.Subject}
 		switch fix.Action {
@@ -603,6 +630,10 @@ func (s *DoctorService) ApplyFixes(fixes []domain.DoctorFix) []domain.DoctorFixR
 			rec, err := s.registry.Get(fix.Subject)
 			if err != nil {
 				res.Status, res.Message = fixSkipped, "registry entry no longer exists"
+			} else if manual, keep := kept[rec.Name]; keep {
+				res.Status = fixFailed
+				res.Message = "registry entry kept: git still lists the worktree; run the manual fix, then flutree doctor --fix again"
+				res.ManualFix = manual
 			} else {
 				res.Status, res.Message = remover.RemoveEntry(rec)
 			}
@@ -611,6 +642,13 @@ func (s *DoctorService) ApplyFixes(fixes []domain.DoctorFix) []domain.DoctorFixR
 				res.Status, res.Message = fixSkipped, "not a worktree managed by flutree"
 			} else {
 				res.Status, res.Message = remover.RemoveMetadata(rec)
+				if res.Status == fixFailed {
+					res.ManualFix = manualFix(rec)
+					kept[rec.Name] = res.ManualFix
+					if root, isPkg := splitPackageRecordName(rec.Name); isPkg {
+						kept[root] = res.ManualFix // the root entry keeps the workspace whole
+					}
+				}
 			}
 		case domain.DoctorFixPruneWorktrees:
 			res.Status, res.Message = s.pruneWorktrees(fix.Subject)

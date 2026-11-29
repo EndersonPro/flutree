@@ -1,6 +1,7 @@
 package app
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -37,12 +38,16 @@ func (s *InspectService) DiscoverRepos(scope string) ([]domain.RepoSummary, erro
 	out := make([]domain.RepoSummary, 0, len(repos))
 	for _, repo := range repos {
 		branch, _ := s.git.CurrentBranch(repo.RepoRoot)
-		out = append(out, domain.RepoSummary{
+		summary := domain.RepoSummary{
 			Name:          repo.Name,
 			PackageName:   repo.PackageName,
 			RepoRoot:      repo.RepoRoot,
 			CurrentBranch: branch,
-		})
+		}
+		if repo.Subpath != "" {
+			summary.Subpath, summary.Selector = repo.Subpath, repo.Selector()
+		}
+		out = append(out, summary)
 	}
 	return out, nil
 }
@@ -68,6 +73,15 @@ func (s *InspectService) InspectRepo(path string) (domain.RepoInspection, error)
 	result := domain.RepoInspection{Path: root, PathDependencies: map[string]string{}}
 	if !ok {
 		result.Reason = "Not a Flutter repository: it needs a .git entry and a pubspec.yaml with a name at the folder root."
+		if inspector, can := s.git.(RepoPackagePort); can {
+			if found, err := inspector.DetectRepoPackages(root); err == nil && len(found) > 0 {
+				result.RepoRoot = root
+				for _, pkg := range found {
+					result.Packages = append(result.Packages, domain.RepoPackage{Name: pkg.PackageName, Subpath: pkg.Subpath})
+				}
+				result.Reason = "This repository has no pubspec.yaml at its root, but it has packages exactly one level below it. Select them as <repo>:<subpath> (for example " + found[0].Selector() + ") when you create a workspace or add a repository."
+			}
+		}
 		return result, nil
 	}
 	result.IsFlutter = true
@@ -131,6 +145,14 @@ func (s *InspectService) ListBranches(repoPath string) (domain.BranchList, error
 // when the registry stores that base and it still resolves; otherwise the
 // counts are omitted and ahead_behind_note says why. It never fails the status.
 func (s *InspectService) WorkspaceStatus(name string) (domain.WorkspaceStatus, error) {
+	return s.WorkspaceStatusWithRemote(name, false)
+}
+
+// WorkspaceStatusWithRemote is WorkspaceStatus; with remote it also asks origin
+// (git ls-remote, no fetch) whether each workspace branch exists, so
+// ready_to_push.repos[].on_origin is answered by origin instead of by local refs.
+// An origin that cannot be queried is a typed fetch error.
+func (s *InspectService) WorkspaceStatusWithRemote(name string, remote bool) (domain.WorkspaceStatus, error) {
 	records, err := s.registry.ListRecords()
 	if err != nil {
 		return domain.WorkspaceStatus{}, err
@@ -187,6 +209,9 @@ func (s *InspectService) WorkspaceStatus(name string) (domain.WorkspaceStatus, e
 
 	status.Overrides = readOverridesInfo(filepath.Join(root.Path, overrideFileName))
 	for i := range status.Packages {
+		if len(status.Packages[i].Members) > 0 {
+			continue // each member has its own file, see Members
+		}
 		info := readOverridesInfo(filepath.Join(status.Packages[i].Path, overrideFileName))
 		status.Packages[i].Overrides = &info
 	}
@@ -196,7 +221,102 @@ func (s *InspectService) WorkspaceStatus(name string) (domain.WorkspaceStatus, e
 	}
 	status.LinkedFiles = linkedPubspecs("", worktrees...)
 	status.Linked = len(status.LinkedFiles) > 0
+	status.StaleOverrides = staleOverrides(s.git, root.Name, status.LinkedFiles, worktrees)
+
+	members := []readyMember{{rec: *root, role: "root", status: status.Root}}
+	for i, rec := range records {
+		if strings.HasPrefix(rec.Name, prefix) {
+			for _, pkg := range status.Packages {
+				if pkg.Path == records[i].Path {
+					members = append(members, readyMember{rec: rec, role: "package", status: pkg})
+				}
+			}
+		}
+	}
+	ready, err := s.readyToPush(members, remote)
+	if err != nil {
+		return domain.WorkspaceStatus{}, err
+	}
+	status.ReadyToPush = &ready
 	return status, nil
+}
+
+type readyMember struct {
+	rec    domain.RegistryRecord
+	role   string
+	status domain.WorktreeStatus
+}
+
+// readyToPush builds the ready-to-push summary from local refs. With remote,
+// origin answers on_origin through ls-remote. Worktrees that are missing or
+// broken are left out: there is nothing to push from them.
+func (s *InspectService) readyToPush(members []readyMember, remote bool) (domain.ReadyToPush, error) {
+	out := domain.ReadyToPush{Repos: []domain.ReadyToPushRepo{}, MissingOnOrigin: []string{}, RemoteChecked: remote}
+	statusPort, _ := s.git.(PushStatusPort)
+	unpushedPort, _ := s.git.(UnpushedPort)
+	remotePort, _ := s.git.(RemoteHeadPort)
+	for _, m := range members {
+		if !m.status.Exists || m.status.Status == domain.StatusBroken {
+			continue
+		}
+		repoName := filepath.Base(m.rec.RepoRoot)
+		branch, err := s.git.CurrentBranch(m.rec.Path)
+		if err != nil {
+			branch = m.rec.Branch
+		}
+		entry := domain.ReadyToPushRepo{Repo: repoName, Role: m.role, Branch: branch, OnOrigin: domain.OnOriginUnknown}
+		unpushedKnown := false
+		if branch != "" {
+			if unpushedPort != nil {
+				if commits, known, err := unpushedPort.UnpushedCommits(m.rec.Path, branch); err == nil && known {
+					entry.UnpushedCommits = len(commits)
+					unpushedKnown = true
+				}
+			}
+			if statusPort != nil {
+				if tracked, known, err := statusPort.OriginBranchTracked(m.rec.Path, branch); err == nil && known {
+					entry.OnOrigin = domain.OnOriginNo
+					if tracked {
+						entry.OnOrigin = domain.OnOriginYes
+					}
+				}
+			}
+			// An existing destination is compared with its own origin branch,
+			// the same rule as push (the aggregate count above also excludes
+			// commits other origin branches hold).
+			if deltaPort, ok := s.git.(OriginBranchDeltaPort); ok && entry.OnOrigin == domain.OnOriginYes {
+				if ahead, _, known, err := deltaPort.OriginBranchDelta(m.rec.Path, branch); err == nil && known {
+					entry.UnpushedCommits = ahead
+					unpushedKnown = true
+				}
+			}
+			if remote && remotePort != nil {
+				found, err := remotePort.RemoteHeadExists(m.rec.Path, branch)
+				switch {
+				case errors.Is(err, domain.ErrFetchFailed):
+					return domain.ReadyToPush{}, originLookupError("branches", repoName, err,
+						"Status without --remote (remote=false) reports the local refs and never contacts origin.")
+				case err != nil:
+					// No origin remote: nothing to ask.
+				case found:
+					entry.OnOrigin = domain.OnOriginYes
+				default:
+					entry.OnOrigin = domain.OnOriginNo
+				}
+			}
+		}
+		entry.NewBranch = entry.OnOrigin == domain.OnOriginNo
+		out.TotalUnpushed += entry.UnpushedCommits
+		// Same rule as push: a branch origin lacks but that has no commits of
+		// its own has nothing to push, so it stays visible per repo
+		// (new_branch) but is not "missing on origin". When the local refs
+		// cannot count the commits, push sends the branch as it is.
+		if entry.NewBranch && (entry.UnpushedCommits > 0 || !unpushedKnown) {
+			out.MissingOnOrigin = append(out.MissingOnOrigin, repoName)
+		}
+		out.Repos = append(out.Repos, entry)
+	}
+	return out, nil
 }
 
 // readOverridesInfo reports whether a pubspec_overrides.yaml exists and its
@@ -223,6 +343,16 @@ func (s *InspectService) worktreeStatus(v *worktreeValidator, rec domain.Registr
 		name = strings.TrimPrefix(rec.Name, pkg+"__pkg__")
 	}
 	out := domain.WorktreeStatus{Name: name, Role: role, Path: rec.Path, RepoRoot: rec.RepoRoot, Branch: rec.Branch}
+	for _, sub := range rec.Subpaths {
+		dir := filepath.Join(rec.Path, filepath.FromSlash(sub))
+		out.Members = append(out.Members, domain.MemberStatus{
+			Package:   readPackageNameFromWorktree(dir),
+			Subpath:   sub,
+			Path:      dir,
+			Overrides: readOverridesInfo(filepath.Join(dir, overrideFileName)),
+		})
+	}
+	sort.Slice(out.Members, func(i, j int) bool { return out.Members[i].Subpath < out.Members[j].Subpath })
 	state := v.Validate(rec)
 	out.Status, out.Reason = state.Status, state.Reason
 	if info, err := os.Stat(rec.Path); err == nil && info.IsDir() {

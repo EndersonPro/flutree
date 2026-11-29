@@ -309,3 +309,132 @@ func TestMCPInstallRepairReportsAnUnreadableConfig(t *testing.T) {
 		t.Fatal("no backup expected")
 	}
 }
+
+func TestMCPInstallRepairKeepsEveryOtherByteOfTheConfig(t *testing.T) {
+	b := newBrewLayout(t)
+	original := "{\n\t\"theme\": \"dark\",\n\t\"mcpServers\": {\n\t\t\"zeta\": {\"command\": \"/usr/bin/z\"},\n\t\t\"flutree\": {\n\t\t\t\"type\": \"stdio\",\n\t\t\t\"command\": \"" + b.cellar + "\",\n\t\t\t\"args\": [\"mcp\", \"serve\"]\n\t\t},\n\t\t\"alpha\": {\"command\": \"/usr/bin/a\"}\n\t},\n\t\"aaa\": [1,   2]\n}\r\n"
+	mustWrite(t, b.cursorFile(), original)
+	for _, args := range [][]string{
+		{"mcp", "install", "--repair", "--client", "cursor"},
+	} {
+		res := b.run(t, args...)
+		res.requireCode(t, 0)
+	}
+	want := strings.Replace(original, b.cellar, b.shim, 1)
+	if got, _ := os.ReadFile(b.cursorFile()); string(got) != want {
+		t.Fatalf("only the command value may change.\nwant %q\ngot  %q", want, got)
+	}
+}
+
+func TestMCPInstallWithoutRepairKeepsItsBehavior(t *testing.T) {
+	b := newBrewLayout(t)
+	original := "{\n    \"theme\": \"dark\",\n    \"mcpServers\": {\"flutree\": {\"command\": \"" + b.cellar + "\"}}\n}\n"
+	mustWrite(t, b.cursorFile(), original)
+	// An existing entry is kept (nothing is written) without --force.
+	res := b.run(t, "mcp", "install", "--client", "cursor")
+	res.requireCode(t, 0)
+	if got, _ := os.ReadFile(b.cursorFile()); string(got) != original {
+		t.Fatalf("install without --force must not touch an existing entry:\n%s", got)
+	}
+	if len(backupsOf(t, b.cursorFile())) != 0 {
+		t.Fatal("install makes no repair backup")
+	}
+}
+
+func TestMCPDoctorFixForceIsDeprecatedButStillRepairs(t *testing.T) {
+	b := newBrewLayout(t)
+	seedRepairCursor(t, b, b.cellar)
+	res := b.run(t, "mcp", "doctor", "--client", "cursor", "--fix", "--force", "--yes", "--json")
+	res.requireCode(t, 0)
+	if !strings.Contains(res.stderr, "--force") || !strings.Contains(res.stderr, "deprecated") || !strings.Contains(res.stderr, "no effect") {
+		t.Fatalf("stderr must carry the deprecation warning:\n%s", res.stderr)
+	}
+	var doc struct {
+		Binary string `json:"binary"`
+		Fixes  []struct {
+			Status string `json:"status"`
+			Diff   string `json:"diff"`
+			Backup string `json:"backup"`
+		} `json:"fixes"`
+	}
+	if err := json.Unmarshal([]byte(res.stdout), &doc); err != nil {
+		t.Fatalf("stdout must stay valid JSON: %v\n%s", err, res.stdout)
+	}
+	if len(doc.Fixes) != 1 || doc.Fixes[0].Status != "configured" || doc.Fixes[0].Diff == "" || !strings.Contains(doc.Fixes[0].Backup, ".flutree-bak-") {
+		t.Fatalf("the repair must still happen with the same fields: %+v", doc)
+	}
+	if got := cursorCommand(t, b.cursorFile()); got != b.shim {
+		t.Fatalf("command = %q, want %q", got, b.shim)
+	}
+}
+
+func TestMCPDoctorWithoutForceDoesNotWarn(t *testing.T) {
+	b := newBrewLayout(t)
+	seedRepairCursor(t, b, b.cellar)
+	res := b.run(t, "mcp", "doctor", "--client", "cursor", "--fix", "--yes", "--json")
+	res.requireCode(t, 0)
+	if strings.Contains(res.stderr, "deprecated") {
+		t.Fatalf("no warning expected without --force:\n%s", res.stderr)
+	}
+}
+
+func TestMCPInstallRepairForceWarns(t *testing.T) {
+	b := newBrewLayout(t)
+	seedRepairCursor(t, b, b.cellar)
+	res := b.run(t, "mcp", "install", "--repair", "--force", "--client", "cursor")
+	res.requireCode(t, 0)
+	if !strings.Contains(res.stderr, "--force has no effect with --repair and is deprecated in that combination") {
+		t.Fatalf("stderr must carry the deprecation warning:\n%s", res.stderr)
+	}
+	if strings.Contains(res.stdout, "deprecated") {
+		t.Fatalf("the warning must not go to stdout:\n%s", res.stdout)
+	}
+	if got := cursorCommand(t, b.cursorFile()); got != b.shim {
+		t.Fatalf("command = %q, want %q", got, b.shim)
+	}
+	res = b.run(t, "mcp", "install", "--repair", "--client", "cursor")
+	res.requireCode(t, 0)
+	if strings.Contains(res.stderr, "deprecated") {
+		t.Fatalf("no warning without --force:\n%s", res.stderr)
+	}
+}
+
+func TestMCPInstallForceWithoutRepairDoesNotWarnAndOverwrites(t *testing.T) {
+	b := newBrewLayout(t)
+	seedRepairCursor(t, b, b.cellar)
+	res := b.run(t, "mcp", "install", "--force", "--client", "cursor")
+	res.requireCode(t, 0)
+	if strings.Contains(res.stderr, "deprecated") {
+		t.Fatalf("--force without --repair is not deprecated:\n%s", res.stderr)
+	}
+	if got := cursorCommand(t, b.cursorFile()); got != b.shim {
+		t.Fatalf("--force must still overwrite the entry: command = %q, want %q", got, b.shim)
+	}
+}
+
+// Without a terminal and without --yes, the text mode says the same as the
+// JSON mode, keeps the diff and exits 2 without changing the file.
+func TestMCPDoctorFixWithoutTerminalAndYesAsksForConfirmationInText(t *testing.T) {
+	b := newBrewLayout(t)
+	seedRepairCursor(t, b, b.cellar)
+	before, _ := os.ReadFile(b.cursorFile())
+	for _, args := range [][]string{
+		{"mcp", "doctor", "--client", "cursor", "--fix"},
+		{"mcp", "doctor", "--client", "cursor", "--fix", "--json"},
+	} {
+		res := b.run(t, args...)
+		res.requireCode(t, 2)
+		if !strings.Contains(res.stderr, "Confirmation required in non-interactive mode") || !strings.Contains(res.stderr, "--yes") {
+			t.Errorf("%v must ask for --yes:\n%s", args, res.stderr)
+		}
+		if strings.Contains(res.stdout+res.stderr, "Prompt aborted") || strings.Contains(res.stdout, "[y/N]") {
+			t.Errorf("%v must not show the interactive prompt:\n%s\n%s", args, res.stdout, res.stderr)
+		}
+		if len(args) == 5 && !strings.Contains(res.stdout, "Planned changes") {
+			t.Errorf("the text mode keeps the diff:\n%s", res.stdout)
+		}
+	}
+	if after, _ := os.ReadFile(b.cursorFile()); string(after) != string(before) {
+		t.Error("nothing may change without confirmation")
+	}
+}
