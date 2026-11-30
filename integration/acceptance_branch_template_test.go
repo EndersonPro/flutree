@@ -200,14 +200,14 @@ func TestACC_CRT23_PatternRefusesANonMatchingBranchInAddRepo(t *testing.T) {
 	s.setProject(t, "branch_pattern", "^release/.+$")
 
 	res := runE2E(t, s.root, s.env, "add-repo", btName, "--scope", s.scope, "--repo", "pkg-a",
-		"--package-base", "pkg-a=main", "--non-interactive")
+		"--package-base", "pkg-a=main", "--non-interactive", "--yes")
 	btRequireInputError(t, res, "^release/.+$")
 	if exists(filepath.Join(btWorktrees(s.home), btName, "packages", "pkg-a")) {
 		t.Error("a refused add-repo must not create the worktree")
 	}
 	// A package branch that matches is accepted.
 	runE2E(t, s.root, s.env, "add-repo", btName, "--scope", s.scope, "--repo", "pkg-a", "--package-base", "pkg-a=main",
-		"--package-branch-source", "pkg-a=release/ok", "--non-interactive").requireCode(t, 0)
+		"--package-branch-source", "pkg-a=release/ok", "--non-interactive", "--yes").requireCode(t, 0)
 }
 
 // CRT-24: a mixed-case branch is used verbatim everywhere: create, link-remote

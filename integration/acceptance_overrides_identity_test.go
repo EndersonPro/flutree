@@ -150,7 +150,7 @@ func TestACC_ADD06_AddRepoGivesTheOverridesOfAFreshCreateOfTheFinalSelection(t *
 	s := newHubScenario(t, hubOptions{aDirectB: true, seedCache: true})
 	s.freshCreate(t, "ticket-grown", "pkg-a")
 	s.run(t, "add-repo", "ticket-grown", "--scope", s.scope, "--repo", "pkg-b", "--package-base", "pkg-b=main",
-		"--sync-policy", "never", "--non-interactive").requireCode(t, 0)
+		"--sync-policy", "never", "--non-interactive", "--yes").requireCode(t, 0)
 	s.freshCreate(t, "ticket-whole")
 	grown := overrideFiles(t, s.home, "ticket-grown")
 	if _, ok := grown["packages/pkg-a/pubspec_overrides.yaml"]; !ok {
