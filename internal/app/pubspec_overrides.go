@@ -564,6 +564,12 @@ func packageUsesPubWorkspace(dir string) bool {
 // dependencies and dev_dependencies seed the search; selected packages it
 // reaches contribute their dependencies. Specs of any shape (path, git, hosted,
 // version) count: only the package name matters.
+//
+// A package can also reach a sibling only through a dependency that is not a
+// workspace package (a hub in another repository). That part of the graph is
+// resolved from what is on disk, in the order link-remote uses: the package's
+// pubspec.lock, else the pubspec.yaml of the dependency in the pub cache. When
+// neither exists the sibling is simply not known yet, which never fails.
 func packageGraphMembers(pkg domain.PlannedWorktree, all []domain.PlannedWorktree, fromSource bool) ([]domain.PlannedWorktree, error) {
 	byName := map[string]domain.PlannedWorktree{}
 	for _, other := range all {
@@ -571,41 +577,69 @@ func packageGraphMembers(pkg domain.PlannedWorktree, all []domain.PlannedWorktre
 			byName[other.Repo.PackageName] = other
 		}
 	}
-	pubspecOf := func(p domain.PlannedWorktree) string {
-		dir := p.Path
+	dirOf := func(p domain.PlannedWorktree) string {
 		if fromSource {
-			dir = p.Repo.RepoRoot
+			return p.Repo.RepoRoot
 		}
-		return filepath.Join(dir, "pubspec.yaml")
+		return p.Path
 	}
 
-	var queue []string
+	type item struct {
+		declaredDep
+		from string
+	}
+	var queue []item
 	read := func(p domain.PlannedWorktree, sections ...string) error {
+		file := filepath.Join(dirOf(p), "pubspec.yaml")
 		for _, section := range sections {
-			deps, err := readPubspecSection(pubspecOf(p), section)
+			deps, err := readPubspecSection(file, section)
 			if err != nil {
 				return err
 			}
-			queue = append(queue, sortedNames(deps)...)
+			for _, name := range sortedNames(deps) {
+				queue = append(queue, item{declaredDep{name: name, spec: deps[name]}, file})
+			}
 		}
 		return nil
 	}
 	if err := read(pkg, "dependencies", "dev_dependencies"); err != nil {
 		return nil, err
 	}
+	lock, haveLock := readLockfileNames(filepath.Join(dirOf(pkg), "pubspec.lock"))
+	detector := &siblingResolver{hub: -1, cache: pubCacheDir()}
 	seen := map[string]bool{}
 	members := []domain.PlannedWorktree{}
 	for len(queue) > 0 {
-		name := queue[0]
+		it := queue[0]
 		queue = queue[1:]
-		member, ok := byName[name]
-		if !ok || seen[name] {
+		if seen[it.name] {
 			continue
 		}
-		seen[name] = true
-		members = append(members, member)
-		if err := read(member, "dependencies"); err != nil {
-			return nil, err
+		seen[it.name] = true
+		if member, ok := byName[it.name]; ok {
+			members = append(members, member)
+			if err := read(member, "dependencies"); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		if haveLock {
+			continue
+		}
+		deps, readable, relevant := detector.externalDeps(it.declaredDep, it.from)
+		if !relevant || !readable {
+			continue
+		}
+		for _, d := range deps {
+			queue = append(queue, item{d, ""})
+		}
+	}
+	if haveLock {
+		for name := range lock {
+			if member, ok := byName[name]; ok && !seen[name] {
+				seen[name] = true
+				members = append(members, member)
+			}
 		}
 	}
 	sort.Slice(members, func(i, j int) bool { return members[i].Repo.PackageName < members[j].Repo.PackageName })
@@ -613,7 +647,7 @@ func packageGraphMembers(pkg domain.PlannedWorktree, all []domain.PlannedWorktre
 }
 
 // planPackageOverride computes the override file of one package worktree.
-func planPackageOverride(pkg domain.PlannedWorktree, all []domain.PlannedWorktree, fromSource bool) (packageOverridePlan, error) {
+func planPackageOverride(pkg domain.PlannedWorktree, all []domain.PlannedWorktree, fromSource bool, extra overrideSet) (packageOverridePlan, error) {
 	plan := packageOverridePlan{pkg: pkg, path: filepath.Join(pkg.Path, overrideFileName)}
 	pubspecDir := pkg.Path
 	if fromSource {
@@ -634,6 +668,7 @@ func planPackageOverride(pkg domain.PlannedWorktree, all []domain.PlannedWorktre
 		packages:     members,
 		self:         pkg.Repo.PackageName,
 		fromSource:   fromSource,
+		extra:        extra,
 	})
 	if err != nil {
 		return plan, err
@@ -648,7 +683,7 @@ func buildPackageOverridePlans(packages []domain.PlannedWorktree) []domain.Packa
 	out := []domain.PackageOverridePlan{}
 	packages = memberViews(packages)
 	for _, pkg := range packages {
-		plan, err := planPackageOverride(pkg, packages, true)
+		plan, err := planPackageOverride(pkg, packages, true, nil)
 		if err != nil || (!plan.needed && plan.skipNote == "") {
 			continue
 		}
@@ -664,10 +699,20 @@ func buildPackageOverridePlans(packages []domain.PlannedWorktree) []domain.Packa
 // writePackageOverrides writes the override file of every package worktree and
 // excludes it locally. A package that needs no entry gets no file.
 func writePackageOverrides(git interface{ EnsureLocalExclude(string, string) error }, packages []domain.PlannedWorktree) ([]domain.PackageOverrideResult, error) {
+	return writePackageOverridesWith(git, packages, nil)
+}
+
+// writePackageOverridesWith is writePackageOverrides with extraFor, which
+// supplies per package worktree the overrides that win over every other source.
+func writePackageOverridesWith(git interface{ EnsureLocalExclude(string, string) error }, packages []domain.PlannedWorktree, extraFor func(dir string) overrideSet) ([]domain.PackageOverrideResult, error) {
 	results := []domain.PackageOverrideResult{}
 	packages = memberViews(packages)
 	for _, pkg := range packages {
-		plan, err := planPackageOverride(pkg, packages, false)
+		var extra overrideSet
+		if extraFor != nil {
+			extra = extraFor(pkg.Path)
+		}
+		plan, err := planPackageOverride(pkg, packages, false, extra)
 		if err != nil {
 			return results, fmt.Errorf("%s: %w", pkg.Repo.Name, err)
 		}

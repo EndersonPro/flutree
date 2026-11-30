@@ -383,6 +383,16 @@ func (s *LinkRemoteService) Run(input domain.LinkRemoteInput) (domain.LinkRemote
 			return result, fmt.Errorf("%s: %w", members[p.member].repoName, err)
 		}
 	}
+	registered := map[string]bool{}
+	for i, m := range members {
+		for _, node := range m.packageNodes(i) {
+			registered[node.name] = true
+		}
+	}
+	// Workspace members get their path overrides from regenerateOverrideFiles,
+	// linked or not. Only the packages that live in a folder of a member
+	// repository (they have no override of their own) are swapped here, because
+	// their git entries in the managed block would beat the worktree.
 	extras := map[int]overrideSet{}
 	for i := range members {
 		nodes := graph.closure(i, -1)
@@ -395,7 +405,13 @@ func (s *LinkRemoteService) Run(input domain.LinkRemoteInput) (domain.LinkRemote
 				nodes = append(nodes, planNodes[i][name])
 			}
 		}
-		extras[i] = swapOverrides(members[i], graph, nodes)
+		var nested []pkgNode
+		for _, n := range nodes {
+			if !registered[n.name] {
+				nested = append(nested, n)
+			}
+		}
+		extras[i] = swapOverrides(members[i], graph, nested)
 	}
 	if result.Overrides, err = s.regenerate(members, extras, nil); err != nil {
 		return result, err
@@ -736,62 +752,54 @@ func swapOverrides(member linkMember, graph *linkGraph, nodes []pkgNode) overrid
 }
 
 // regenerate rewrites the pubspec_overrides.yaml of the root and of every
-// package so a local `pub get` keeps resolving to the worktrees: the committed
-// dependency_overrides (managed git ones included) are carried over and the
-// workspace packages are swapped to their path. forget lists, per member,
-// override-file entries that an earlier link added and are no longer wanted.
+// package through regenerateOverrideFiles, the function create, add-repo,
+// remove-repo, sync and unlink-remote use too, so a workspace has the same
+// files whether or not it was ever linked. extras holds, per member, the swaps
+// of packages that are not workspace members (see Run); forget lists, per
+// member, override-file entries that came from a managed block that no longer
+// exists: they are dropped first so the regeneration does not carry them over.
 func (s *LinkRemoteService) regenerate(members []linkMember, extras map[int]overrideSet, forget map[int][]string) ([]string, error) {
 	var packages []domain.PlannedWorktree
 	for _, m := range members[1:] {
 		packages = append(packages, plannedWorktree(m))
 	}
-	// Packages in subfolders of one repository are packages of their own.
-	views := memberViews(packages)
-	var written []string
 	for i, m := range members {
-		path := filepath.Join(m.path, overrideFileName)
-		if len(forget[i]) > 0 {
-			if err := forgetOverrides(path, forget[i]); err != nil {
-				return written, err
-			}
-		}
-		if i == 0 {
-			if err := writeOverrideFile(path, m.path, m.rec.RepoRoot, packages, extras[i]); err != nil {
-				return written, err
-			}
-			written = append(written, path)
+		if len(forget[i]) == 0 {
 			continue
 		}
+		dirs := []string{m.path}
 		if len(m.members) > 0 {
-			files, err := s.regenerateMembers(m, views, extras[i], forget[i])
-			if err != nil {
-				return written, err
+			dirs = dirs[:0]
+			for _, view := range memberViews([]domain.PlannedWorktree{plannedWorktree(m)}) {
+				dirs = append(dirs, view.Path)
 			}
-			written = append(written, files...)
-			continue
 		}
-		if packageUsesPubWorkspace(m.path) {
-			continue
+		for _, dir := range dirs {
+			if err := forgetOverrides(filepath.Join(dir, overrideFileName), forget[i]); err != nil {
+				return nil, err
+			}
 		}
-		reachable, err := packageGraphMembers(plannedWorktree(m), views, false)
-		if err != nil {
-			return written, fmt.Errorf("%s: %w", m.repoName, err)
+	}
+	// extra is expressed from the member's worktree and rebased to each
+	// package folder of a repository that holds several.
+	extraFor := func(dir string) overrideSet {
+		for i, m := range members {
+			if rel, err := filepath.Rel(m.path, dir); err == nil && !isOutside(rel) {
+				return rebaseSwaps(extras[i], m.path, dir)
+			}
 		}
-		content, entries, err := renderOverrides(overrideTarget{worktree: m.path, source: m.rec.RepoRoot, overridePath: path,
-			packages: reachable, self: m.pkgName, extra: extras[i]})
-		if err != nil {
-			return written, fmt.Errorf("%s: %w", m.repoName, err)
+		return nil
+	}
+	root := members[0]
+	results, err := regenerateOverrideFiles(s.git, root.path, root.rec.RepoRoot, packages, extraFor)
+	if err != nil {
+		return nil, err
+	}
+	written := []string{filepath.Join(root.path, overrideFileName)}
+	for _, r := range results {
+		if r.Status != packageOverrideSkipped {
+			written = append(written, r.Path)
 		}
-		if entries == 0 {
-			continue
-		}
-		if err := writeIfChanged(path, content); err != nil {
-			return written, err
-		}
-		if err := s.git.EnsureLocalExclude(m.path, overrideExcludePattern); err != nil {
-			return written, err
-		}
-		written = append(written, path)
 	}
 	return written, nil
 }
@@ -801,45 +809,6 @@ func plannedWorktree(m linkMember) domain.PlannedWorktree {
 		Repo: domain.DiscoveredFlutterRepo{Name: m.repoName, RepoRoot: m.rec.RepoRoot, PackageName: m.pkgName, Members: m.members},
 		Role: m.role, Path: m.path, Branch: m.rec.Branch, BaseBranch: m.base,
 	}
-}
-
-// regenerateMembers rewrites the pubspec_overrides.yaml of every package a
-// repository holds in a subfolder: each is a package of its own with its own
-// file next to its pubspec.yaml. extra is expressed from the repository's
-// worktree and is rebased to each package folder.
-func (s *LinkRemoteService) regenerateMembers(m linkMember, views []domain.PlannedWorktree, extra overrideSet, forget []string) ([]string, error) {
-	var written []string
-	for _, view := range memberViews([]domain.PlannedWorktree{plannedWorktree(m)}) {
-		path := filepath.Join(view.Path, overrideFileName)
-		if len(forget) > 0 {
-			if err := forgetOverrides(path, forget); err != nil {
-				return written, err
-			}
-		}
-		if packageUsesPubWorkspace(view.Path) {
-			continue
-		}
-		reachable, err := packageGraphMembers(view, views, false)
-		if err != nil {
-			return written, fmt.Errorf("%s: %w", view.Repo.Name, err)
-		}
-		content, entries, err := renderOverrides(overrideTarget{worktree: view.Path, source: view.Repo.RepoRoot, overridePath: path,
-			packages: reachable, self: view.Repo.PackageName, extra: rebaseSwaps(extra, m.path, view.Path)})
-		if err != nil {
-			return written, fmt.Errorf("%s: %w", view.Repo.Name, err)
-		}
-		if entries == 0 {
-			continue
-		}
-		if err := writeIfChanged(path, content); err != nil {
-			return written, err
-		}
-		if err := s.git.EnsureLocalExclude(view.Path, overrideExcludeFor(view)); err != nil {
-			return written, err
-		}
-		written = append(written, path)
-	}
-	return written, nil
 }
 
 // rebaseSwaps returns a copy of swaps, whose relative paths are written from

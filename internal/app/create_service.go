@@ -361,23 +361,12 @@ func (s *CreateService) Apply(plan domain.CreateDryPlan, options domain.CreateAp
 		}
 	}
 
-	if plan.OverridePath != "" {
-		if err := writeOverrideFile(plan.OverridePath, plan.Root.Path, plan.Root.Repo.RepoRoot, plan.Packages); err != nil {
-			rollback()
-			return domain.CreateResult{}, domain.NewError(domain.CategoryPersistence, 5, "Failed to write pubspec_overrides.yaml.", err.Error(), err)
-		}
-		if err := s.git.EnsureLocalExclude(plan.Root.Path, overrideExcludePattern); err != nil {
-			rollback()
-			return domain.CreateResult{}, domain.NewError(domain.CategoryPersistence, 5, "Failed to ignore pubspec_overrides.yaml in .git/info/exclude.", err.Error(), err)
-		}
-	}
-
 	var packageOverrideResults []domain.PackageOverrideResult
-	if len(plan.Packages) > 0 {
-		results, err := writePackageOverrides(s.git, plan.Packages)
+	if plan.OverridePath != "" {
+		results, err := regenerateOverrideFiles(s.git, plan.Root.Path, plan.Root.Repo.RepoRoot, plan.Packages, nil)
 		if err != nil {
 			rollback()
-			return domain.CreateResult{}, domain.NewError(domain.CategoryPersistence, 5, "Failed to write package pubspec_overrides.yaml.", err.Error(), err)
+			return domain.CreateResult{}, err
 		}
 		packageOverrideResults = results
 	}
