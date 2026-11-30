@@ -1,12 +1,12 @@
 package app
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/EndersonPro/flutree/internal/domain"
 )
@@ -151,7 +151,9 @@ func (s *InspectService) WorkspaceStatus(name string) (domain.WorkspaceStatus, e
 // WorkspaceStatusWithRemote is WorkspaceStatus; with remote it also asks origin
 // (git ls-remote, no fetch) whether each workspace branch exists, so
 // ready_to_push.repos[].on_origin is answered by origin instead of by local refs.
-// An origin that cannot be queried is a typed fetch error.
+// An origin that cannot be queried never fails the status: that repository
+// reports on_origin null, remote_checked false and a typed remote_error, and is
+// left out of missing_on_origin.
 func (s *InspectService) WorkspaceStatusWithRemote(name string, remote bool) (domain.WorkspaceStatus, error) {
 	records, err := s.registry.ListRecords()
 	if err != nil {
@@ -258,7 +260,11 @@ type readyMember struct {
 // origin answers on_origin through ls-remote. Worktrees that are missing or
 // broken are left out: there is nothing to push from them.
 func (s *InspectService) readyToPush(members []readyMember, remote bool) (domain.ReadyToPush, error) {
-	out := domain.ReadyToPush{Repos: []domain.ReadyToPushRepo{}, MissingOnOrigin: []string{}, RemoteChecked: remote}
+	out := domain.ReadyToPush{Repos: []domain.ReadyToPushRepo{}, MissingOnOrigin: []string{}}
+	fetchedPort, _ := s.git.(LocalRefsFetchedPort)
+	var oldest time.Time
+	fetchUnknown := false
+	answered, failed := 0, 0
 	statusPort, _ := s.git.(PushStatusPort)
 	unpushedPort, _ := s.git.(UnpushedPort)
 	remotePort, _ := s.git.(RemoteHeadPort)
@@ -271,7 +277,7 @@ func (s *InspectService) readyToPush(members []readyMember, remote bool) (domain
 		if err != nil {
 			branch = m.rec.Branch
 		}
-		entry := domain.ReadyToPushRepo{Repo: repoName, Role: m.role, Branch: branch, OnOrigin: domain.OnOriginUnknown}
+		entry := domain.ReadyToPushRepo{Repo: repoName, Role: m.role, Branch: branch, OnOrigin: domain.OnOriginUnknown, RemoteSource: domain.RemoteSourceLocalRefs}
 		unpushedKnown := false
 		if branch != "" {
 			if unpushedPort != nil {
@@ -300,16 +306,37 @@ func (s *InspectService) readyToPush(members []readyMember, remote bool) (domain
 			if remote && remotePort != nil {
 				found, err := remotePort.RemoteHeadExists(m.rec.Path, branch)
 				switch {
-				case errors.Is(err, domain.ErrFetchFailed):
-					return domain.ReadyToPush{}, originLookupError("branches", repoName, err,
-						"Status without --remote (remote=false) reports the local refs and never contacts origin.")
 				case err != nil:
-					// No origin remote: nothing to ask.
+					entry.OnOrigin = domain.OnOriginNotChecked
+					entry.RemoteError = remoteStatusError(err)
 				case found:
 					entry.OnOrigin = domain.OnOriginYes
+					entry.RemoteChecked, entry.RemoteSource = true, domain.RemoteSourceOrigin
 				default:
 					entry.OnOrigin = domain.OnOriginNo
+					entry.RemoteChecked, entry.RemoteSource = true, domain.RemoteSourceOrigin
 				}
+			}
+		}
+		if entry.RemoteSource == domain.RemoteSourceOrigin {
+			answered++
+		} else {
+			if remote {
+				failed++
+			}
+			// The counts (and, without --remote, on_origin) come from local refs.
+			var at time.Time
+			known := false
+			if fetchedPort != nil {
+				at, known = fetchedPort.LocalRefsFetchedAt(m.rec.Path)
+			}
+			if known {
+				entry.LocalRefsFetchedAt = at.UTC().Format(time.RFC3339)
+				if oldest.IsZero() || at.Before(oldest) {
+					oldest = at
+				}
+			} else {
+				fetchUnknown = true
 			}
 		}
 		entry.NewBranch = entry.OnOrigin == domain.OnOriginNo
@@ -323,7 +350,24 @@ func (s *InspectService) readyToPush(members []readyMember, remote bool) (domain
 		}
 		out.Repos = append(out.Repos, entry)
 	}
+	switch {
+	case remote && failed == 0:
+		out.RemoteChecked, out.RemoteSource = true, domain.RemoteSourceOrigin
+	case answered > 0:
+		out.RemoteSource = domain.RemoteSourceMixed
+	default:
+		out.RemoteSource = domain.RemoteSourceLocalRefs
+	}
+	if !oldest.IsZero() && !fetchUnknown {
+		out.LocalRefsFetchedAt = oldest.UTC().Format(time.RFC3339)
+	}
 	return out, nil
+}
+
+// LocalRefsFetchedPort is the optional git capability behind
+// local_refs_fetched_at: when the remote-tracking refs were last updated.
+type LocalRefsFetchedPort interface {
+	LocalRefsFetchedAt(path string) (at time.Time, ok bool)
 }
 
 // readOverridesInfo reports whether a pubspec_overrides.yaml exists and its

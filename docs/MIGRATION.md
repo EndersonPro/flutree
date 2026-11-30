@@ -15,6 +15,24 @@ Each item states what changed, who is affected and what to do.
 - When the root reaches workspace packages through a hub (a workspace member, or a git dependency of the root that is not one), `link-remote`, `push --dry-run` and `status` print the full five-step release order, each step with its command or "manual", and `--json` gains `release_plan[{step, description, command, manual}]` (omitted without a hub, so nothing changes for workspaces without one). The MCP tools `link_remote`, `push_workspace` and `workspace_status` return the same field. With the hub as a member (`<repo>:<subpath>`) `push` orders packages, then the hub, then the root.
 - `flutree unlink-remote --pin-dependency <package>=<ref>` (repeatable; MCP `unlink_remote` argument `pin_dependency`; root only, opt-in) edits only the `ref:` line of a regular git dependency of the root `pubspec.yaml`, shows the diff, checks the ref on the origin of that dependency and never creates a tag or touches `version:`. It reports which managed overrides the pinned ref covers (`covered`, `unverified` when it cannot be proven) and `--drop-covered` (MCP `drop_covered`) removes exactly the covered ones. New JSON fields, only with the flag: `pinned_dependencies`, `covered`, `dropped`. **Who is affected:** nobody; existing flags and JSON fields are unchanged.
 
+### Changed: honest remote state in `status`
+
+- `flutree status --remote` (and MCP `workspace_status remote=true`) no longer fails with a `git`
+  error when origin cannot be queried (network, credentials, no `origin` remote). It exits 0 and, for
+  that repository, reports `on_origin: null`, `remote_checked: false` and
+  `remote_error: {kind: network|credentials|no_origin|unreachable, message, hint?}`; the text says
+  "origin not checked: <repo> (<kind>: <reason>)". Such a repository is never in `missing_on_origin`
+  and never reported as "branch not on origin". **Who is affected:** scripts that relied on a non-zero
+  exit (or the `could not check branches on origin` error) from `status --remote`: read
+  `remote_error` / `remote_checked` instead. `on_origin` can now be `null` besides `true`, `false`
+  and `"unknown"`.
+- New additive fields in `ready_to_push`: `remote_source` (`origin`|`local_refs`|`mixed`),
+  `local_refs_fetched_at` (mtime of `FETCH_HEAD`, RFC 3339 UTC, absent when unknown) and, per
+  repository, `remote_checked`, `remote_source`, `local_refs_fetched_at`, `remote_error`. In the
+  default local-refs mode `on_origin` keeps its existing values and the text adds "based on local
+  refs from <time>, may be stale" (or "an unknown time"); the line `nothing to push` is unchanged
+  apart from that note.
+
 ### Fixed: sync in linked workspaces and push to an existing branch
 
 - `flutree sync` on a workspace linked by `link-remote` now works when the only uncommitted change of a
