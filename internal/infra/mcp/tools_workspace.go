@@ -133,7 +133,9 @@ func createToolOptions() []mcplib.ToolOption {
 		mcplib.WithString("branch", mcplib.Description("Name of the new branch created in every worktree. Defaults to the project config's branch_template, else feature/<name>.")),
 		mcplib.WithBoolean("generate_workspace", mcplib.Description("Write a VSCode <name>.code-workspace file. Defaults to the workspace.generate config (true unless changed).")),
 		mcplib.WithArray("copy_root_files", mcplib.Description("Extra file patterns to copy from each source repo into its worktree. .env and .env.* are always copied. Overrides the project config's copy_root_files; pass [] to copy only the always-copied patterns even when the project config lists more. Omit it to use the project config."), mcplib.WithStringItems()),
-		mcplib.WithBoolean("from_existing", mcplib.Description("Join or restore a ticket whose branches already exist (pushed by a teammate, or kept after complete) instead of creating new ones. Use it when the user says the branch/ticket already exists, or when branch_plan of a plain plan shows branches that exist. Per repository it uses the branch that exists, matched case-insensitively with its REAL name (reported in branch_plan[].branch, requested_branch when it differs), locally or on origin, and creates it from base_branch/package_base only when neither has it; it never creates a branch that exists. Origin branches are fetched (fetch only; nothing is reset, rebased or forced) and tracked (upstream set); a local branch behind origin is fast-forwarded; a local branch with commits of its own is kept as it is. A local branch that DIVERGED from origin refuses the whole plan with a precondition error and details {repo, branch, ahead, behind}: show it to the user, never work around it. Two names that differ only by case in one repository are an error too. Needs the network (origin is asked); an unreachable origin is a typed fetch error (category git, message 'fetch failed'), never a guess from stale refs. Default false. Adds branch_plan[{repo, branch, requested_branch?, source: local|origin|both|new, ahead, behind, diverged, upstream?}] to the plan and to the created result; show it to the user and say which repositories join an existing branch and which get a new one before they approve.")),
+		mcplib.WithBoolean("from_existing", mcplib.Description("Join or restore a ticket whose branches already exist (pushed by a teammate, or kept after complete) instead of creating new ones. Use it when the user says the branch/ticket already exists, or when branch_plan of a plain plan shows branches that exist. Per repository it uses the branch that exists, matched case-insensitively with its REAL name (reported in branch_plan[].branch, requested_branch when it differs), locally or on origin, and creates it from base_branch/package_base only when neither has it; it never creates a branch that exists. Origin branches are fetched (fetch only; nothing is reset, rebased or forced) and tracked (upstream set); a local branch behind origin is fast-forwarded; a local branch with commits of its own is kept as it is. A local branch that DIVERGED from origin refuses the whole plan with a precondition error and details {repo, branch, ahead, behind}: show it to the user, never work around it. Names that differ only by case in one repository at the SAME commit are one branch (branch_plan[].case_variants, resolution \"same_commit\"; the local branch is reused and tracks the remote's real spelling); at DIFFERENT commits the plan is refused (precondition, details.refs[{ref, commit, against[{other, ahead, behind}]}]): ask the user which ref and pass branch_for. A branch checked out in another worktree refuses the plan naming that worktree (see reuse_worktree). Needs the network (origin is asked); an unreachable origin is a typed fetch error (category git, message 'fetch failed'), never a guess from stale refs. Default false. Adds branch_plan[{repo, branch, requested_branch?, source: local|origin|both|new, ahead, behind, diverged, upstream?}] to the plan and to the created result; show it to the user and say which repositories join an existing branch and which get a new one before they approve.")),
+		mcplib.WithObject("branch_for", mcplib.Description("Only with from_existing=true: the exact ref to use for one repository, {\"<repo name or path>\": \"<exact branch>\"} (case-sensitive; refs/heads/ and origin/ prefixes are accepted). branch applies to every other repository. Use it when plan_create refuses because branches of one repository differ only by case and point at DIFFERENT commits (the error details list each ref with its commit and ahead/behind counts): show those to the user, ask which one to use, then pass it here. Branches that differ only by case at the SAME commit need nothing: they resolve as one branch (branch_plan[].case_variants and resolution \"same_commit\"). A key that is not a repository of the workspace is an input error.")),
+		mcplib.WithBoolean("reuse_worktree", mcplib.Description("Only with from_existing=true: when the branch to use is already checked out in the worktree of a REGISTERED workspace, use that worktree as it is (branch_plan[].worktree names it) instead of refusing. Without it that situation is a precondition error that names the worktree (details {repo, branch, worktree, registered, workspace}); a worktree outside the registry is always refused. flutree never makes a second checkout of the same branch. Ask the user before setting it: the new workspace then shares that worktree and its files. Default false.")),
 		mcplib.WithBoolean("offline", mcplib.Description("Only with from_existing=true: read the local refs (including origin/* as last fetched) instead of asking origin, so no network is used. The result then carries a warning that the refs may be stale; tell the user. Default false. Passing it without from_existing is an input error.")),
 	}
 }
@@ -302,6 +304,15 @@ func buildCreateInput(svc MCPServices, req mcplib.CallToolRequest) (domain.Creat
 		generate = configured != "false"
 	}
 
+	branchFor := getStringMap(req, "branch_for")
+	reuseWorktree := req.GetBool("reuse_worktree", false)
+	if len(branchFor) > 0 && !fromExisting {
+		return domain.CreateInput{}, inputError("Argument branch_for requires from_existing=true.", "Set from_existing=true, or drop branch_for.")
+	}
+	if reuseWorktree && !fromExisting {
+		return domain.CreateInput{}, inputError("Argument reuse_worktree requires from_existing=true.", "Set from_existing=true, or drop reuse_worktree.")
+	}
+
 	return domain.CreateInput{
 		Name:           name,
 		Branch:         req.GetString("branch", ""),
@@ -322,6 +333,8 @@ func buildCreateInput(svc MCPServices, req mcplib.CallToolRequest) (domain.Creat
 		RequirePackageBase: true,
 		FromExisting:       fromExisting,
 		Offline:            offline,
+		BranchFor:          branchFor,
+		ReuseWorktree:      reuseWorktree,
 	}, nil
 }
 
