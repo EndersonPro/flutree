@@ -10,6 +10,12 @@ Each item states what changed, who is affected and what to do.
 
 ## Next release (unreleased)
 
+### New: branch names that follow team conventions (`{ticket}`, `{desc}`, `branch_pattern`)
+
+- `branch_template` (profile, project config, new `create --branch-template`) now supports `{ticket}` (verbatim, keeps its case) and `{desc}` (slug) next to `{name}`; at least one placeholder is required (it used to be `{name}`). New `create` flags `--ticket` and `--desc` and MCP arguments `ticket`, `desc` and `branch_template` on `plan_create` / `create_workspace`. Example: `feature/{ticket}/{desc}` with `--ticket ABC-123 --desc "refactor taxes"` gives `feature/ABC-123/refactor-taxes`; the workspace folder stays lowercase. A placeholder whose value is missing is an input error naming the flag. Without `<name>`, `create` derives the workspace name from the slug of `<ticket>-<desc>`.
+- New optional key `branch_pattern` (a regular expression) in the profile (`flutree.profile/v1`, additive field), the project config and `config set --project`. `create`, `create --from-existing` and `add-repo` refuse a branch that does not match (exit `2`, nothing created). Default: none.
+- **Who is affected:** nobody; existing templates, flags, JSON fields and MCP arguments are unchanged, and without `branch_pattern` no branch is refused.
+
 ### New: the hub in the release order, and `unlink-remote --pin-dependency`
 
 - When the root reaches workspace packages through a hub (a workspace member, or a git dependency of the root that is not one), `link-remote`, `push --dry-run` and `status` print the full five-step release order, each step with its command or "manual", and `--json` gains `release_plan[{step, description, command, manual}]` (omitted without a hub, so nothing changes for workspaces without one). The MCP tools `link_remote`, `push_workspace` and `workspace_status` return the same field. With the hub as a member (`<repo>:<subpath>`) `push` orders packages, then the hub, then the root.

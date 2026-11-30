@@ -14,7 +14,10 @@ type ProjectConfigPort interface {
 	LoadProjectConfig(repoRoot string) (*domain.ProjectConfig, error)
 }
 
-const settingBranchTemplate = "branch_template"
+const (
+	settingBranchTemplate = "branch_template"
+	settingBranchPattern  = "branch_pattern"
+)
 
 // GlobalConfigReader is the global config (`flutree config`) as the resolver
 // sees it: a value plus whether it was set or is the built-in default.
@@ -57,6 +60,10 @@ type ResolvedSettings struct {
 	// Branch is the root branch input: the flag, else the rendered template,
 	// else "" (the caller then uses its default feature/<name>).
 	Branch string
+	// BranchPattern is the regular expression every branch must match ("" for
+	// none) and BranchPatternSource the layer that decided it.
+	BranchPattern       string
+	BranchPatternSource domain.ConfigSource
 	// BaseBranch is the root base branch: the flag, else the project, else "".
 	BaseBranch string
 	// PackageSelectors are the default packages from the project; they apply only
@@ -96,8 +103,14 @@ func (r *ConfigResolver) ResolveCreate(root domain.DiscoveredFlutterRepo, input 
 		return ResolvedSettings{}, err
 	}
 	out := ResolvedSettings{Project: pc, Profile: pc.ProfileName()}
+	values := domain.BranchTemplateValues{Name: input.Name, Ticket: input.Ticket, Desc: input.Desc}
 	if pc == nil {
 		out.Branch = strings.TrimSpace(input.Branch)
+		if out.Branch == "" && strings.TrimSpace(input.BranchTemplate) != "" {
+			if out.Branch, err = domain.ExpandBranchTemplate(strings.TrimSpace(input.BranchTemplate), values); err != nil {
+				return ResolvedSettings{}, err
+			}
+		}
 		out.BaseBranch = strings.TrimSpace(input.BaseBranch)
 		out.RootFiles = input.RootFiles
 		return out, nil
@@ -105,17 +118,23 @@ func (r *ConfigResolver) ResolveCreate(root domain.DiscoveredFlutterRepo, input 
 	sources := domain.ConfigSources{}
 	out.Sources = sources
 
-	// branch: flag > branch_template (section, then profile) > default feature/<name>.
+	// branch: flag > --branch-template > branch_template (section, then profile) > default feature/<name>.
 	tmpl, tmplSource := pc.EffBranchTemplate()
+	if flagTmpl := strings.TrimSpace(input.BranchTemplate); flagTmpl != "" {
+		tmpl, tmplSource = flagTmpl, domain.ConfigSourceFlag
+	}
 	switch {
 	case strings.TrimSpace(input.Branch) != "":
 		out.Branch, sources[domain.SettingBranch] = strings.TrimSpace(input.Branch), domain.ConfigSourceFlag
 	case tmpl != "":
-		out.Branch = strings.ReplaceAll(tmpl, "{name}", normalizeWorktreeName(input.Name))
+		if out.Branch, err = domain.ExpandBranchTemplate(tmpl, values); err != nil {
+			return ResolvedSettings{}, err
+		}
 		sources[domain.SettingBranch] = tmplSource
 	default:
 		sources[domain.SettingBranch] = domain.ConfigSourceDefault
 	}
+	out.BranchPattern, out.BranchPatternSource = pc.EffBranchPattern()
 
 	// base_branch: flag > section > profile > default main.
 	base, baseSource := pc.EffBaseBranch()
@@ -162,6 +181,7 @@ func (r *ConfigResolver) ResolveAddRepo(rootRepoRoot string, input domain.AddRep
 		return out, nil
 	}
 	out.Sources = domain.ConfigSources{}
+	out.BranchPattern, out.BranchPatternSource = pc.EffBranchPattern()
 	out.PackageBase = projectPackageBase(rootRepoRoot, pc)
 	out.ProfilePackageBase = pc.ResolvedProfilePackageBase(rootRepoRoot)
 	r.fillShared(&out, pc, input.RootFiles, input.RootFilesGiven)
@@ -277,7 +297,7 @@ func sortedKeys(m map[string]string) []string {
 // root it is the global config; with one the project section is consulted
 // first, then the matching team profile (source profile:<name>), then the
 // global config. Project-only keys (packages, base_branch,
-// package_base[.<selector>], branch_template, copy_root_files) need a project
+// package_base[.<selector>], branch_template, branch_pattern, copy_root_files) need a project
 // root.
 func (r *ConfigResolver) Get(key, projectRoot string) (string, domain.ConfigSource, error) {
 	k := strings.TrimSpace(key)
@@ -324,6 +344,9 @@ func (r *ConfigResolver) Get(key, projectRoot string) (string, domain.ConfigSour
 		return layerOnly(v, src)
 	case settingBranchTemplate:
 		v, src := pc.EffBranchTemplate()
+		return layerOnly(v, src)
+	case settingBranchPattern:
+		v, src := pc.EffBranchPattern()
 		return layerOnly(v, src)
 	case domain.SettingCopyRootFiles:
 		v, src := pc.EffCopyRootFiles()

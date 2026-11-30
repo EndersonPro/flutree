@@ -40,7 +40,11 @@ Per-project keys (--project <root>; stored in this local config, never in the re
   sdk.manager          Overrides the global sdk.manager for this project
   sync.update_local_base
                        Overrides the global sync.update_local_base for this project
-  branch_template      Branch name template with the {name} placeholder, e.g. feature/{name}
+  branch_template      Branch name template; placeholders {name} (slug of the workspace name),
+                       {ticket} (create --ticket, verbatim, keeps its case) and {desc} (slug of
+                       create --desc), at least one required, e.g. feature/{ticket}/{desc}
+  branch_pattern       Regular expression every branch must match; create, create --from-existing
+                       and add-repo refuse a branch that does not (default: no pattern)
   copy_root_files      Extra root file patterns to copy (comma-separated)
 
 Precedence: CLI flags > project section > matching team profile > global config > defaults.
@@ -218,8 +222,8 @@ With --project <root> the project section of the local config takes part and
 the output names the layer that decided the value (project, global or
 default). Without a section the global config applies. Besides the supported
 keys, --project also reads the project-only keys packages, base_branch,
-package_base (all) or package_base.<selector>, branch_template and
-copy_root_files.`,
+package_base (all) or package_base.<selector>, branch_template,
+branch_pattern and copy_root_files.`,
 		Example: `  flutree config get sdk.manager
   flutree config get sdk.manager --project ~/code/my-app`,
 		Args: exactConfigArgs(1, "Invalid config get arguments.", "Usage: flutree config get <key> [--project <root>]"),

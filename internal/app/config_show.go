@@ -41,7 +41,7 @@ func (p *ProjectConfigService) Show(root string) (domain.ConfigShowResult, error
 		return domain.ConfigShowResult{}, err
 	}
 	out.Profile = pc.ProfileName()
-	for _, key := range []string{domain.SettingPackages, domain.SettingBaseBranch, settingBranchTemplate, domain.SettingCopyRootFiles} {
+	for _, key := range []string{domain.SettingPackages, domain.SettingBaseBranch, settingBranchTemplate, settingBranchPattern, domain.SettingCopyRootFiles} {
 		value, source, err := p.resolver.Get(key, canon)
 		if err != nil {
 			return domain.ConfigShowResult{}, err

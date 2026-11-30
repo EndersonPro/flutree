@@ -74,6 +74,7 @@ type Profile struct {
 	PackageBase    map[string]string  `json:"package_base,omitempty" yaml:"package_base,omitempty"`
 	Hub            string             `json:"hub,omitempty" yaml:"hub,omitempty"`
 	BranchTemplate string             `json:"branch_template,omitempty" yaml:"branch_template,omitempty"`
+	BranchPattern  string             `json:"branch_pattern,omitempty" yaml:"branch_pattern,omitempty"`
 	SDK            *ProfileSDK        `json:"sdk,omitempty" yaml:"sdk,omitempty"`
 	Sync           *ProfileSync       `json:"sync,omitempty" yaml:"sync,omitempty"`
 	CopyRootFiles  []string           `json:"copy_root_files,omitempty" yaml:"copy_root_files,omitempty"`
@@ -164,6 +165,11 @@ func (p Profile) Validate(name string) error {
 			return invalid("branch_template", err.Error())
 		}
 	}
+	if p.BranchPattern != "" {
+		if err := ValidateBranchPattern(p.BranchPattern); err != nil {
+			return invalid("branch_pattern", err.Error())
+		}
+	}
 	switch p.SDKManager() {
 	case "", SDKManagerAuto, SDKManagerFVM, SDKManagerPuro, SDKManagerNone:
 	default:
@@ -205,6 +211,7 @@ func (p Profile) Normalize() Profile {
 	p.BaseBranch = strings.TrimSpace(p.BaseBranch)
 	p.Hub = strings.TrimSpace(p.Hub)
 	p.BranchTemplate = strings.TrimSpace(p.BranchTemplate)
+	p.BranchPattern = strings.TrimSpace(p.BranchPattern)
 	return p
 }
 
@@ -271,6 +278,7 @@ func (p Profile) Flatten() map[string]string {
 	}
 	set("hub", p.Hub)
 	set("branch_template", p.BranchTemplate)
+	set("branch_pattern", p.BranchPattern)
 	set("sdk.manager", string(p.SDKManager()))
 	set("sync.update_local_base", p.UpdateLocalBase())
 	set("copy_root_files", strings.Join(p.CopyRootFiles, ","))
