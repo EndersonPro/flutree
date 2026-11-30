@@ -3,6 +3,7 @@ package git
 import (
 	"errors"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -152,3 +153,86 @@ func TestInspectBranchExactWithoutThatSpellingIsAnInputErrorListingTheSpellings(
 		t.Fatalf("err = %v", err)
 	}
 }
+
+// caseInsensitiveRepo has a local feature/x and an origin-only Feature/x at
+// another commit; core.ignorecase=true simulates a case-insensitive volume on
+// any OS (git sets it on such volumes).
+func caseInsensitiveRepo(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	gitT(t, dir, "init", "-q", "-b", "main")
+	gitT(t, dir, "commit", "-q", "--allow-empty", "-m", "base")
+	mainSHA := revParse(t, dir, "HEAD")
+	gitT(t, dir, "commit", "-q", "--allow-empty", "-m", "work")
+	otherSHA := revParse(t, dir, "HEAD")
+	gitT(t, dir, "reset", "-q", "--hard", mainSHA)
+	gitT(t, dir, "remote", "add", "origin", "https://example.invalid/none.git")
+	gitT(t, dir, "update-ref", "refs/heads/feature/x", mainSHA)
+	gitT(t, dir, "pack-refs", "--all", "--prune")
+	gitT(t, dir, "update-ref", "refs/remotes/origin/Feature/x", otherSHA)
+	gitT(t, dir, "config", "core.ignorecase", "true")
+	return dir
+}
+
+func TestCaseInsensitiveReadsCoreIgnorecaseAndTreatsUnsetAsFalse(t *testing.T) {
+	dir := t.TempDir()
+	gitT(t, dir, "init", "-q", "-b", "main")
+	_ = exec.Command("git", "-C", dir, "config", "--unset", "core.ignorecase").Run() // set by git on case-insensitive volumes only
+	if (&Gateway{}).CaseInsensitive(dir) {
+		t.Error("unset core.ignorecase must count as case-sensitive")
+	}
+	gitT(t, dir, "config", "core.ignorecase", "true")
+	if !(&Gateway{}).CaseInsensitive(dir) {
+		t.Error("core.ignorecase=true must count as case-insensitive")
+	}
+}
+
+func TestInspectBranchExactRefusesAnOriginSpellingThatCollidesWithALocalBranchOnACaseInsensitiveRepo(t *testing.T) {
+	dir := caseInsensitiveRepo(t)
+	_, err := (&Gateway{}).InspectBranchExact(dir, "Feature/x", true)
+	var flutreeErr *domain.AppError
+	if !errors.As(err, &flutreeErr) || flutreeErr.Category != domain.CategoryPrecondition {
+		t.Fatalf("err = %v, want a precondition refusal", err)
+	}
+	for _, want := range []string{"Feature/x", "feature/x", "cannot hold both spellings"} {
+		if !strings.Contains(flutreeErr.Message, want) {
+			t.Errorf("message %q must contain %q", flutreeErr.Message, want)
+		}
+	}
+	if !strings.Contains(flutreeErr.Hint, "--branch-for "+dirBase(dir)+"=feature/x") || !strings.Contains(flutreeErr.Hint, "branch -m") {
+		t.Errorf("hint = %q", flutreeErr.Hint)
+	}
+	// The local spelling is the workable way.
+	state, err := (&Gateway{}).InspectBranchExact(dir, "feature/x", true)
+	if err != nil || state.Name != "feature/x" || state.Source != domain.BranchSourceLocal {
+		t.Fatalf("state = %+v, err = %v", state, err)
+	}
+}
+
+func TestInspectBranchExactStillPicksTheOriginSpellingOnACaseSensitiveRepo(t *testing.T) {
+	dir := caseInsensitiveRepo(t)
+	gitT(t, dir, "config", "core.ignorecase", "false")
+	state, err := (&Gateway{}).InspectBranchExact(dir, "Feature/x", true)
+	if err != nil || state.Name != "Feature/x" || state.Source != domain.BranchSourceOrigin {
+		t.Fatalf("state = %+v, err = %v", state, err)
+	}
+}
+
+func TestCaseVariantsHintOnACaseInsensitiveRepoOnlyOffersTheLocalSpelling(t *testing.T) {
+	dir := caseInsensitiveRepo(t)
+	_, err := (&Gateway{}).InspectBranch(dir, "feature/x", true)
+	var flutreeErr *domain.AppError
+	if !errors.As(err, &flutreeErr) {
+		t.Fatalf("err = %v", err)
+	}
+	if !strings.Contains(flutreeErr.Hint, "for example --branch-for "+dirBase(dir)+"=feature/x;") {
+		t.Errorf("hint = %q, want the local spelling as the example", flutreeErr.Hint)
+	}
+	gitT(t, dir, "config", "core.ignorecase", "false")
+	_, err = (&Gateway{}).InspectBranch(dir, "feature/x", true)
+	if !errors.As(err, &flutreeErr) || !strings.Contains(flutreeErr.Hint, "for example --branch-for "+dirBase(dir)+"=Feature/x;") {
+		t.Errorf("case-sensitive hint must stay as before: %v", err)
+	}
+}
+
+func dirBase(dir string) string { return filepath.Base(dir) }

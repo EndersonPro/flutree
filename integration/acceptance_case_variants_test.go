@@ -29,6 +29,14 @@ func evalPath(t *testing.T, path string) string {
 	return resolved
 }
 
+// accCaseInsensitive reports whether git recorded the fixture repository as
+// being on a case-insensitive file system (macOS, Windows).
+func accCaseInsensitive(t *testing.T, repo string) bool {
+	t.Helper()
+	out, _ := accJonGitMaybe(repo, "config", "--bool", "core.ignorecase")
+	return strings.TrimSpace(out) == "true"
+}
+
 // accVariantFixture: root-app has Feature/x on origin (one commit ahead of main)
 // and a local branch feature/x that sits at sameCommit ? that same commit : main.
 func accVariantFixture(t *testing.T, names []string, sameCommit bool) (accJonFixture, string) {
@@ -79,6 +87,9 @@ func TestACC_JON07_CaseVariantsAtTheSameCommitResolveAsOneBranch(t *testing.T) {
 func TestACC_JON07_OnlyOriginVariantsAtOneCommitCreateTheLocalBranchWithTheRealSpelling(t *testing.T) {
 	fx := newAccJonFixture(t, "root-app")
 	root := fx.repos["root-app"]
+	if accCaseInsensitive(t, root) {
+		t.Skip("a bare origin on a case-insensitive file system cannot hold Feature/x and feature/x; the colliding refs are covered by internal/infra/git/join_test.go")
+	}
 	sha := accJonPush(t, root, "Feature/x", "ticket.txt", "origin\n")
 	// A second spelling on origin at the same commit.
 	runGit(t, root, "push", "-q", "origin", sha+":refs/heads/feature/x")
@@ -124,9 +135,23 @@ func TestACC_JON08_CaseVariantsAtDifferentCommitsAreRefusedWithEachRefsDetails(t
 // ------------------------------------------------------------------ JON-09
 
 func TestACC_JON09_BranchForFollowsTheHintAndBranchStillAppliesToTheOthers(t *testing.T) {
+	branchForFollowsTheHint(t, false)
+}
+
+// TestACC_JON09_CaseInsensitiveRepoHintOffersOnlyTheLocalSpelling simulates a
+// case-insensitive volume (core.ignorecase=true) on any OS.
+func TestACC_JON09_CaseInsensitiveRepoHintOffersOnlyTheLocalSpelling(t *testing.T) {
+	branchForFollowsTheHint(t, true)
+}
+
+func branchForFollowsTheHint(t *testing.T, simulateIgnoreCase bool) {
 	fx, sha := accVariantFixture(t, []string{"root-app", "pkg-a"}, false)
 	accJonPush(t, fx.repos["pkg-a"], "feature/x", "ticket.txt", "pkg\n")
 	root := fx.repos["root-app"]
+	if simulateIgnoreCase {
+		runGit(t, root, "config", "core.ignorecase", "true")
+	}
+	caseInsensitive := accCaseInsensitive(t, root)
 	mainSHA := accJonGit(t, root, "rev-parse", "main")
 
 	refused := accJonCreate(t, fx, "ticket", "feature/x", []string{"pkg-a"})
@@ -137,24 +162,73 @@ func TestACC_JON09_BranchForFollowsTheHintAndBranchStillAppliesToTheOthers(t *te
 		t.Fatalf("the refusal must suggest a --branch-for example:\n%s", refused.stderr)
 	}
 	flag := strings.SplitN(hint[1], " ", 2)
+	wantBranch, wantSource := "Feature/x", "origin"
+	if caseInsensitive {
+		wantBranch, wantSource = "feature/x", "local"
+		if flag[1] != "root-app=feature/x" {
+			t.Fatalf("on a case-insensitive repo the hint may only suggest the local spelling, got %q:\n%s", flag[1], refused.stderr)
+		}
+	}
 
 	res := accJonCreate(t, fx, "ticket", "feature/x", []string{"pkg-a"}, flag[0], flag[1])
 	res.requireCode(t, 0)
 	plan := accJonPlan(t, accJonDecode(t, res.stdout))
-	if plan["root-app"]["branch"] != "Feature/x" || plan["root-app"]["source"] != "origin" {
-		t.Errorf("root-app entry = %v, want the picked Feature/x", plan["root-app"])
+	if plan["root-app"]["branch"] != wantBranch || plan["root-app"]["source"] != wantSource {
+		t.Errorf("root-app entry = %v, want %s from %s", plan["root-app"], wantBranch, wantSource)
 	}
 	if plan["pkg-a"]["branch"] != "feature/x" {
 		t.Errorf("pkg-a entry = %v, want --branch applied to the other repository", plan["pkg-a"])
 	}
-	if got := accJonGit(t, fx.rootWT("ticket"), "branch", "--show-current"); got != "Feature/x" {
-		t.Errorf("root worktree branch = %q", got)
+	if got := accJonGit(t, fx.rootWT("ticket"), "branch", "--show-current"); got != wantBranch {
+		t.Errorf("root worktree branch = %q, want %s", got, wantBranch)
 	}
-	if got := accJonGit(t, fx.rootWT("ticket"), "rev-parse", "HEAD"); got != sha {
-		t.Errorf("root worktree HEAD = %s, want origin's commit %s", got, sha)
+	wantHead := sha
+	if caseInsensitive {
+		wantHead = mainSHA
+	}
+	if got := accJonGit(t, fx.rootWT("ticket"), "rev-parse", "HEAD"); got != wantHead {
+		t.Errorf("root worktree HEAD = %s, want %s", got, wantHead)
 	}
 	if got := accJonGit(t, root, "rev-parse", "feature/x"); got != mainSHA {
 		t.Errorf("the other variant (local feature/x) was touched: %s", got)
+	}
+	if got := accJonGit(t, root, "branch", "--list", "--format=%(refname:short)", "Feature/x"); !caseInsensitive && got != "Feature/x" {
+		t.Errorf("local Feature/x = %q, want it created from origin on a case-sensitive repo", got)
+	}
+}
+
+// TestACC_JON09_CaseInsensitiveRepoRefusesTheRemoteSpellingAtPlanTime: the
+// remote spelling cannot become a local branch next to feature/x on a
+// case-insensitive file system, so the plan is refused naming both spellings;
+// the suggested way (the local spelling) works. core.ignorecase=true simulates
+// the volume on any OS.
+func TestACC_JON09_CaseInsensitiveRepoRefusesTheRemoteSpellingAtPlanTime(t *testing.T) {
+	fx, _ := accVariantFixture(t, []string{"root-app"}, false)
+	root := fx.repos["root-app"]
+	runGit(t, root, "config", "core.ignorecase", "true")
+	before := accJonGit(t, root, "branch", "--list", "--format=%(refname)")
+
+	res := accJonCreate(t, fx, "ticket", "feature/x", nil, "--branch-for", "root-app=Feature/x")
+	res.requireCode(t, 1)
+	for _, want := range []string{"Feature/x", "feature/x", "cannot hold both spellings", "--branch-for root-app=feature/x", "git -C", "branch -m"} {
+		if !strings.Contains(res.stderr, want) {
+			t.Errorf("the refusal must contain %q:\n%s", want, res.stderr)
+		}
+	}
+	if strings.Contains(res.stderr, "Failed to create local branch") {
+		t.Errorf("git's raw failure must never surface:\n%s", res.stderr)
+	}
+	if exists(fx.container("ticket")) {
+		t.Fatal("nothing may be created")
+	}
+	if got := accJonGit(t, root, "branch", "--list", "--format=%(refname)"); got != before {
+		t.Errorf("branches changed:\n%s\nwas:\n%s", got, before)
+	}
+
+	ok := accJonCreate(t, fx, "ticket", "feature/x", nil, "--branch-for", "root-app=feature/x")
+	ok.requireCode(t, 0)
+	if got := accJonGit(t, fx.rootWT("ticket"), "branch", "--show-current"); got != "feature/x" {
+		t.Errorf("worktree branch = %q", got)
 	}
 }
 
@@ -237,10 +311,28 @@ func TestACC_JON10_ReuseWorktreeFlagIsGone(t *testing.T) {
 // flow through MCP only: the tools declare branch_for (and no longer reuse_worktree), the
 // refusal carries each ref in details, and branch_for resolves it.
 func TestACC_JON09_MCPBranchForIsDeclaredAndWorks(t *testing.T) {
+	mcpBranchFor(t, false)
+}
+
+// TestACC_JON09_MCPCaseInsensitiveRepoRefusesTheRemoteSpellingAndAcceptsTheLocalOne
+// simulates a case-insensitive volume (core.ignorecase=true) on any OS.
+func TestACC_JON09_MCPCaseInsensitiveRepoRefusesTheRemoteSpellingAndAcceptsTheLocalOne(t *testing.T) {
+	mcpBranchFor(t, true)
+}
+
+func mcpBranchFor(t *testing.T, simulateIgnoreCase bool) {
 	ws := planFixture(t)
 	env := testEnv(ws.home)
 	accJonPush(t, ws.rootRepo, "Feature/x", "ticket.txt", "origin\n")
 	runGit(t, ws.rootRepo, "branch", "feature/x", "main")
+	if simulateIgnoreCase {
+		runGit(t, ws.rootRepo, "config", "core.ignorecase", "true")
+	}
+	caseInsensitive := accCaseInsensitive(t, ws.rootRepo)
+	pick, pickSource := "Feature/x", "origin"
+	if caseInsensitive {
+		pick, pickSource = "feature/x", "local"
+	}
 
 	var listed struct {
 		Tools []struct {
@@ -304,14 +396,29 @@ func TestACC_JON09_MCPBranchForIsDeclaredAndWorks(t *testing.T) {
 		t.Fatalf("payload = %s", res.text(t))
 	}
 
-	args["branch_for"] = map[string]string{"root-app": "Feature/x"}
+	if caseInsensitive {
+		// The remote spelling cannot become a local branch here: refused at plan
+		// time, with the working way in the hint, and nothing is created.
+		args["branch_for"] = map[string]string{"root-app": "Feature/x"}
+		refusal := callMCPTool(t, ws.rootRepo, env, "plan_create", args)
+		if !refusal.IsError || !strings.Contains(refusal.text(t), "cannot hold both spellings") || !strings.Contains(refusal.text(t), "branch_for") {
+			t.Fatalf("the remote spelling must be refused with the local one as the way out: %s", refusal.text(t))
+		}
+		if strings.Contains(refusal.text(t), "Failed to create local branch") {
+			t.Fatalf("git's raw failure must never surface: %s", refusal.text(t))
+		}
+		if !strings.Contains(payload.Hint, "feature/x") || strings.Contains(payload.Hint, `"Feature/x"`) {
+			t.Errorf("the different-commits hint may only offer the local spelling: %s", payload.Hint)
+		}
+	}
+	args["branch_for"] = map[string]string{"root-app": pick}
 	plan := toolJSON(t, ws.rootRepo, env, "plan_create", args)
 	entries := map[string]map[string]any{}
 	for _, item := range asSlice(t, plan["branch_plan"]) {
 		entry := asMap(t, item)
 		entries[entry["repo"].(string)] = entry
 	}
-	if entries["root-app"]["branch"] != "Feature/x" || entries["root-app"]["source"] != "origin" {
+	if entries["root-app"]["branch"] != pick || entries["root-app"]["source"] != pickSource {
 		t.Fatalf("branch_plan = %v", entries)
 	}
 	args["confirm"] = true
@@ -319,8 +426,8 @@ func TestACC_JON09_MCPBranchForIsDeclaredAndWorks(t *testing.T) {
 	if created["created"] != true {
 		t.Fatalf("created = %v", created)
 	}
-	if got := strings.TrimSpace(runGit(t, filepath.Join(ws.home, "Documents", "worktrees", "ticket", "root", "root-app"), "branch", "--show-current")); got != "Feature/x" {
-		t.Errorf("root branch = %q", got)
+	if got := strings.TrimSpace(runGit(t, filepath.Join(ws.home, "Documents", "worktrees", "ticket", "root", "root-app"), "branch", "--show-current")); got != pick {
+		t.Errorf("root branch = %q, want %s", got, pick)
 	}
 
 	// branch_for needs from_existing.

@@ -135,6 +135,14 @@ func (g *Gateway) inspect(repoRoot, branch string, offline, exact bool, pick fun
 		state.Source = domain.BranchSourceOrigin
 	}
 
+	if state.Source == domain.BranchSourceOrigin && g.CaseInsensitive(repoRoot) {
+		// The local branch would be created from origin's spelling, and a local
+		// branch of another spelling already holds that name on this file system.
+		if clash := matchFold(locals, state.Name); len(clash) > 0 {
+			return domain.BranchState{}, caseCollisionError(repoRoot, state.Name, clash[0].name)
+		}
+	}
+
 	if len(remote) > 0 && !offline {
 		// With case variants the tracking ref of the remote's spelling may
 		// already be there and current; a fetch would only risk colliding with
@@ -208,10 +216,35 @@ func (g *Gateway) caseVariantsError(repoRoot string, local, remote []refInfo, of
 		}
 		hint.WriteString("\n")
 	}
-	hint.WriteString("Pick one with --branch-for " + repo + "=<exact ref> (for example --branch-for " + repo + "=" + spellings[0] + "; MCP: branch_for={\"" + repo + "\": \"<exact ref>\"}); --branch keeps applying to every other repository. Or remove the extra branch.")
+	example := spellings[0]
+	if g.CaseInsensitive(repoRoot) && len(local) > 0 {
+		// This file system cannot hold a second local branch spelled differently:
+		// only the local spelling can be used here.
+		example = distinctNames(local)[0]
+		hint.WriteString("This repository is on a case-insensitive file system, which cannot hold both spellings as local branches, so only the local spelling '" + example + "' can be used here.\n")
+	}
+	hint.WriteString("Pick one with --branch-for " + repo + "=<exact ref> (for example --branch-for " + repo + "=" + example + "; MCP: branch_for={\"" + repo + "\": \"<exact ref>\"}); --branch keeps applying to every other repository. Or remove the extra branch.")
 	err := domain.NewError(domain.CategoryPrecondition, 3,
 		"Branch names differ only by case in '"+repo+"': "+strings.Join(spellings, ", ")+".", hint.String(), nil)
 	err.Details = map[string]any{"repo": repo, "branches": spellings, "refs": refs}
+	return err
+}
+
+// CaseInsensitive reports whether the repository sits on a case-insensitive
+// file system, as git itself recorded it (core.ignorecase; unset means false).
+func (g *Gateway) CaseInsensitive(repoRoot string) bool {
+	out, code, _ := g.runExit(repoRoot, "config", "--bool", "core.ignorecase")
+	return code == 0 && strings.TrimSpace(out) == "true"
+}
+
+// caseCollisionError refuses creating local branch want while local branch
+// have, which differs only by case, exists in a case-insensitive repository.
+func caseCollisionError(repoRoot, want, have string) error {
+	repo := filepath.Base(repoRoot)
+	err := domain.NewError(domain.CategoryPrecondition, 3,
+		"Cannot create local branch '"+want+"' in '"+repo+"': local branch '"+have+"' already exists and this file system cannot hold both spellings.",
+		"Nothing was created. Work on the existing local branch with --branch-for "+repo+"="+have+" (MCP: branch_for={\""+repo+"\": \""+have+"\"}), or rename it first with `git -C "+repoRoot+" branch -m "+have+" <new name>`.", nil)
+	err.Details = map[string]any{"repo": repo, "branch": want, "local_branch": have}
 	return err
 }
 
