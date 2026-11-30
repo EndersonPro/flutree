@@ -461,7 +461,7 @@ func TestAddRepoUsesPersistedScopeWhenFlagOmitted(t *testing.T) {
 		t, bin, rootRepo, testEnv(home), "",
 		"add-repo", "feature-login",
 		"--repo", "core-pkg",
-		"--non-interactive",
+		"--non-interactive", "--yes",
 	)
 	if add.code != 0 {
 		t.Fatalf("add-repo without --scope should use persisted root, got %d (%s)", add.code, add.stderr)
@@ -503,7 +503,7 @@ func TestAddRepoExplicitScopeOverridesPersistedScope(t *testing.T) {
 		"add-repo", "feature-login",
 		"--scope", explicitScope,
 		"--repo", "core-pkg",
-		"--non-interactive",
+		"--non-interactive", "--yes",
 	)
 	if add.code != 0 {
 		t.Fatalf("add-repo with explicit --scope should override persisted scope, got %d (%s)", add.code, add.stderr)
@@ -778,8 +778,9 @@ func TestNonInteractiveCreateRequiresYes(t *testing.T) {
 		"--root-repo", "root-app",
 		"--non-interactive",
 	)
-	if res.code != 2 {
-		t.Fatalf("expected 2, got %d (%s)", res.code, res.stderr)
+	// Plan only: exit 4 (it was 2 before plan_only existed), same wording.
+	if res.code != 4 {
+		t.Fatalf("expected 4, got %d (%s)", res.code, res.stderr)
 	}
 	if !strings.Contains(res.stderr, "Final confirmation token required in non-interactive mode") {
 		t.Fatalf("unexpected stderr: %s", res.stderr)
@@ -1036,7 +1037,7 @@ func TestAddRepoAttachesRepositoryAndUpdatesOverride(t *testing.T) {
 		"add-repo", "feature-login",
 		"--scope", scope,
 		"--repo", "core-pkg",
-		"--non-interactive",
+		"--non-interactive", "--yes",
 	)
 	if add.code != 0 {
 		t.Fatalf("add-repo failed: %d %s", add.code, add.stderr)
@@ -1083,7 +1084,7 @@ func TestAddRepoSyncPolicyNeverSkipsRemoteSyncAndSucceeds(t *testing.T) {
 		"--scope", scope,
 		"--repo", "core-pkg",
 		"--sync-policy", "never",
-		"--non-interactive",
+		"--non-interactive", "--yes",
 	)
 	if add.code != 0 {
 		t.Fatalf("expected sync-policy=never to succeed, got %d (%s)", add.code, add.stderr)
@@ -1241,7 +1242,7 @@ func TestAddRepoNonInteractiveWithoutRepoSelectorsFailsDeterministically(t *test
 		t, bin, rootRepo, testEnv(home), "",
 		"add-repo", "feature-login",
 		"--scope", scope,
-		"--non-interactive",
+		"--non-interactive", "--yes",
 	)
 	if add.code != 2 {
 		t.Fatalf("expected deterministic non-interactive validation failure, got %d (%s)", add.code, add.stderr)
@@ -1281,7 +1282,7 @@ func TestAddRepoNonInteractiveSyncAlwaysFailsFastAndRollsBack(t *testing.T) {
 		"--scope", scope,
 		"--repo", "core-pkg",
 		"--sync-policy", "always",
-		"--non-interactive",
+		"--non-interactive", "--yes",
 	)
 	if add.code != 1 {
 		t.Fatalf("expected sync-policy=always to fail, got %d (%s)", add.code, add.stderr)
@@ -1302,7 +1303,7 @@ func TestAddRepoRejectsInvalidPackageBranchSourceFormat(t *testing.T) {
 	outside := filepath.Join(t.TempDir(), "outside")
 	_ = os.MkdirAll(outside, 0o755)
 
-	res := runCLI(t, bin, outside, testEnv(home), "", "add-repo", "feature-login", "--package-branch-source", "core-pkg", "--non-interactive")
+	res := runCLI(t, bin, outside, testEnv(home), "", "add-repo", "feature-login", "--package-branch-source", "core-pkg", "--non-interactive", "--yes")
 	if res.code != 2 {
 		t.Fatalf("expected 2, got %d (%s)", res.code, res.stderr)
 	}

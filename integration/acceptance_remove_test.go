@@ -175,7 +175,7 @@ func accRmvAddExtra(t *testing.T, s *linkScenario, extra ...string) []string {
 	t.Helper()
 	initRepoWithPackageName(t, filepath.Join(s.scope, "extra"), "extra_pkg")
 	args := []string{"add-repo", s.name, "--scope", s.scope, "--repo", "extra", "--package-base", "extra=main",
-		"--sync-policy", "never", "--non-interactive", "--json"}
+		"--sync-policy", "never", "--non-interactive", "--yes", "--json"}
 	return append(args, extra...)
 }
 

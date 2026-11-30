@@ -106,7 +106,7 @@ func TestE2EAddRepoCarriesRootPubspecDependencyOverrides(t *testing.T) {
 
 	runE2E(t, ws.rootRepo, testEnv(ws.home),
 		"add-repo", ws.name, "--scope", ws.scope, "--repo", "core-pkg",
-		"--package-base", "core-pkg=main", "--non-interactive").requireCode(t, 0)
+		"--package-base", "core-pkg=main", "--non-interactive", "--yes").requireCode(t, 0)
 
 	got := readOverrides(t, ws.rootWT)
 	assertCarriedOverrides(t, ws, got)
@@ -271,7 +271,7 @@ func TestE2EAddRepoTwiceKeepsRebasedOverrides(t *testing.T) {
 	for _, pkg := range []string{"a-pkg", "b-pkg"} {
 		initRepoWithPubspec(t, filepath.Join(ws.scope, pkg), strings.TrimSuffix(pkg, "-pkg"), "")
 		runE2E(t, ws.rootRepo, testEnv(ws.home), "add-repo", ws.name, "--scope", ws.scope, "--repo", pkg,
-			"--package-base", pkg+"=main", "--non-interactive").requireCode(t, 0)
+			"--package-base", pkg+"=main", "--non-interactive", "--yes").requireCode(t, 0)
 	}
 
 	got := readOverrides(t, ws.rootWT)

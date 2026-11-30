@@ -315,7 +315,7 @@ func TestSideEffectsAddRepoReportsDirtyNewWorktree(t *testing.T) {
 	writeFakeManager(t, tc, "puro", "echo state > .puro_state")
 
 	res := runE2E(t, ws.rootRepo, tc.env(ws.home), "add-repo", ws.name, "--scope", ws.scope, "--repo", "core-pkg",
-		"--package-base", "core-pkg=main", "--non-interactive", "--json")
+		"--package-base", "core-pkg=main", "--non-interactive", "--yes", "--json")
 	res.requireCode(t, 0)
 
 	out := decodeSideEffects(t, res)
@@ -333,7 +333,7 @@ func TestSideEffectsAddRepoWarnsOnStderrForDirtyNewWorktree(t *testing.T) {
 	writeFakeManager(t, tc, "puro", "echo state > .puro_state")
 
 	res := runE2E(t, ws.rootRepo, tc.env(ws.home), "add-repo", ws.name, "--scope", ws.scope, "--repo", "core-pkg",
-		"--package-base", "core-pkg=main", "--non-interactive")
+		"--package-base", "core-pkg=main", "--non-interactive", "--yes")
 	res.requireCode(t, 0)
 	if !strings.Contains(res.stderr, "[warning]") || !strings.Contains(res.stderr, ".puro_state") {
 		t.Fatalf("add-repo must warn on stderr:\n%s", res.stderr)
@@ -385,7 +385,7 @@ func (b baseRepo) addRepo(t *testing.T, extra ...string) e2eResult {
 	t.Helper()
 	args := append([]string{"add-repo", b.ws.name, "--scope", b.ws.scope, "--repo", "core-pkg",
 		"--package-base", "core-pkg=develop", "--package-branch-source", "core-pkg=feature/sync",
-		"--sync-policy", "always", "--non-interactive", "--json"}, extra...)
+		"--sync-policy", "always", "--non-interactive", "--yes", "--json"}, extra...)
 	return runE2E(t, b.ws.rootRepo, testEnv(b.ws.home), args...)
 }
 
@@ -521,7 +521,7 @@ func TestSideEffectsUpdateLocalBaseIsShownInHumanOutput(t *testing.T) {
 	b.setPolicy(t, "always")
 	args := []string{"add-repo", b.ws.name, "--scope", b.ws.scope, "--repo", "core-pkg",
 		"--package-base", "core-pkg=develop", "--package-branch-source", "core-pkg=feature/sync",
-		"--sync-policy", "always", "--non-interactive"}
+		"--sync-policy", "always", "--non-interactive", "--yes"}
 
 	res := runE2E(t, b.ws.rootRepo, testEnv(b.ws.home), args...)
 	res.requireCode(t, 0)
@@ -600,7 +600,7 @@ func TestSideEffectsAddRepoWithoutSyncKeepsItsOutputFields(t *testing.T) {
 	tc := newFakeToolchain(t, 0)
 
 	res := runE2E(t, ws.rootRepo, tc.env(ws.home), "add-repo", ws.name, "--scope", ws.scope, "--repo", "core-pkg",
-		"--package-base", "core-pkg=main", "--sync-policy", "never", "--non-interactive", "--json")
+		"--package-base", "core-pkg=main", "--sync-policy", "never", "--non-interactive", "--yes", "--json")
 	res.requireCode(t, 0)
 
 	for _, key := range jsonKeys(t, res.stdout) {
@@ -619,7 +619,7 @@ func TestSideEffectsCreateWithoutSyncDoesNotTouchLocalBranches(t *testing.T) {
 
 	res := runE2E(t, b.ws.rootRepo, testEnv(b.ws.home), "add-repo", b.ws.name, "--scope", b.ws.scope, "--repo", "core-pkg",
 		"--package-base", "core-pkg=develop", "--package-branch-source", "core-pkg=feature/nosync",
-		"--sync-policy", "never", "--non-interactive", "--json")
+		"--sync-policy", "never", "--non-interactive", "--yes", "--json")
 	res.requireCode(t, 0)
 
 	if got := sha(t, b.repo, "develop"); got != before {
