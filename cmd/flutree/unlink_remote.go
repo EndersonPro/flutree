@@ -11,7 +11,7 @@ import (
 
 func newUnlinkRemoteCmd() *cobra.Command {
 	var pins, pinDeps []string
-	var force, offline, dropCovered bool
+	var force, offline, dropCovered, nonInteractive, yes bool
 	cmd := &cobra.Command{
 		Use:   "unlink-remote <workspace>",
 		Short: "Remove the managed git overrides link-remote wrote and regenerate pubspec_overrides.yaml",
@@ -40,8 +40,25 @@ flutree never commits. --json prints the flutree.unlink_remote/v1 document.`,
 			if err != nil {
 				return err
 			}
+			if planOnlyRequested(nonInteractive, yes, false) {
+				actions := []string{"remove the flutree managed block from the pubspec.yaml of every repository of the workspace and regenerate pubspec_overrides.yaml"}
+				if len(pin) > 0 {
+					actions = append(actions, fmt.Sprintf("pin %d package(s) outside the block (--pin)", len(pin)))
+				}
+				if len(pinDep) > 0 {
+					actions = append(actions, fmt.Sprintf("edit the ref of %d git dependenc(ies) of the root pubspec.yaml and do not unlink (--pin-dependency)", len(pinDep)))
+				}
+				if force {
+					actions = append(actions, "--force: blocks edited by hand are removed and the edits are lost")
+				}
+				plan, err := buildWorkspacePlan("unlink-remote", args[0], actions, map[string]any{"pin": pin, "pin_dependency": pinDep, "drop_covered": dropCovered, "force": force})
+				if err != nil {
+					return err
+				}
+				return planOnly(cmd, "unlink-remote", plan, func(w io.Writer) { renderGenericPlan(w, plan) })
+			}
 			result, err := newLinkRemoteService().Unlink(domain.UnlinkRemoteInput{Name: args[0], Pin: pin, Force: force, Offline: offline,
-				PinDependency: pinDep, DropCovered: dropCovered, NonInteractive: jsonOutput(cmd) || !ui.SupportsInteractiveWizard()})
+				PinDependency: pinDep, DropCovered: dropCovered, NonInteractive: nonInteractive || jsonOutput(cmd) || !ui.SupportsInteractiveWizard()})
 			if err != nil {
 				return err
 			}
@@ -62,6 +79,7 @@ flutree never commits. --json prints the flutree.unlink_remote/v1 document.`,
 	cmd.Flags().BoolVar(&dropCovered, "drop-covered", false, "With --pin-dependency: remove from the managed block exactly the overrides the pinned ref covers")
 	cmd.Flags().BoolVar(&offline, "offline", false, "Do not ask origin whether the pinned refs exist (warning; remote_checked is false in --json)")
 	cmd.Flags().BoolVar(&force, "force", false, "Remove a managed block even when its content was edited by hand (the edits are lost)")
+	addNonInteractiveFlags(cmd, &nonInteractive, &yes)
 	return cmd
 }
 

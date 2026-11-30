@@ -23,7 +23,7 @@ func newLinkRemoteService() *app.LinkRemoteService {
 
 func newLinkRemoteCmd() *cobra.Command {
 	var onConflict, onUnpushed, hub, packageOverrides string
-	var viaHub, dryRun, nonInteractive, rootOnlyGraph, offline bool
+	var viaHub, dryRun, nonInteractive, yes, rootOnlyGraph, offline bool
 	cmd := &cobra.Command{
 		Use:   "link-remote <workspace>",
 		Short: "Write temporary git overrides into every pubspec.yaml so CI resolves the ticket branches",
@@ -54,6 +54,7 @@ flutree never commits, pushes or creates files inside the repositories except th
   flutree link-remote feature-login --package-overrides all --root-only-graph --offline`,
 		Args: requireName("Missing workspace name.", "Usage: flutree link-remote <workspace> [flags]"),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			stopAfterPlan := planOnlyRequested(nonInteractive, yes, dryRun)
 			result, err := newLinkRemoteService().Run(domain.LinkRemoteInput{
 				Name:           args[0],
 				OnConflict:     onConflict,
@@ -61,7 +62,7 @@ flutree never commits, pushes or creates files inside the repositories except th
 				ViaHub:         viaHub,
 				ViaHubSet:      cmd.Flags().Changed("via-hub"),
 				Hub:            hub,
-				DryRun:         dryRun,
+				DryRun:         dryRun || stopAfterPlan,
 				NonInteractive: nonInteractive || jsonOutput(cmd) || !ui.SupportsInteractiveWizard(),
 
 				RootOnlyGraph:    rootOnlyGraph,
@@ -71,6 +72,12 @@ flutree never commits, pushes or creates files inside the repositories except th
 			})
 			if err != nil {
 				return err
+			}
+			if stopAfterPlan {
+				return planOnly(cmd, "link-remote", result, func(w io.Writer) {
+					ui.RenderLinkRemote(w, result)
+					renderLinkRemoteDelivery(w, result)
+				})
 			}
 			if jsonOutput(cmd) {
 				printJSON(cmd.OutOrStdout(), result)
@@ -87,7 +94,8 @@ flutree never commits, pushes or creates files inside the repositories except th
 	f.BoolVar(&viaHub, "via-hub", false, "Link the hub (aggregator package) instead of every package behind it")
 	f.StringVar(&hub, "hub", "", "Package name of the hub for --via-hub (default: detected from the dependency graph)")
 	f.BoolVar(&dryRun, "dry-run", false, "Report what would be written (and check origin) without changing any file")
-	f.BoolVar(&nonInteractive, "non-interactive", false, "Disable prompts")
+	f.BoolVar(&nonInteractive, "non-interactive", false, "Disable prompts (without --yes it only prints the plan and exits 4; preview with --dry-run)")
+	addNonInteractiveFlags(cmd, &nonInteractive, &yes)
 	f.BoolVar(&rootOnlyGraph, "root-only-graph", false, "The root overrides only the packages its dependency graph reaches, not every workspace package")
 	f.StringVar(&packageOverrides, "package-overrides", "", "Which siblings each package repository overrides: graph (its resolved graph, default), all (every sibling) or none (only the root is linked)")
 	f.BoolVar(&offline, "offline", false, "Plan without asking origin which branches exist (the report warns and says remote_checked: false)")

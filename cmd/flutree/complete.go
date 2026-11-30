@@ -1,6 +1,8 @@
 package main
 
 import (
+	"io"
+
 	"github.com/EndersonPro/flutree/internal/app"
 	"github.com/EndersonPro/flutree/internal/domain"
 	infraGit "github.com/EndersonPro/flutree/internal/infra/git"
@@ -25,6 +27,22 @@ func newCompleteCmd() *cobra.Command {
 			"unpushed commits warn but never block, because the branch is kept (`at_risk` in the --json result).",
 		Args: requireName("Missing worktree name.", "Usage: flutree complete <name> [flags]"),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if planOnlyRequested(nonInteractive, yes, false) {
+				actions := []string{"remove the worktree folders of the workspace (root and every package) and mark it completed in the registry"}
+				if deleteMerged {
+					actions = append(actions, "then delete each workspace branch whose merge into origin/<base> is proven")
+				} else {
+					actions = append(actions, "keep the local branches")
+				}
+				if force {
+					actions = append(actions, "--force: worktrees with uncommitted changes are removed too")
+				}
+				plan, err := buildWorkspacePlan("complete", args[0], actions, map[string]any{"force": force, "delete_merged_branches": deleteMerged})
+				if err != nil {
+					return err
+				}
+				return planOnly(cmd, "complete", plan, func(w io.Writer) { renderGenericPlan(w, plan) })
+			}
 			service := newCompleteService()
 			result, err := service.Run(domain.CompleteInput{
 				Name:           args[0],
@@ -45,9 +63,8 @@ func newCompleteCmd() *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().BoolVar(&yes, "yes", false, "Skip interactive confirmation")
+	addNonInteractiveFlags(cmd, &nonInteractive, &yes)
 	cmd.Flags().BoolVar(&force, "force", false, "Force worktree removal")
-	cmd.Flags().BoolVar(&nonInteractive, "non-interactive", false, "Disable prompts")
 	cmd.Flags().BoolVar(&deleteMerged, "delete-merged-branches", false, "After removing the worktrees, delete each workspace branch whose merge into origin/<base> is proven (git branch -d, or -D for a proven squash/rebase merge); report the ones kept and why")
 	return cmd
 }

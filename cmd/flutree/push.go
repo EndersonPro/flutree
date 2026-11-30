@@ -18,7 +18,7 @@ func newPushService() *app.PushService {
 }
 
 func newPushCmd() *cobra.Command {
-	var dryRun, yes, offline bool
+	var dryRun, yes, nonInteractive, offline bool
 	cmd := &cobra.Command{
 		Use:   "push <workspace>",
 		Short: "Push the branches of a workspace in dependency order (never forced)",
@@ -50,12 +50,16 @@ The plan asks origin with 'git ls-remote' which branches exist (an origin that c
 				ui.RenderPush(cmd.OutOrStdout(), result)
 				renderReleasePlan(cmd.OutOrStdout(), result.ReleasePlan)
 			}
+			if planOnlyRequested(nonInteractive, yes, dryRun) {
+				// The plan was printed above; --non-interactive without --yes pushes nothing.
+				return domain.NewPlanOnlyError("push", result)
+			}
 			return app.PushError(result)
 		},
 	}
 	f := cmd.Flags()
 	f.BoolVar(&dryRun, "dry-run", false, "Only print the ordered plan; never push (the default without --yes)")
-	f.BoolVar(&yes, "yes", false, "Push in order without prompting (stops at the first failure)")
+	addNonInteractiveFlags(cmd, &nonInteractive, &yes)
 	f.BoolVar(&offline, "offline", false, "Plan from local refs without asking origin which branches exist")
 	return cmd
 }
