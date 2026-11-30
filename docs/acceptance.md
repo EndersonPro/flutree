@@ -158,8 +158,10 @@ These cases cannot be automated until the expected behavior is chosen.
 | ADD-03 | untagged | untested |  |  |
 | ADD-04 | [H2] | covered | `TestAddRepoAcceptsSubpathsAndExtendsTheSameWorktree` in `integration/subpath_e2e_test.go` |  |
 | ADD-05 | untagged | partial | `TestCreateWithoutASubpathListsTheCandidatesAndCreatesNothing` in `integration/subpath_e2e_test.go` | Covers create; the add-repo error is not asserted. |
+| ADD-06 | untagged | covered | `TestACC_ADD06_AddRepoGivesTheOverridesOfAFreshCreateOfTheFinalSelection` in `integration/acceptance_overrides_identity_test.go` | I7: add-repo regenerates through the same function as create. |
 | RMV-01 | [NEW] | covered | `TestACC_RMV01_RemovesAPackageFromAnUnlinkedWorkspace`, `TestACC_RMV01_RemovesAPackageOfALinkedWorkspaceAndRefreshesTheBlocks`, `TestACC_RMV01_NoRelinkKeepsTheBlocksAndSaysSo`, `TestACC_RMV01_RelinkFailureIsAPartialReportAndExitsOne`, `TestACC_RMV01_RemovingTheLastPackageUnlinksTheRoot` (also: no empty override file left), `TestACC_RMV01_RemovingTheLastPackageKeepsAnOverridesFileThatCarriesUserEntries`, `TestACC_RMV01_RefusesDirtyOrUnpushedWorkUnlessForced`, `TestACC_RMV01_DryRunAndMissingConfirmationChangeNothing`, `TestACC_RMV01_RemovesAWholeRepositoryWithPackagesInSubfolders` and `TestACC_RMV01_MCPRemoveRepoNeedsConfirmAndHonoursDryRunAndRelink` in `integration/acceptance_remove_test.go` | Decision D6 (L27): the branch is kept and `git branch -d` printed; `--force` removes despite dirty or unpushed work. The refusal is a precondition error (process exit `1`, like `complete`). |
 | RMV-02 | [NEW] | covered | `TestACC_RMV02_TheRootCannotBeRemoved` and `TestACC_RMV02_UnknownSelectorAndSubpathMembersAreRefused` in `integration/acceptance_remove_test.go` | Root refused with exit `2` and the `complete` hint; `<repo>:<subpath>` refused in v1. |
+| RMV-06 | untagged | covered | `TestACC_RMV06_RemoveRepoGivesTheOverridesOfAFreshCreateOfTheRemainingSelection` in `integration/acceptance_overrides_identity_test.go` | I7: remove-repo regenerates through the same function as create. |
 
 ### 7 pub get and SDK
 
@@ -192,6 +194,7 @@ These cases cannot be automated until the expected behavior is chosen.
 | SYN-02 | untagged | covered | `TestACC_SYN02_ConflictInOneRepoIsAbortedReportedAndTheRestIsSynced` in `integration/acceptance_sync_test.go` | Merge or rebase aborted, worktree verified clean, conflicting files in `conflicts[]`, the other repositories still sync; exit `1`. |
 | SYN-03 | untagged | covered | `TestACC_SYN03_DirtyDetachedOrBaselessReposAreSkippedWithAReason` in `integration/acceptance_sync_test.go` | Dirty, detached, operation in progress, no base or no origin: skipped with `reason`; decision D4: any skipped repository exits `3`. |
 | SYN-04 | untagged | covered | `TestACC_SYN04_PubspecChangedByTheMergeRegeneratesTheOverrides` in `integration/acceptance_sync_test.go`<br>`TestACC_SYN_ManagedBlockOnlyPubspecDiffStillSyncs` in `integration/acceptance_regressions_test.go` | `pubspec_changed` and `overrides_regenerated`; a linked workspace also refreshes its managed blocks (`link_refresh`). |
+| SYN-05 | untagged | covered | `TestACC_SYN05_SyncRegeneratesTheSameOverrideBytes` in `integration/acceptance_overrides_identity_test.go` | I7: a sync that regenerates the overrides writes the bytes the workspace already had. |
 
 ### 10 link-remote
 
@@ -227,6 +230,7 @@ These cases cannot be automated until the expected behavior is chosen.
 | LNK-28 | untagged | untested |  |  |
 | LNK-29 | [2.3.0] | covered | `TestLinkRemoteNeedsConfirmationAndShowsThePlan` in `internal/infra/mcp/tools_link_test.go`<br>`TestLinkRemoteMCPToolsEndToEnd` in `integration/link_remote_e2e_test.go` |  |
 | LNK-30 | untagged | covered | `TestACC_LNK30_LinkRemotePrintsTheReleaseOrderWithTheHubStepWhenTheHubIsNotAMember` in `integration/acceptance_hub_release_test.go`<br>`TestACC_LNK30_WithoutAHubTheDeliveryIsUnchanged` in `integration/acceptance_hub_release_test.go` | The delivery section prints the five-step release order when the hub is not a member; without a hub the output is unchanged. |
+| LNK-34 | untagged | covered | `TestACC_LNK34_OverridesAreIdenticalWhetherOrNotTheWorkspaceWasLinkedFHub` and `TestACC_LNK34_OverridesAreIdenticalWhetherOrNotTheWorkspaceWasLinkedFDirect` in `integration/acceptance_overrides_identity_test.go` | I7: after create, link-remote and unlink-remote every `pubspec_overrides.yaml` (root and packages) is byte-identical to the one right after create and to a fresh create of the same workspace; F-HUB (a package reaching a sibling only through the hub) and F-DIRECT. |
 
 ### 11 unlink-remote and pin
 

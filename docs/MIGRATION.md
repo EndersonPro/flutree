@@ -10,6 +10,11 @@ Each item states what changed, who is affected and what to do.
 
 ## Next release (unreleased)
 
+### Changed: package overrides are the same whether or not the workspace was linked
+
+- A package worktree's `pubspec_overrides.yaml` now always carries path overrides to every sibling workspace package in its resolved graph, from `create` on (before, a package that reached a sibling only through a hub had none until `link-remote` added it, and kept it after `unlink-remote`). `create`, `add-repo`, `remove-repo`, `sync`, `link-remote` and `unlink-remote` regenerate the files through one function, so the same workspace state gives the same bytes. Overrides committed in a package's own `pubspec.yaml` are still carried over. The files stay git-excluded.
+- **Who is affected:** people who ran `pub get` in a package worktree expecting its siblings to come from git (the committed `pubspec.yaml`) before linking: they now resolve from the sibling worktrees, like the root already did. Run `flutree verify-remote` (root) or `pub get` in a clean checkout to test what CI resolves. No flag, JSON field or MCP argument changed.
+
 ### New: the hub in the release order, and `unlink-remote --pin-dependency`
 
 - When the root reaches workspace packages through a hub (a workspace member, or a git dependency of the root that is not one), `link-remote`, `push --dry-run` and `status` print the full five-step release order, each step with its command or "manual", and `--json` gains `release_plan[{step, description, command, manual}]` (omitted without a hub, so nothing changes for workspaces without one). The MCP tools `link_remote`, `push_workspace` and `workspace_status` return the same field. With the hub as a member (`<repo>:<subpath>`) `push` orders packages, then the hub, then the root.
