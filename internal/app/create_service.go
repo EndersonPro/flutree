@@ -51,6 +51,14 @@ func NewCreateService(git GitPort, registry RegistryPort, prompt PromptPort) *Cr
 }
 
 func (s *CreateService) BuildDryPlan(input domain.CreateInput) (domain.CreateDryPlan, error) {
+	// Without a name, --ticket/--desc decide it (slug of "<ticket>-<desc>").
+	if strings.TrimSpace(input.Name) == "" {
+		input.Name = domain.DeriveWorkspaceName(input.Ticket, input.Desc)
+		if input.Name == "" {
+			return domain.CreateDryPlan{}, domain.NewError(domain.CategoryInput, 2, "Missing worktree name.",
+				"Pass a name, or --ticket / --desc to derive it (MCP: name, ticket or desc).", nil)
+		}
+	}
 	normalizedName := normalizeWorktreeName(input.Name)
 
 	// An explicit candidate set (chosen in the wizard) replaces discovery.
@@ -90,6 +98,14 @@ func (s *CreateService) BuildDryPlan(input domain.CreateInput) (domain.CreateDry
 		rootBranchInput = defaultBranchFor(normalizedName)
 	}
 	rootBranch := normalizeBranchName(rootBranchInput)
+	if err := domain.CheckBranchPattern(settings.BranchPattern, settings.BranchPatternSource, rootBranch); err != nil {
+		return domain.CreateDryPlan{}, err
+	}
+	for _, ref := range input.BranchFor {
+		if err := domain.CheckBranchPattern(settings.BranchPattern, settings.BranchPatternSource, ref); err != nil {
+			return domain.CreateDryPlan{}, err
+		}
+	}
 	baseBranch := normalizeBranchName(settings.BaseBranch)
 
 	// The project's default packages apply only without an explicit selection.

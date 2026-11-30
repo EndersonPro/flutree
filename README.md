@@ -535,6 +535,22 @@ When it succeeds, `create` prints where the workspace is (`Location`) and `Open 
 
 If `create` fails, the branches it created are deleted again; pre-existing branches are never touched. If the scope you picked in the navigator differs from `scope.root`, the review step offers to save it as the default (`s` toggles, on by default).
 
+#### Branch names that follow team conventions
+
+`create` names the branch, in order: `--branch`, `--branch-template`, the project config or profile `branch_template`, else `feature/<name>`. A template mixes three placeholders, at least one required: `{name}` (slug of the workspace name), `{ticket}` (`--ticket`, used verbatim, so `ABC-123` keeps its case) and `{desc}` (slug of `--desc`).
+
+```sh
+flutree config set --project ~/code/app branch_template "feature/{ticket}/{desc}"
+flutree create --ticket ABC-123 --desc "refactor taxes" --root-repo app --non-interactive --yes
+# branch feature/ABC-123/refactor-taxes in every repository; folder abc-123-refactor-taxes
+```
+
+- The workspace folder stays slugified and lowercase. Without a `<name>`, `--ticket` and/or `--desc` decide it: the slug of `<ticket>-<desc>` (`abc-123-refactor-taxes`). With a `<name>` it is used as before.
+- A placeholder the template uses whose value is missing is an input error (exit `2`) naming the flag, for example `Branch template 'feature/{ticket}/{desc}' needs --ticket.` An explicit `--branch` needs none of them. Unknown placeholders are input errors; old `{name}` templates keep working.
+- `branch_pattern` (profile, project config, `flutree config set --project <root> branch_pattern <regexp>`) is an optional Go regular expression, matched case-sensitively and unanchored (use `^...$` for the whole name). `create`, `create --from-existing` and `add-repo` refuse a branch that does not match (input error, exit `2`, the pattern is shown, nothing is created). Default: no pattern.
+- The branch is used with its exact case in every repository, in `link-remote` refs and in every report (`push --dry-run`, `status`); only folders are lowercased.
+- MCP: `plan_create` and `create_workspace` take `ticket`, `desc` and `branch_template`; `name` stays required there. Agents ask the user for the ticket and description when the template needs them.
+
 ### add-repo
 
 Attaches repositories to an existing workspace and regenerates `pubspec_overrides.yaml`. In an interactive terminal without `--repo` it opens a multiselect wizard with a final review.
@@ -617,7 +633,7 @@ flutree config list [--project <root>] [--json]
 flutree config show [--project <root>] [--origin] [--json]
 ```
 
-`config get --project <root>` shows the effective value together with the layer that decided it (`project`, `global` or `default`), taking the root repository's [project config](#project-config-per-root-repository) into account. With it, `get` also reads the project-only keys `packages`, `base_branch`, `package_base`, `package_base.<selector>`, `branch_template` and `copy_root_files`. Without `--project` the output of `get` and `set` is unchanged.
+`config get --project <root>` shows the effective value together with the layer that decided it (`project`, `global` or `default`), taking the root repository's [project config](#project-config-per-root-repository) into account. With it, `get` also reads the project-only keys `packages`, `base_branch`, `package_base`, `package_base.<selector>`, `branch_template`, `branch_pattern` and `copy_root_files`. Without `--project` the output of `get` and `set` is unchanged.
 
 | Key | Description |
 |-----|-------------|
@@ -688,7 +704,8 @@ flutree config unset --project ~/code/my-app                     # the whole sec
 | `package_base.<selector>` | Base branch of one package; the selector is a folder name, package name or path (`--package-base` wins) |
 | `sdk.manager` | `auto`, `fvm`, `puro` or `none`, same values as the global key |
 | `sync.update_local_base` | `ask`, `always` or `never`, same values as the global key |
-| `branch_template` | New branch name; `{name}` is the normalized workspace name and the only placeholder (`--branch` wins) |
+| `branch_template` | New branch name. Placeholders: `{name}` (slug of the workspace name), `{ticket}` (`create --ticket`, verbatim: the case is kept) and `{desc}` (slug of `create --desc`); at least one is required, e.g. `feature/{ticket}/{desc}`. `--branch` wins, then `--branch-template`; see [Branch names that follow team conventions](#branch-names-that-follow-team-conventions) |
+| `branch_pattern` | Optional regular expression every branch must match; `create`, `create --from-existing` and `add-repo` refuse one that does not. No pattern by default |
 | `copy_root_files` | Extra root files to copy (`--copy-root-file` replaces them) |
 
 `<root>` must be an existing directory; it is stored as an absolute, cleaned path with symlinks resolved, so the same repo is found however it is spelled. `config list` without `--project` shows every global key with its source plus the roots that have a section. `config unset` removes a key that is not set without error.
@@ -697,7 +714,7 @@ flutree config unset --project ~/code/my-app                     # the whole sec
 
 **Which layer decided what.** With a section present, the dry plan prints one line (`Config decided by ...`), and the `--json` result of `create` / `add-repo` and the MCP `plan_create` result carry an additive `config_sources` object (`{"branch": "project", "base_branch": "flag", "sdk.manager": "global", ...}` with the values `flag`, `project`, `profile:<name>`, `global` or `default`) plus `profile` (the applied team profile) and `config_file` (the local config file). Without a section none of this appears.
 
-**Validation.** `config set` validates before saving: an invalid value is an input error (exit `2`) that names the key and leaves the file unchanged, for example `Invalid value for sdk.manager.`; `branch_template` must contain `{name}` and supports no other placeholder. A value edited into the JSON by hand is validated when it is read and fails with the same exit code.
+**Validation.** `config set` validates before saving: an invalid value is an input error (exit `2`) that names the key and leaves the file unchanged, for example `Invalid value for sdk.manager.`; `branch_template` must contain at least one of `{name}`, `{ticket}` or `{desc}` and supports no other placeholder, and `branch_pattern` must be a valid regular expression. A value edited into the JSON by hand is validated when it is read and fails with the same exit code.
 
 ### list
 
@@ -803,7 +820,8 @@ package_base:                     # base branch per package (folder name, packag
   core: develop
   ui: main
 hub: acme_hub                     # hub package name, used by link-remote --via-hub
-branch_template: feature/{name}
+branch_template: feature/{name}      # {name}, {ticket} (case kept), {desc}
+branch_pattern: '^feature/[A-Z]+-[0-9]+/.+$'   # optional: refuse other branches
 sdk:
   manager: fvm                    # auto | fvm | puro | none
 sync:
@@ -822,7 +840,7 @@ cleanup:
 - **Import validates, shows the diff and asks.** `profile import` checks the schema (`flutree.profile/v1`), rejects unknown keys and wrong types, validates every value, prints what would change against the stored profile of the same name (`+ key = value`, `~ key: old -> new`, `- key (was old)`) and asks before writing. `--yes` skips the question; without a terminal (or with `--json`) and without `--yes` it is refused and nothing is written, so an unattended run never changes your profiles. `--dry-run` only shows the diff. An unchanged profile is reported as already up to date.
 - **Only https, never executed.** A URL must be `https://` (a plain `http://` URL is refused without connecting), redirects to a non-https URL are refused, the download is limited to 1 MiB and times out after 15 seconds. A failed fetch is a typed error (`Failed to fetch the profile from <url>`, category `git`, exit `1`, the same `fetch failed` family as git) and **leaves the local profile unchanged**. Nothing in the file is ever executed or evaluated.
 - **Sync on demand.** `FLUTREE_PROFILE_SOURCE` (environment variable, wins) or the config key `profile.source` (`flutree config set profile.source <file|https-url>`) name a file or URL; `flutree profile sync` refreshes the local copy with the same validation, diff and confirmation. flutree never fetches a profile automatically.
-- **What each setting does.** `packages`, `base_branch`, `package_base`, `branch_template`, `copy_root_files`, `sdk.manager` and `sync.update_local_base` behave like the [project config](#project-config-per-root-repository) keys of the same name; `hub` names the hub for `link-remote --via-hub` (consulted before the dependency-graph heuristic); `link_remote.*` are defaults for `link-remote` flags; `cleanup.stale_days` is the stale threshold `prune` uses for workspaces of that root when `--stale-days` is not given (a workspace whose root repository cannot be located keeps the global `cleanup.stale_days`).
+- **What each setting does.** `packages`, `base_branch`, `package_base`, `branch_template`, `branch_pattern`, `copy_root_files`, `sdk.manager` and `sync.update_local_base` behave like the [project config](#project-config-per-root-repository) keys of the same name; `hub` names the hub for `link-remote --via-hub` (consulted before the dependency-graph heuristic); `link_remote.*` are defaults for `link-remote` flags; `cleanup.stale_days` is the stale threshold `prune` uses for workspaces of that root when `--stale-days` is not given (a workspace whose root repository cannot be located keeps the global `cleanup.stale_days`).
 - **Precedence**, decided in one place: CLI flags (or MCP arguments) **>** the user's own project section (`config set --project`) **>** the matching profile **>** the global config **>** built-in defaults. The source of each value is `flag`, `project`, `profile:<name>`, `global` or `default`; `project` and `global` are the "user" layer, and the existing spellings are kept for compatibility. `flutree config show --project <root> --origin` prints every effective value with its source.
 - Two layers on purpose: the profile is the **team** layer (shareable, keyed by origin), the project section is **your** local override (keyed by path) and wins over it.
 

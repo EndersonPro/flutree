@@ -17,6 +17,9 @@ import (
 
 type createOptions struct {
 	branch              string
+	branchTemplate      string
+	ticket              string
+	desc                string
 	baseBranch          string
 	scope               string
 	rootRepo            string
@@ -99,6 +102,19 @@ and lists each ref with its commit and ahead/behind counts; pick one with
 --branch-for <repo>=<exact ref> (repeatable; --branch keeps applying to every
 other repository).
 
+Branch naming. The branch is --branch, else --branch-template, else the project
+or profile branch_template, else feature/<name>. A template mixes placeholders:
+{name} (slug of the workspace name), {ticket} (--ticket, used verbatim: the case
+is kept) and {desc} (slug of --desc). With feature/{ticket}/{desc}, --ticket
+ABC-123 --desc "refactor taxes" gives feature/ABC-123/refactor-taxes in every
+repository; the workspace folder stays lowercase and slugified. A template needs
+at least one placeholder; a placeholder whose flag is missing is an input error
+naming it. Without a <name>, --ticket and/or --desc decide the workspace name:
+the slug of "<ticket>-<desc>" (abc-123-refactor-taxes). When the profile or
+project config has a branch_pattern (a regular expression), create, create
+--from-existing and add-repo refuse a branch that does not match it (exit 2,
+nothing created).
+
 A branch that is checked out in another worktree (inside or outside the flutree
 registry) is refused with an error that names that worktree, for plain create
 and --from-existing alike: flutree never makes a second checkout of the same
@@ -107,15 +123,32 @@ branch. When that worktree belongs to a registered workspace, --reuse-worktree
 		Example: `  flutree create feature-login
   flutree create feature-login --scope ~/code --root-repo app --package core --non-interactive --yes
   flutree create feature-login --scope ~/code --root-repo app --package hub:pkg_a --package hub:pkg_b --package-base hub=main --non-interactive --yes
+  flutree create --ticket ABC-123 --desc "refactor taxes" --branch-template "feature/{ticket}/{desc}" --root-repo app --non-interactive --yes
   flutree create feature-login --scope ~/code --root-repo app --package core --package-base core=main --from-existing
   flutree create feature-login --scope ~/code --root-repo app --package core --package-base core=main --from-existing --branch feature/x --branch-for core=Feature/x`,
-		Args: requireName("Missing worktree name.", "Usage: flutree create <name> [flags]"),
+		Args: func(cmd *cobra.Command, args []string) error {
+			// The name is optional when --ticket or --desc can decide it.
+			if len(args) == 0 && opts.ticket == "" && opts.desc == "" {
+				return requireName("Missing worktree name.", "Usage: flutree create <name> [flags] (or pass --ticket / --desc)")(cmd, args)
+			}
+			if len(args) > 1 {
+				return usageError(cmd, fmt.Sprintf("accepts 1 arg(s), received %d", len(args)))
+			}
+			return nil
+		},
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runCreate(cmd, args[0], opts)
+			name := ""
+			if len(args) > 0 {
+				name = args[0]
+			}
+			return runCreate(cmd, name, opts)
 		},
 	}
 	f := cmd.Flags()
 	f.StringVar(&opts.branch, "branch", "", "Target branch name (default: feature/<name>)")
+	f.StringVar(&opts.branchTemplate, "branch-template", "", "Branch name template for this run, e.g. feature/{ticket}/{desc}; placeholders {name} (slug of the name), {ticket} (verbatim, case kept) and {desc} (slug of --desc); wins over the project and profile branch_template, --branch wins over it")
+	f.StringVar(&opts.ticket, "ticket", "", "Ticket id for the {ticket} placeholder, used verbatim (case kept), e.g. ABC-123; without <name> it also names the workspace")
+	f.StringVar(&opts.desc, "desc", "", "Description for the {desc} placeholder (slugified), e.g. \"refactor taxes\"; without <name> it also names the workspace")
 	f.StringVar(&opts.baseBranch, "base-branch", "main", "Base branch for worktree creation")
 	f.StringVar(&opts.scope, "scope", ".", "Directory scope for Flutter repo discovery")
 	f.StringVar(&opts.rootRepo, "root-repo", "", "Root repository selector: name, package name or path to a Flutter repo (may be outside --scope)")
@@ -167,6 +200,12 @@ func runCreate(cmd *cobra.Command, name string, opts *createOptions) error {
 	if cmd.Flags().Changed("base-branch") {
 		explicitBase = strings.TrimSpace(opts.baseBranch)
 	}
+	if strings.TrimSpace(name) == "" {
+		name = domain.DeriveWorkspaceName(opts.ticket, opts.desc)
+		if name == "" {
+			return domain.NewError(domain.CategoryInput, 2, "Missing worktree name.", "Pass a name, or a --ticket / --desc with at least one letter or digit.", nil)
+		}
+	}
 	branchName := explicitBranch
 	if branchName == "" {
 		branchName = defaultBranchForName(name) // wizard prefill only
@@ -212,6 +251,9 @@ func runCreate(cmd *cobra.Command, name string, opts *createOptions) error {
 	createInput := domain.CreateInput{
 		Name:              name,
 		Branch:            explicitBranch,
+		BranchTemplate:    strings.TrimSpace(opts.branchTemplate),
+		Ticket:            strings.TrimSpace(opts.ticket),
+		Desc:              strings.TrimSpace(opts.desc),
 		BaseBranch:        explicitBase,
 		ExecutionScope:    resolvedScope,
 		RootSelector:      opts.rootRepo,
@@ -259,13 +301,14 @@ func runCreate(cmd *cobra.Command, name string, opts *createOptions) error {
 				// just keeps its own defaults.
 				settings, err := resolver.ResolveCreate(root, domain.CreateInput{
 					Name: wizardName, Branch: explicitBranch, BaseBranch: explicitBase,
+					BranchTemplate: strings.TrimSpace(opts.branchTemplate), Ticket: strings.TrimSpace(opts.ticket), Desc: strings.TrimSpace(opts.desc),
 					NoPackage: opts.noPackage, PackageSelectors: opts.packages, RootFiles: opts.copyRootFiles,
 				})
 				if err != nil || settings.Project == nil {
 					return ui.WizardProjectDefaults{}
 				}
 				out := ui.WizardProjectDefaults{Packages: settings.PackageSelectors, PackageBase: settings.PackageBase}
-				if settings.Sources[domain.SettingBranch] == domain.ConfigSourceProject {
+				if src := settings.Sources[domain.SettingBranch]; src == domain.ConfigSourceProject || src == domain.ConfigSourceFlag || strings.HasPrefix(string(src), domain.ConfigSourceProfilePrefix) {
 					out.Branch = settings.Branch
 				}
 				if settings.Sources[domain.SettingBaseBranch] == domain.ConfigSourceProject {

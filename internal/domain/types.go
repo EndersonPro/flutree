@@ -415,6 +415,8 @@ type UserProjectConfig struct {
 	UpdateLocalBase string `json:"update_local_base,omitempty"`
 	// BranchTemplate names the new branch, for example "feature/{name}".
 	BranchTemplate string `json:"branch_template,omitempty"`
+	// BranchPattern is a regular expression every branch must match.
+	BranchPattern string `json:"branch_pattern,omitempty"`
 	// CopyRootFiles are the extra root file patterns to copy.
 	CopyRootFiles []string `json:"copy_root_files,omitempty"`
 }
@@ -687,8 +689,15 @@ type CleanResult struct {
 }
 
 type CreateInput struct {
-	Name           string
-	Branch         string
+	Name   string
+	Branch string
+	// BranchTemplate is an explicit template (--branch-template); it ranks
+	// below Branch and above the project section and the profile.
+	BranchTemplate string
+	// Ticket (used verbatim) and Desc (slugified) fill {ticket} and {desc};
+	// without a Name they also decide the workspace name.
+	Ticket         string
+	Desc           string
 	BaseBranch     string
 	ExecutionScope string
 	// Repos is an optional explicit candidate set. When non-empty it replaces

@@ -73,7 +73,7 @@ Team profiles (shared, no files in the product repositories)
 - Precedence: CLI flags > project section (`config set --project`) > matching profile > global config > built-in defaults.
 
 Project config (per root repository, local)
-- Per-project defaults are stored in your local flutree config, never in the repository: `flutree config set --project <root> <key> <value>` with the keys `packages` (comma-separated), `base_branch`, `package_base.<selector>`, `sdk.manager`, `sync.update_local_base`, `branch_template` (`{name}` placeholder) and `copy_root_files` (comma-separated). A `.flutree.yaml` in a repo is ignored. See the README section "Project config (per root repository)".
+- Per-project defaults are stored in your local flutree config, never in the repository: `flutree config set --project <root> <key> <value>` with the keys `packages` (comma-separated), `base_branch`, `package_base.<selector>`, `sdk.manager`, `sync.update_local_base`, `branch_template` (placeholders `{name}`, `{ticket}`, `{desc}`), `branch_pattern` (regular expression every branch must match) and `copy_root_files` (comma-separated). A `.flutree.yaml` in a repo is ignored. See the README section "Project config (per root repository)".
 - The MCP tools `set_config`/`get_config` (with `project`), `unset_config` and `list_config` do the same from an agent, with the same validation.
 - `flutree config get <key> --project <root>` prints the effective value and its source; `flutree config list [--project <root>] [--json]` lists what is set; `flutree config unset --project <root> [<key>]` removes a key or the whole section.
 - Precedence: explicit CLI flags > project section > matching team profile > global config (`flutree config`) > built-in defaults. `create` uses every key; `add-repo` uses `package_base`, `copy_root_files`, `sdk.manager` and `sync.update_local_base`.
@@ -123,7 +123,8 @@ Project config (per root repository, local)
 ## create
 
 Options:
-- `--branch TEXT`: target branch name for the root worktree. If omitted, defaults to `feature/<normalized-name>`.
+- `--branch TEXT`: target branch name for the root worktree, used exactly as given (case is kept). If omitted: `--branch-template`, else the project/profile `branch_template`, else `feature/<normalized-name>`.
+- `--branch-template TEXT`, `--ticket TEXT`, `--desc TEXT`: expand a template such as `feature/{ticket}/{desc}`; `{ticket}` is used verbatim, `{name}` and `{desc}` are slugs, and `create --ticket ABC-123 --desc "refactor taxes"` gives `feature/ABC-123/refactor-taxes`. A placeholder without its flag is an input error naming it. Without `<name>`, `--ticket`/`--desc` decide the (lowercase) workspace name. A `branch_pattern` in the profile or project config makes `create`, `--from-existing` and `add-repo` refuse a non-matching branch.
 - `--base-branch TEXT`: source branch for root worktree creation (default: `main`).
 - `--scope PATH`: execution directory scope used to discover Flutter repositories (default: current directory).
   - if omitted, `create` uses persisted `scope.root` when configured.

@@ -97,6 +97,8 @@ These cases cannot be automated until the expected behavior is chosen.
 | CFG-10 | untagged | untested |  |  |
 | CFG-11 | untagged | untested |  |  |
 | CFG-12 | [2.3.0] | covered | `TestRepoLevelFlutreeYamlAndProfileFilesAreIgnored` in `integration/profile_e2e_test.go`<br>`TestProjectConfigRepoFlutreeYAMLIsIgnored` in `integration/project_config_e2e_test.go` |  |
+| CFG-13 | [2.5.0] | covered | `TestACC_CFG13_TemplateWithTicketAndDescKeepsTheTicketCaseOnTheBranchOnly` in `integration/acceptance_branch_template_test.go`<br>`TestACC_CFG13_TemplateFlagWorksWithoutAnyConfigAndExplicitNameStaysTheFolder` in `integration/acceptance_branch_template_test.go`<br>`TestACC_CFG13_AMissingPlaceholderValueIsAnInputErrorNamingTheFlag` in `integration/acceptance_branch_template_test.go`<br>`TestACC_CFG13_DefaultAndOldNameTemplatesAreUnchanged` in `integration/acceptance_branch_template_test.go`<br>`TestACC_CFG13_ProfileRoundTripKeepsBranchPatternAndTemplate` in `integration/acceptance_branch_template_test.go`<br>`TestACC_CFG13_MCPPlanCreateAndCreateWorkspaceExpandTheTemplate` in `integration/acceptance_branch_template_test.go` | `branch_template` with `{ticket}` (verbatim), `{name}` and `{desc}` (slugs); `create --ticket ABC-123 --desc "refactor taxes"` gives `feature/ABC-123/refactor-taxes`; folder stays lowercase; a missing value names its flag. I4. |
+| CFG-14 | [2.5.0] | covered | `TestACC_CFG14_TemplateValidationAcceptsTheNewPlaceholdersAndRejectsUnknownOnes` in `integration/acceptance_branch_template_test.go` | Templates need at least one placeholder, unknown ones are refused; `branch_pattern` must be a valid regular expression. I4. |
 
 ### 3 Discovery
 
@@ -133,6 +135,10 @@ These cases cannot be automated until the expected behavior is chosen.
 | CRT-18 | [2.3.0] | covered | `TestE2ECreateCarriesRootPubspecDependencyOverrides` in `integration/overrides_e2e_test.go`<br>`TestE2EGraphRootPathDepsOutsideWorkspaceAreRebased` in `integration/graph_e2e_test.go` |  |
 | CRT-19 | untagged | untested |  |  |
 | CRT-20 | untagged | untested |  | SIGINT is tested for verify-remote only. |
+| CRT-21 | [2.5.0] | covered | `TestACC_CRT21_PatternRefusesANonMatchingBranchInCreateAndShowsThePattern` in `integration/acceptance_branch_template_test.go` | `create` refuses a branch outside `branch_pattern` (exit 2, pattern shown, nothing created). I4. |
+| CRT-22 | [2.5.0] | covered | `TestACC_CRT22_PatternRefusesANonMatchingBranchInFromExisting` in `integration/acceptance_branch_template_test.go` | Same refusal for `create --from-existing`. I4. |
+| CRT-23 | [2.5.0] | covered | `TestACC_CRT23_PatternRefusesANonMatchingBranchInAddRepo` in `integration/acceptance_branch_template_test.go` | Same refusal for `add-repo`. I4. |
+| CRT-24 | [2.5.0] | covered | `TestACC_CRT24_MixedCaseBranchSurvivesCreateLinkRemoteAndPushDryRun` in `integration/acceptance_branch_template_test.go` | A mixed-case branch is used verbatim by `create`, in `link-remote` block refs and in `push --dry-run`. I4. |
 
 ### 5 Join or restore existing ticket [NEW]
 
