@@ -728,9 +728,6 @@ type CreateInput struct {
 	// under FromExisting; keys are repository selectors (name or path). The
 	// branch applies to every other repository.
 	BranchFor map[string]string
-	// ReuseWorktree reuses the registered workspace worktree that has the
-	// branch checked out instead of refusing; it only applies with FromExisting.
-	ReuseWorktree bool
 }
 
 type PlannedWorktree struct {
@@ -739,9 +736,6 @@ type PlannedWorktree struct {
 	Path       string
 	Branch     string
 	BaseBranch string
-	// Reused marks an existing worktree (Path) that already has Branch checked
-	// out and is used as it is: it is not created, filled or rolled back.
-	Reused bool
 	// Remote is the real spelling of the origin branch the local Branch tracks
 	// under --from-existing ("" when origin has none). It differs from Branch
 	// only when case variants were resolved as one branch.

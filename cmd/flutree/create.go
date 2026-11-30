@@ -38,7 +38,6 @@ type createOptions struct {
 	packageBase         []string
 	copyRootFiles       []string
 	branchFor           []string
-	reuseWorktree       bool
 }
 
 func newCreateCmd() *cobra.Command {
@@ -120,8 +119,9 @@ nothing created).
 A branch that is checked out in another worktree (inside or outside the flutree
 registry) is refused with an error that names that worktree, for plain create
 and --from-existing alike: flutree never makes a second checkout of the same
-branch. When that worktree belongs to a registered workspace, --reuse-worktree
-(with --from-existing) uses it as it is instead.
+branch. When that worktree belongs to a registered workspace, the error names
+that workspace: keep working in it (flutree status <workspace>; flutree add-repo
+<workspace> --repo <repo> to grow it) or complete it first.
 
 Plan and apply: --dry-run prints the plan (text, or the plan_create document with
 --json) and exits 0; nothing is created. --non-interactive without --yes prints
@@ -168,7 +168,6 @@ applies it. Every command that can write takes these two flags.`,
 	f.BoolVar(&opts.fromExisting, "from-existing", false, "Join or restore a ticket whose branches already exist: use each repository's existing local or origin branch (real name, case-insensitive), create it only when missing, track origin, refuse a diverged branch")
 	f.BoolVar(&opts.offline, "offline", false, "With --from-existing: read local refs instead of asking origin (warns that they may be stale)")
 	f.StringArrayVar(&opts.branchFor, "branch-for", nil, "With --from-existing: the exact ref to use for one repository, <repo>=<exact ref> (repeatable); --branch applies to every other repository. Use it when branches differ only by case at different commits")
-	f.BoolVar(&opts.reuseWorktree, "reuse-worktree", false, "With --from-existing: when the branch is checked out in the worktree of a registered workspace, use that worktree instead of refusing (never a second checkout)")
 	f.BoolVar(&opts.noPackage, "no-package", false, "Create root-only worktree without package selection")
 	f.StringArrayVar(&opts.copyRootFiles, "copy-root-file", nil, "Extra root file/pattern to copy (repeatable)")
 	f.StringArrayVar(&opts.packages, "package", nil, "Package repository selector: name, package name or path to a Flutter repo, or <repo>:<subpath> for a package of a repository with no pubspec.yaml at its root (repeatable)")
@@ -193,9 +192,6 @@ func runCreate(cmd *cobra.Command, name string, opts *createOptions) error {
 	}
 	if len(opts.branchFor) > 0 && !opts.fromExisting {
 		return domain.NewError(domain.CategoryInput, 2, "Flag --branch-for requires --from-existing.", "Add --from-existing, or remove --branch-for.", nil)
-	}
-	if opts.reuseWorktree && !opts.fromExisting {
-		return domain.NewError(domain.CategoryInput, 2, "Flag --reuse-worktree requires --from-existing.", "Add --from-existing, or remove --reuse-worktree.", nil)
 	}
 	if opts.nonInteractive && strings.TrimSpace(opts.rootRepo) == "" {
 		return domain.NewError(domain.CategoryInput, 2, "Non-interactive mode requires explicit root repository selection.", "Pass --root-repo with a discovered repository name or path.", nil)
@@ -275,7 +271,6 @@ func runCreate(cmd *cobra.Command, name string, opts *createOptions) error {
 		FromExisting:      opts.fromExisting,
 		Offline:           opts.offline,
 		BranchFor:         branchForMap,
-		ReuseWorktree:     opts.reuseWorktree,
 	}
 
 	applyAfterDryRun := true

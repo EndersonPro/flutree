@@ -216,9 +216,6 @@ func (s *CreateService) BuildDryPlan(input domain.CreateInput) (domain.CreateDry
 	if !input.FromExisting && len(input.BranchFor) > 0 {
 		return domain.CreateDryPlan{}, domain.NewError(domain.CategoryInput, 2, "--branch-for (branch_for) requires --from-existing (from_existing=true).", "Add --from-existing, or drop --branch-for.", nil)
 	}
-	if !input.FromExisting && input.ReuseWorktree {
-		return domain.CreateDryPlan{}, domain.NewError(domain.CategoryInput, 2, "--reuse-worktree (reuse_worktree) requires --from-existing (from_existing=true).", "Add --from-existing, or drop --reuse-worktree.", nil)
-	}
 	if input.FromExisting {
 		joiner, ok := s.git.(JoinGitPort)
 		if !ok {
@@ -228,7 +225,7 @@ func (s *CreateService) BuildDryPlan(input domain.CreateInput) (domain.CreateDry
 		if err := checkBranchForKeys(branchFor, rootPlan, packagePlans); err != nil {
 			return domain.CreateDryPlan{}, err
 		}
-		branchPlan, warnings, err = s.planExistingBranches(joiner, &rootPlan, packagePlans, input.Offline, branchFor, input.ReuseWorktree)
+		branchPlan, warnings, err = s.planExistingBranches(joiner, &rootPlan, packagePlans, input.Offline, branchFor)
 		if err != nil {
 			return domain.CreateDryPlan{}, err
 		}
@@ -343,10 +340,8 @@ func (s *CreateService) Apply(plan domain.CreateDryPlan, options domain.CreateAp
 		rollback()
 		return domain.CreateResult{}, err
 	}
-	if !plan.Root.Reused {
-		created = append(created, plan.Root)
-	}
-	if err := copyRootFilesUnlessReused(plan.Root, plan.RootFiles); err != nil {
+	created = append(created, plan.Root)
+	if err := copyRootFiles(plan.Root.Repo.RepoRoot, plan.Root.Path, plan.RootFiles); err != nil {
 		rollback()
 		return domain.CreateResult{}, domain.NewError(domain.CategoryPersistence, 5, "Failed to copy root files into root worktree.", plan.Root.Path, err)
 	}
@@ -364,14 +359,12 @@ func (s *CreateService) Apply(plan domain.CreateDryPlan, options domain.CreateAp
 			rollback()
 			return domain.CreateResult{}, err
 		}
-		if !pkg.Reused {
-			created = append(created, pkg)
-		}
+		created = append(created, pkg)
 		if err := missingMembers(pkg.Path, pkg.Repo.Members); err != nil {
 			rollback()
 			return domain.CreateResult{}, err
 		}
-		if err := copyRootFilesUnlessReused(pkg, plan.RootFiles); err != nil {
+		if err := copyRootFiles(pkg.Repo.RepoRoot, pkg.Path, plan.RootFiles); err != nil {
 			rollback()
 			return domain.CreateResult{}, domain.NewError(domain.CategoryPersistence, 5, "Failed to copy root files into package worktree.", pkg.Path, err)
 		}
@@ -403,26 +396,13 @@ func (s *CreateService) Apply(plan domain.CreateDryPlan, options domain.CreateAp
 		CreatedAt:  newCreatedAt(),
 		BaseBranch: plan.Root.BaseBranch,
 	}
-	if plan.Root.Reused {
-		// The registry holds one record per worktree: the reused one stays
-		// registered to the workspace that owns it.
-		for _, rec := range records {
-			if sameFolder(rec.Path, plan.Root.Path) {
-				rootRecord = rec
-			}
-		}
-	} else {
-		if err := s.registry.Upsert(rootRecord); err != nil {
-			rollback()
-			return domain.CreateResult{}, err
-		}
-		persisted = append(persisted, rootRecord.Name)
+	if err := s.registry.Upsert(rootRecord); err != nil {
+		rollback()
+		return domain.CreateResult{}, err
 	}
+	persisted = append(persisted, rootRecord.Name)
 
 	for _, pkg := range plan.Packages {
-		if pkg.Reused {
-			continue
-		}
 		record := domain.RegistryRecord{
 			Name:       fmt.Sprintf("%s__pkg__%s", plan.NormalizedName, pkg.Repo.Name),
 			Branch:     pkg.Branch,
@@ -487,9 +467,6 @@ func (s *CreateService) Apply(plan domain.CreateDryPlan, options domain.CreateAp
 // that this call created the local branch (so a rollback may delete it); it is
 // true even when a later step of the call failed.
 func (s *CreateService) createPlannedWorktree(target domain.PlannedWorktree, options domain.CreateApplyOptions, synced *[]syncedBase) (bool, error) {
-	if target.Reused {
-		return false, nil // an existing worktree with the branch checked out: used as it is
-	}
 	if options.FromExisting {
 		return s.joinPlannedWorktree(target, options, synced)
 	}
@@ -965,17 +942,15 @@ func repoRootAt(repos []domain.DiscoveredFlutterRepo, path string) (string, bool
 // the branch create --from-existing will use: the real name (a
 // case-insensitive match, or the exact ref of branchFor) and where it lives.
 // The plans' Branch fields are rewritten to the real names. A diverged branch
-// refuses the whole plan; so does a branch checked out in another worktree,
-// unless that worktree belongs to a registered workspace and reuse is set: then
-// the plan points at it instead of making a second checkout.
-func (s *CreateService) planExistingBranches(git JoinGitPort, root *domain.PlannedWorktree, packages []domain.PlannedWorktree, offline bool, branchFor map[string]string, reuse bool) ([]domain.BranchPlanEntry, []string, error) {
+// refuses the whole plan; so does a branch checked out in another worktree
+// (flutree never makes a second checkout of a branch).
+func (s *CreateService) planExistingBranches(git JoinGitPort, root *domain.PlannedWorktree, packages []domain.PlannedWorktree, offline bool, branchFor map[string]string) ([]domain.BranchPlanEntry, []string, error) {
 	targets := []*domain.PlannedWorktree{root}
 	for i := range packages {
 		targets = append(targets, &packages[i])
 	}
 	entries := make([]domain.BranchPlanEntry, 0, len(targets))
 	var diverged []domain.BranchPlanEntry
-	var reusedNotes []string
 	for _, target := range targets {
 		requested := target.Branch
 		var state domain.BranchState
@@ -1007,12 +982,7 @@ func (s *CreateService) planExistingBranches(git JoinGitPort, root *domain.Plann
 				return nil, nil, err
 			}
 			if found {
-				if !where.registered || !reuse {
-					return nil, nil, checkedOutError(target.Repo, state.Name, where, true)
-				}
-				target.Path, target.Reused = where.path, true
-				entry.Worktree = where.path
-				reusedNotes = append(reusedNotes, fmt.Sprintf("reusing the worktree %s of workspace '%s' (branch %s of %s): no second checkout is made and it stays registered to that workspace.", where.path, where.workspace, state.Name, target.Repo.Name))
+				return nil, nil, checkedOutError(target.Repo, state.Name, where)
 			}
 		}
 		entries = append(entries, entry)
@@ -1028,7 +998,7 @@ func (s *CreateService) planExistingBranches(git JoinGitPort, root *domain.Plann
 		err.Details = map[string]any{"repo": first.Repo, "branch": first.Branch, "ahead": first.Ahead, "behind": first.Behind, "diverged": diverged}
 		return nil, nil, err
 	}
-	warnings := reusedNotes
+	var warnings []string
 	if offline {
 		warnings = append(warnings, "offline: origin was not contacted; branches were read from local refs and may be stale.")
 	}
@@ -1095,19 +1065,15 @@ func (s *CreateService) checkedOutElsewhere(repo domain.DiscoveredFlutterRepo, b
 }
 
 // checkedOutError is the refusal for a branch another worktree has checked
-// out: it names that worktree. offerReuse adds the --reuse-worktree way out for
-// a registered one (create --from-existing only).
-func checkedOutError(repo domain.DiscoveredFlutterRepo, branch string, holder worktreeHolder, offerReuse bool) error {
+// out: it names that worktree and, when it belongs to a registered workspace,
+// that workspace and how to keep working in it.
+func checkedOutError(repo domain.DiscoveredFlutterRepo, branch string, holder worktreeHolder) error {
 	hint := "A branch can be checked out in only one worktree and flutree never makes a second checkout of it. " +
 		"Check out another branch in " + holder.path + " (or remove that worktree), or pick another branch."
 	if holder.registered {
-		hint = "That worktree belongs to the flutree workspace '" + holder.workspace + "'. "
-		if offerReuse {
-			hint += "Pass --reuse-worktree (MCP reuse_worktree=true) to use it as it is instead of making a second checkout, or complete that workspace first. "
-		} else {
-			hint += "Complete that workspace first, or use another branch (create --from-existing --reuse-worktree can reuse its worktree). "
-		}
-		hint += "flutree never makes a second checkout of the same branch."
+		hint = "That worktree belongs to the flutree workspace '" + holder.workspace + "'. " +
+			"Keep working in it (flutree status " + holder.workspace + "; flutree add-repo " + holder.workspace + " --repo <repo> to grow it), " +
+			"or complete that workspace first, or pick another branch. flutree never makes a second checkout of the same branch."
 	}
 	err := domain.NewError(domain.CategoryPrecondition, 3,
 		"Branch '"+branch+"' of '"+repo.Name+"' is already checked out in another worktree: "+holder.path+".", hint, nil)
@@ -1196,12 +1162,9 @@ func detectLinkedWorkspace(plan domain.CreateDryPlan) (linked bool, files []doma
 
 // ensureBranchesFree refuses, before anything is created, a target whose
 // existing local branch is checked out in another worktree (CRT-11): the error
-// names that worktree. A reused worktree is the point of --reuse-worktree.
+// names that worktree.
 func (s *CreateService) ensureBranchesFree(plan domain.CreateDryPlan) error {
 	for _, target := range append([]domain.PlannedWorktree{plan.Root}, plan.Packages...) {
-		if target.Reused {
-			continue
-		}
 		exists, err := s.git.BranchExists(target.Repo.RepoRoot, target.Branch)
 		if err != nil {
 			return err
@@ -1214,17 +1177,8 @@ func (s *CreateService) ensureBranchesFree(plan domain.CreateDryPlan) error {
 			return err
 		}
 		if found && !sameFolder(holder.path, target.Path) {
-			return checkedOutError(target.Repo, target.Branch, holder, plan.FromExisting)
+			return checkedOutError(target.Repo, target.Branch, holder)
 		}
 	}
 	return nil
-}
-
-// copyRootFilesUnlessReused copies the root files into a worktree this run
-// made; a reused worktree already has its files.
-func copyRootFilesUnlessReused(target domain.PlannedWorktree, patterns []string) error {
-	if target.Reused {
-		return nil
-	}
-	return copyRootFiles(target.Repo.RepoRoot, target.Path, patterns)
 }

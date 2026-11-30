@@ -181,54 +181,62 @@ func TestACC_JON10_BranchCheckedOutOutsideTheRegistryNamesTheWorktree(t *testing
 	elsewhere := filepath.Join(t.TempDir(), "elsewhere")
 	runGit(t, root, "worktree", "add", "-b", "feature/x", elsewhere, "main")
 
-	res := accJonCreate(t, fx, "ticket", "feature/x", nil, "--reuse-worktree")
+	res := accJonCreate(t, fx, "ticket", "feature/x", nil)
 	res.requireCode(t, 1)
 	if !strings.Contains(res.stderr, "already checked out in another worktree") || !strings.Contains(res.stderr, evalPath(t, elsewhere)) {
 		t.Fatalf("the error must name the worktree %s:\n%s", elsewhere, res.stderr)
 	}
 	if exists(fx.container("ticket")) {
-		t.Fatal("nothing may be created, and --reuse-worktree never applies outside the registry")
+		t.Fatal("nothing may be created")
 	}
 }
 
-func TestACC_JON10_RegisteredWorktreeIsOfferedForReuseAndNeverCheckedOutTwice(t *testing.T) {
+func TestACC_JON10_RegisteredWorktreeIsRefusedNamingItsWorkspaceAndNeverCheckedOutTwice(t *testing.T) {
 	fx := newAccJonFixture(t, "root-app")
 	root := fx.repos["root-app"]
 	first := runE2E(t, root, fx.env(), "create", "first", "--scope", fx.scope, "--root-repo", "root-app", "--branch", "feature/x",
 		"--no-package", "--yes", "--non-interactive", "--json")
 	first.requireCode(t, 0)
 	held := fx.rootWT("first")
+	listBefore := accJonGit(t, root, "worktree", "list", "--porcelain")
+	registryBefore := runE2E(t, root, fx.env(), "list", "--scope", fx.scope, "--json")
 
 	refused := accJonCreate(t, fx, "second", "feature/x", nil)
 	refused.requireCode(t, 1)
-	if !strings.Contains(refused.stderr, evalPath(t, held)) || !strings.Contains(refused.stderr, "--reuse-worktree") || !strings.Contains(refused.stderr, "'first'") {
-		t.Fatalf("the error must name the registered worktree %s and offer --reuse-worktree:\n%s", held, refused.stderr)
+	for _, want := range []string{evalPath(t, held), "'first'", "flutree status first", "add-repo first"} {
+		if !strings.Contains(refused.stderr, want) {
+			t.Fatalf("the error must contain %q:\n%s", want, refused.stderr)
+		}
+	}
+	if strings.Contains(refused.stderr, "--reuse-worktree") {
+		t.Fatalf("--reuse-worktree no longer exists and must not be offered:\n%s", refused.stderr)
 	}
 	if exists(fx.container("second")) {
 		t.Fatal("nothing may be created")
 	}
+	if got := accJonGit(t, root, "worktree", "list", "--porcelain"); got != listBefore {
+		t.Errorf("worktrees changed:\n%s\nwas:\n%s", got, listBefore)
+	}
+	if after := runE2E(t, root, fx.env(), "list", "--scope", fx.scope, "--json"); after.stdout != registryBefore.stdout {
+		t.Errorf("registry changed:\n%s\nwas:\n%s", after.stdout, registryBefore.stdout)
+	}
+}
 
-	res := accJonCreate(t, fx, "second", "feature/x", nil, "--reuse-worktree")
-	res.requireCode(t, 0)
-	entry := accJonPlan(t, accJonDecode(t, res.stdout))["root-app"]
-	if entry["worktree"] != evalPath(t, held) {
-		t.Errorf("entry = %v, want worktree %s", entry, held)
-	}
-	list := accJonGit(t, root, "worktree", "list", "--porcelain")
-	if strings.Count(list, "branch refs/heads/feature/x") != 1 || strings.Contains(list, fx.container("second")) {
-		t.Errorf("the branch must stay checked out once, with no second worktree:\n%s", list)
-	}
-	if got := accJonGit(t, root, "branch", "--list", "feature/x"); !strings.Contains(got, "feature/x") {
-		t.Errorf("the branch is gone: %q", got)
+func TestACC_JON10_ReuseWorktreeFlagIsGone(t *testing.T) {
+	fx := newAccJonFixture(t, "root-app")
+	res := accJonCreate(t, fx, "ticket", "feature/x", nil, "--reuse-worktree")
+	res.requireCode(t, 2)
+	if exists(fx.container("ticket")) {
+		t.Fatal("nothing may be created")
 	}
 }
 
 // ------------------------------------------------------------------ MCP
 
-// TestACC_JON09_MCPBranchForAndReuseWorktreeAreDeclaredAndWork drives the same
-// flow through MCP only: the tools declare branch_for and reuse_worktree, the
+// TestACC_JON09_MCPBranchForIsDeclaredAndWorks drives the same
+// flow through MCP only: the tools declare branch_for (and no longer reuse_worktree), the
 // refusal carries each ref in details, and branch_for resolves it.
-func TestACC_JON09_MCPBranchForAndReuseWorktreeAreDeclaredAndWork(t *testing.T) {
+func TestACC_JON09_MCPBranchForIsDeclaredAndWorks(t *testing.T) {
 	ws := planFixture(t)
 	env := testEnv(ws.home)
 	accJonPush(t, ws.rootRepo, "Feature/x", "ticket.txt", "origin\n")
@@ -252,12 +260,13 @@ func TestACC_JON09_MCPBranchForAndReuseWorktreeAreDeclaredAndWork(t *testing.T) 
 			continue
 		}
 		seen++
-		for _, arg := range []string{"branch_for", "reuse_worktree"} {
-			if _, ok := def.InputSchema.Properties[arg]; !ok {
-				t.Errorf("%s must declare %s", def.Name, arg)
-			}
+		if _, ok := def.InputSchema.Properties["branch_for"]; !ok {
+			t.Errorf("%s must declare branch_for", def.Name)
 		}
-		for _, want := range []string{"branch_for", "same_commit", "reuse_worktree"} {
+		if _, ok := def.InputSchema.Properties["reuse_worktree"]; ok {
+			t.Errorf("%s must not declare reuse_worktree any more", def.Name)
+		}
+		for _, want := range []string{"branch_for", "same_commit"} {
 			if !strings.Contains(def.Description+fmt.Sprint(def.InputSchema.Properties), want) {
 				t.Errorf("%s must describe %s", def.Name, want)
 			}
@@ -269,7 +278,7 @@ func TestACC_JON09_MCPBranchForAndReuseWorktreeAreDeclaredAndWork(t *testing.T) 
 	instructions, _ := mcpInitializeResult(t, ws.rootRepo, env)
 	guide := readMCPResource(t, ws.rootRepo, env, "flutree://guide")
 	for name, text := range map[string]string{"instructions": instructions, "guide": guide} {
-		for _, want := range []string{"branch_for", "reuse_worktree", "case_variants"} {
+		for _, want := range []string{"branch_for", "case_variants"} {
 			if !strings.Contains(text, want) {
 				t.Errorf("%s must mention %s", name, want)
 			}
@@ -314,15 +323,10 @@ func TestACC_JON09_MCPBranchForAndReuseWorktreeAreDeclaredAndWork(t *testing.T) 
 		t.Errorf("root branch = %q", got)
 	}
 
-	// branch_for and reuse_worktree need from_existing.
+	// branch_for needs from_existing.
 	bad := planArgs(ws, "other")
 	bad["branch_for"] = map[string]string{"root-app": "Feature/x"}
 	if cat := toolErrorCategory(t, ws.rootRepo, env, "plan_create", bad); cat != "input" {
 		t.Errorf("branch_for without from_existing: category %q, want input", cat)
-	}
-	bad = planArgs(ws, "other")
-	bad["reuse_worktree"] = true
-	if cat := toolErrorCategory(t, ws.rootRepo, env, "plan_create", bad); cat != "input" {
-		t.Errorf("reuse_worktree without from_existing: category %q, want input", cat)
 	}
 }

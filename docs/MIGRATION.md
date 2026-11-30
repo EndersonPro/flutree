@@ -68,7 +68,7 @@ Each item states what changed, who is affected and what to do.
   `server_outdated` (`--json`) and a `versions:` line. Nothing is restarted or killed. **Who is affected:**
   nobody: the fields are additive and absent when the versions match.
 
-### New: case-variant branches, --branch-for and --reuse-worktree
+### New: case-variant branches and --branch-for
 
 - `create --from-existing` no longer refuses refs that differ only by case when they point at the same
   commit: they are one branch (the local one is reused and tracks the remote's real spelling; the plan
@@ -76,10 +76,11 @@ Each item states what changed, who is affected and what to do.
   (`precondition`), now with `details.refs[]` (each ref, its `commit` and `against[]` ahead/behind) and a
   hint that points to `--branch-for <repo>=<exact ref>` (repeatable; MCP `branch_for`).
 - A branch checked out in another worktree is refused naming that worktree (`details {repo, branch,
-  worktree, registered, workspace}`), for plain `create` and `--from-existing`; a registered one can be
-  reused with `--reuse-worktree` (MCP `reuse_worktree`). flutree never makes a second checkout of a branch.
-  **Who is affected:** nobody who relied on git's own "already checked out" failure text; the new flags
-  are additive and the refusal still exits non-zero with nothing created.
+  worktree, registered, workspace}`), for plain `create` and `--from-existing`. When that worktree
+  belongs to a registered workspace the hint names it and suggests working in it (`flutree status <workspace>`,
+  `flutree add-repo <workspace> --repo <repo>`) or completing it first. flutree never makes a second checkout
+  of a branch. **Who is affected:** nobody who relied on git's own "already checked out" failure text; the
+  refusal still exits non-zero with nothing created.
 
 ### Deprecated
 

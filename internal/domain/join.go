@@ -77,7 +77,4 @@ type BranchPlanEntry struct {
 	// Upstream keeps the remote's real spelling.
 	CaseVariants []string `json:"case_variants,omitempty"`
 	Resolution   string   `json:"resolution,omitempty"`
-	// Worktree is the existing worktree that already has Branch checked out
-	// and is reused (--reuse-worktree); no second checkout is made.
-	Worktree string `json:"worktree,omitempty"`
 }
