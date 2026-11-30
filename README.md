@@ -418,7 +418,7 @@ One ticket that touches the app (`app`) and two package repositories (`core`, an
 
    If a package repository keeps its packages in subfolders instead of at its root (a hub with `pkg_a/` and `pkg_b/`), select them one by one: `--package hub:pkg_a --package hub:pkg_b --package-base hub=main`. The hub gets one worktree and one branch, `link-remote` pushes it once and writes one git override per package with `path: <subpath>` ([details](#packages-in-subfolders)).
 
-   To join or restore a ticket whose branches already exist (a teammate pushed them, or you completed the workspace earlier), add `--from-existing` (MCP: `from_existing=true`): each repository uses the branch it already has, with its real name, tracks `origin`, and gets a new branch only when it has none. The plan shows `source` and ahead/behind per repository, a branch that diverged from `origin` refuses the create before anything is made, and no local commit is lost.
+   To join or restore a ticket whose branches already exist (a teammate pushed them, or you completed the workspace earlier), add `--from-existing` (MCP: `from_existing=true`): each repository uses the branch it already has, with its real name, tracks `origin`, and gets a new branch only when it has none. The plan shows `source` and ahead/behind per repository, a branch that diverged from `origin` refuses the create before anything is made, and no local commit is lost. Branches that differ only by case (`feature/x` and `Feature/x`) at the same commit are one branch (the plan reports `case_variants`, `resolution: same_commit`); at different commits the error lists each ref and `--branch-for <repo>=<exact ref>` (MCP `branch_for`) picks one. A branch checked out in another worktree is refused naming it; `--reuse-worktree` (MCP `reuse_worktree`) reuses a registered one.
 
    ```bash
    flutree create abc-1 --root-repo app --package core --package ui --package-base core=main --package-base ui=main --from-existing
@@ -510,6 +510,8 @@ flutree create <name> [flags]
 | `--copy-root-file` | stringArray |  | Extra root file or pattern to copy (repeatable). `.env` and `.env.*` are copied by default |
 | `--reuse-existing-branch` | bool | `false` | Allow non-interactive reuse of an existing branch |
 | `--from-existing` | bool | `false` | Join or restore a ticket whose branches already exist: use each repository's existing local or origin branch (real name, case-insensitive), create it only when missing, track `origin`, refuse a diverged branch. `--json` adds `branch_plan`, `linked`, `linked_files`, `linked_as` |
+| `--branch-for` | stringArray |  | With `--from-existing`: exact ref for one repository, `<repo>=<exact ref>` (repeatable); use it when branches differ only by case at different commits |
+| `--reuse-worktree` | bool | `false` | With `--from-existing`: use the registered workspace worktree that already has the branch checked out instead of refusing |
 | `--offline` | bool | `false` | With `--from-existing`: read local refs instead of asking `origin` (warns they may be stale) |
 | `--non-interactive` | bool | `false` | Disable prompts |
 | `--yes` | bool | `false` | Auto-acknowledge the dry plan in non-interactive mode |

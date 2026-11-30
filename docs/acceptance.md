@@ -123,7 +123,7 @@ These cases cannot be automated until the expected behavior is chosen.
 | CRT-08 | untagged | partial | `TestStateCreateWithSyncSurfacesAnUnreachableOrigin` in `integration/state_e2e_test.go` | Failure on the second repo with nothing created is not asserted. |
 | CRT-09 | untagged | untested |  |  |
 | CRT-10 | untagged | untested |  |  |
-| CRT-11 | untagged | untested |  |  |
+| CRT-11 | untagged | covered | `TestACC_CRT11_BranchCheckedOutInAnotherWorktreeNamesItAndCreatesNothing` in `integration/acceptance_crt11_test.go` | The error names the worktree; nothing is created. |
 | CRT-12 | untagged | partial | `TestBugFailedCreateRemovesItsContainer` in `integration/bugs_e2e_test.go`<br>`TestRepoPathFailedCreateDeletesOnlyBranchesItCreated` in `integration/repo_paths_e2e_test.go` | Failure on the Nth repo with registry entry rollback not asserted. |
 | CRT-13 | [2.3.0] | covered | `TestACC_CRT13_EnvAndCopyRootFilesAreCopiedAndTheirValuesNeverPrinted` in `integration/acceptance_setup_test.go` |  |
 | CRT-14 | [2.3.0] | covered | `TestSideEffectsFvmRewriteOfSameVersionIsRestored` in `integration/side_effects_e2e_test.go`<br>`TestSideEffectsRealVersionChangeIsKeptAndWarned` in `integration/side_effects_e2e_test.go`<br>`TestSideEffectsAlreadyPinnedSkipsTheManager` in `integration/side_effects_e2e_test.go` |  |
@@ -144,6 +144,10 @@ These cases cannot be automated until the expected behavior is chosen.
 | JON-04 | untagged | covered | `TestACC_JON04_CaseInsensitiveMatchUsesAndReportsTheRealBranchNames` in `integration/acceptance_join_test.go`<br>`TestACC_JON04_TwoNamesDifferingOnlyByCaseAreAnError` in `integration/acceptance_join_test.go` | `create --from-existing` (MCP `from_existing`). |
 | JON-05 | untagged | covered | `TestACC_JON05_RecreatingAfterCompleteLosesNoLocalWork` in `integration/acceptance_join_test.go`<br>`TestACC_JON05_BehindLocalBranchFastForwardsAndNeverResets` in `integration/acceptance_join_test.go` | `create --from-existing` (MCP `from_existing`). |
 | JON-06 | untagged | covered | `TestACC_JON06_PushedManagedBlockMarksTheNewWorkspaceLinked` in `integration/acceptance_join_test.go` | `create --from-existing` (MCP `from_existing`). |
+| JON-07 | untagged | covered | `TestACC_JON07_CaseVariantsAtTheSameCommitResolveAsOneBranch` in `integration/acceptance_case_variants_test.go`<br>`TestACC_JON07_OnlyOriginVariantsAtOneCommitCreateTheLocalBranchWithTheRealSpelling` in `integration/acceptance_case_variants_test.go`<br>`TestInspectBranchCaseVariantsAtOneCommitResolveAsOneBranchEvenWhenRefsCollideOnDisk` in `internal/infra/git/join_test.go`<br>`TestInspectBranchKeepsTheRemotesRealSpellingForTheUpstream` in `internal/infra/git/join_test.go` | [gaps-2-4 I1] Case variants at one commit are one branch (`case_variants`, `resolution: same_commit`); refs colliding on disk run on every OS. |
+| JON-08 | untagged | covered | `TestACC_JON08_CaseVariantsAtDifferentCommitsAreRefusedWithEachRefsDetails` in `integration/acceptance_case_variants_test.go`<br>`TestInspectBranchCaseVariantsAtDifferentCommitsAreRefusedWithCountsEvenWhenRefsCollideOnDisk` in `internal/infra/git/join_test.go` | [gaps-2-4 I1] Different commits: refused, each ref with its commit and ahead/behind. |
+| JON-09 | untagged | covered | `TestACC_JON09_BranchForFollowsTheHintAndBranchStillAppliesToTheOthers` in `integration/acceptance_case_variants_test.go`<br>`TestACC_JON09_BranchForRejectsUnknownRepositoriesAndNeedsFromExisting` in `integration/acceptance_case_variants_test.go`<br>`TestACC_JON09_MCPBranchForAndReuseWorktreeAreDeclaredAndWork` in `integration/acceptance_case_variants_test.go` | [gaps-2-4 I1] `--branch-for` (MCP `branch_for`); following the refusal hint works. |
+| JON-10 | untagged | covered | `TestACC_JON10_BranchCheckedOutOutsideTheRegistryNamesTheWorktree` in `integration/acceptance_case_variants_test.go`<br>`TestACC_JON10_RegisteredWorktreeIsOfferedForReuseAndNeverCheckedOutTwice` in `integration/acceptance_case_variants_test.go` | [gaps-2-4 I1] The error names the worktree; `--reuse-worktree` (MCP `reuse_worktree`) for a registered one; never a second checkout. |
 
 ### 6 Add and remove repositories
 
@@ -352,11 +356,11 @@ These cases cannot be automated until the expected behavior is chosen.
 
 | Status | IDs |
 | --- | --- |
-| covered | 72 |
+| covered | 77 |
 | partial | 42 |
-| untested | 45 |
+| untested | 44 |
 | missing | 0 |
 | needs decision | 27 |
-| total | 186 |
+| total | 190 |
 
 `PLAT-01`..`PLAT-05` are the platform matrix rows of catalog section 21 and carry no catalog ID of their own.
