@@ -2,6 +2,28 @@
 
 All notable changes to this project will be documented in this file.
 
+## [2.5.0](https://github.com/EndersonPro/flutree/compare/v2.4.0...v2.5.0) (2026-11-30)
+
+
+### Features
+
+* **check-unlinked:** print a CI guard that needs no flutree binary ([b9f1f3a](https://github.com/EndersonPro/flutree/commit/b9f1f3a1471e5a90e59aee930e8ab28d95446fb2))
+* **cli:** one set of non-interactive options and exit code 4 for plan only ([f657c14](https://github.com/EndersonPro/flutree/commit/f657c14b708e4a3d500783920a29de21d175ea24))
+* **create:** branch templates with {ticket}/{desc} and optional branch_pattern ([d882477](https://github.com/EndersonPro/flutree/commit/d88247765cb9322924da3165454e0bad133c828f))
+* **join:** resolve case-variant branches and add --branch-for and --reuse-worktree ([23997a3](https://github.com/EndersonPro/flutree/commit/23997a357c5aaacee34c539c1c4b6b22bf4e01de))
+* **link-remote:** print the hub release order and pin a hub dependency with unlink-remote --pin-dependency ([d917810](https://github.com/EndersonPro/flutree/commit/d9178100e2a05291a528c9024e61f52293936fd4))
+* **mcp:** warn with server_outdated when the binary on disk is newer than the running server ([e4bf7d0](https://github.com/EndersonPro/flutree/commit/e4bf7d0ae458d399355448a4e8e177be8daa0b06))
+* **status:** say when origin was not checked and when refs may be stale ([30e317d](https://github.com/EndersonPro/flutree/commit/30e317d425bb94635364199e503067367ed751d2))
+
+
+### Bug Fixes
+
+* **create:** check branch_pattern against the real spelling of an existing branch ([8dbc375](https://github.com/EndersonPro/flutree/commit/8dbc37589d31039491e8b64b1818a17505811da3))
+* **create:** refuse at plan time a branch spelling that collides by case on a case-insensitive repo ([e4404dc](https://github.com/EndersonPro/flutree/commit/e4404dc044448899f14dae5bda87d8a52756a5d5))
+* **create:** remove --reuse-worktree; refuse a branch held by another worktree naming its workspace ([b9ca867](https://github.com/EndersonPro/flutree/commit/b9ca867e41c1a600f9de1014e3044dd789bcfae8))
+* **overrides:** regenerate package overrides through one function so linking leaves no trace ([ea447cc](https://github.com/EndersonPro/flutree/commit/ea447cc691dfdcd85ec6efbdc3300d56db6ef304))
+* **unlink-remote:** pin flow-style git mappings and re-parse the pubspec before writing ([9ef2065](https://github.com/EndersonPro/flutree/commit/9ef2065ae3e91b8596452a0276edbbc87d811507))
+
 ## [2.4.0](https://github.com/EndersonPro/flutree/compare/v2.3.0...v2.4.0) (2026-11-29)
 
 
