@@ -79,7 +79,7 @@ func TestE2ERegistryBaseBranchRecordedByAddRepo(t *testing.T) {
 	ws := createWorkspace(t, "feature-added-base", nil, "")
 	initRepoWithPackageName(t, filepath.Join(ws.scope, "extra-pkg"), "extra")
 	runE2E(t, ws.rootRepo, testEnv(ws.home), "add-repo", ws.name, "--scope", ws.scope, "--repo", "extra-pkg",
-		"--package-base", "extra-pkg=main", "--non-interactive").requireCode(t, 0)
+		"--package-base", "extra-pkg=main", "--non-interactive", "--yes").requireCode(t, 0)
 
 	_, records := readRegistryRecords(t, ws.home)
 	if got := recordByName(t, records, "feature-added-base")["base_branch"]; got != "main" {

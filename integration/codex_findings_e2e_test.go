@@ -90,7 +90,7 @@ func TestCodexFinding2AddRepoPackageBaseKeyAsRelativePath(t *testing.T) {
 	runGit(t, pkgC, "checkout", "main")
 
 	runE2E(t, g.root, testEnv(g.home), "add-repo", g.name, "--scope", g.scope, "--repo", "../pkg-c",
-		"--package-base", "../pkg-c=feat-base", "--non-interactive").requireCode(t, 0)
+		"--package-base", "../pkg-c=feat-base", "--non-interactive", "--yes").requireCode(t, 0)
 	if !exists(filepath.Join(g.pkgWT("pkg-c"), "only-on-feat-base.txt")) {
 		t.Fatalf("pkg-c must be attached from feat-base, not the default branch")
 	}
@@ -149,7 +149,7 @@ func TestCodexFinding4AddRepoRefreshesGeneratedGraphOverrides(t *testing.T) {
 	}
 
 	runE2E(t, g.root, testEnv(g.home), "add-repo", g.name, "--scope", g.scope, "--repo", "repo-b",
-		"--package-base", "repo-b=main", "--non-interactive").requireCode(t, 0)
+		"--package-base", "repo-b=main", "--non-interactive", "--yes").requireCode(t, 0)
 	after := readOverrides(t, g.rootWT())
 	if target := overridePathTarget(t, g.rootWT(), after["helper"]); target != filepath.Join(g.pkgWT("repo-b"), "packages", "helper") {
 		t.Errorf("helper resolves to %s, want it inside the repo-b worktree", target)
@@ -167,7 +167,7 @@ func TestCodexFinding4AddRepoRefreshesGeneratedGraphOverrides(t *testing.T) {
 	writeFile(t, path, edited)
 
 	runE2E(t, g.root, testEnv(g.home), "add-repo", g.name, "--scope", g.scope, "--repo", "repo-c",
-		"--package-base", "repo-c=main", "--non-interactive").requireCode(t, 0)
+		"--package-base", "repo-c=main", "--non-interactive", "--yes").requireCode(t, 0)
 	final := readOverrides(t, g.rootWT())
 	for _, name := range []string{"helper", "user_dep"} {
 		if target := overridePathTarget(t, g.rootWT(), final[name]); target != custom {

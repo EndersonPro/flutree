@@ -47,6 +47,8 @@ Two kinds of decisions belong to the user, never to the agent: inputs the agent 
 | `complete_worktree` | Always (even with `confirm=true`): a yes/no confirmation that lists every worktree folder to delete and the branches that are kept, marking dirty worktrees. |
 | `pubget` with `force=true` | A yes/no confirmation. A plain `pubget` is not gated. |
 
+CLI flags and MCP arguments map one to one: `--yes` is `confirm=true`, `--dry-run` is `dry_run=true` (`plan_create` for `create`), and `--non-interactive` without `--yes` ("plan only, exit 4, `category: plan_only`") is a call without `confirm`, which returns the plan and changes nothing (`status: "confirmation_required"`).
+
 The confirmation gate is one function, `requiresConfirmation`, shared by all of them.
 
 **Client with elicitation.** The server sends `elicitation/create` with a form schema and waits up

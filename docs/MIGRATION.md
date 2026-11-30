@@ -21,6 +21,16 @@ Each item states what changed, who is affected and what to do.
 - New optional key `branch_pattern` (a regular expression) in the profile (`flutree.profile/v1`, additive field), the project config and `config set --project`. `create`, `create --from-existing` and `add-repo` refuse a branch that does not match (exit `2`, nothing created). Default: none.
 - **Who is affected:** nobody; existing templates, flags, JSON fields and MCP arguments are unchanged, and without `branch_pattern` no branch is refused.
 
+### Changed: one set of non-interactive options, and exit code `4` for "plan only"
+
+- Every command that can ask or write (`create`, `add-repo`, `remove-repo`, `link-remote`, `unlink-remote`, `sync`, `push`, `complete`, `prune`, `doctor --fix`) now accepts the same two flags: `--non-interactive` (never prompt) and `--yes` (accept the shown plan). `unlink-remote`, `remove-repo`, `sync`, `push`, `prune` and `doctor --fix` gained `--non-interactive`; `link-remote`, `unlink-remote` and `add-repo` gained `--yes`. Both are additive.
+- `--non-interactive` without `--yes` now prints the plan, changes nothing and exits `4` (JSON envelope `category: "plan_only"`, `code: 4`, the plan in `details.plan`; the plan is also the stdout document with `--json`). Exit `4` is new and differs from `1` (failure), `2` (input) and `3` (`sync` skipped a repository). `create --dry-run` prints the same plan and exits `0`.
+- **Who is affected:** scripts that relied on the old exit codes of the non-interactive paths without `--yes`, and scripts that ran `add-repo --non-interactive` or `link-remote --non-interactive` expecting them to apply: `create --non-interactive` and `complete --non-interactive` without `--yes` used to exit `2` (`Final confirmation token required in non-interactive mode`, `Confirmation required in non-interactive mode`; the create wording is kept in the hint) and now exit `4`; `add-repo --non-interactive` and `link-remote --non-interactive` used to apply immediately and now stop after the plan. **What to do:** add `--yes` to every non-interactive call that must apply; treat `4` as "plan only, nothing done". Runs with `--yes`, and every run without `--non-interactive`, behave as before.
+
+### Deprecated
+
+- Nothing is renamed or removed by the options change above; no form is deprecated.
+
 ### New: the hub in the release order, and `unlink-remote --pin-dependency`
 
 - When the root reaches workspace packages through a hub (a workspace member, or a git dependency of the root that is not one), `link-remote`, `push --dry-run` and `status` print the full five-step release order, each step with its command or "manual", and `--json` gains `release_plan[{step, description, command, manual}]` (omitted without a hub, so nothing changes for workspaces without one). The MCP tools `link_remote`, `push_workspace` and `workspace_status` return the same field. With the hub as a member (`<repo>:<subpath>`) `push` orders packages, then the hub, then the root.

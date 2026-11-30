@@ -277,11 +277,11 @@ func TestAddRepoAcceptsSubpathsAndExtendsTheSameWorktree(t *testing.T) {
 	s.run(t, "create", s.name, "--scope", s.scope, "--root-repo", "root-app", "--no-package", "--yes", "--non-interactive").requireCode(t, 0)
 
 	// A bare repository name does not guess its package.
-	bare := s.run(t, "add-repo", s.name, "--scope", s.scope, "--repo", "hub", "--package-base", "hub=main", "--sync-policy", "never", "--non-interactive", "--json")
+	bare := s.run(t, "add-repo", s.name, "--scope", s.scope, "--repo", "hub", "--package-base", "hub=main", "--sync-policy", "never", "--non-interactive", "--yes", "--json")
 	bare.requireCode(t, 2)
 	requireContains(t, "bare add-repo error", bare.stderr, "hub:pkg_a", "hub:pkg_b")
 
-	first := s.run(t, "add-repo", s.name, "--scope", s.scope, "--repo", "hub:pkg_a", "--package-base", "hub=main", "--sync-policy", "never", "--non-interactive", "--json")
+	first := s.run(t, "add-repo", s.name, "--scope", s.scope, "--repo", "hub:pkg_a", "--package-base", "hub=main", "--sync-policy", "never", "--non-interactive", "--yes", "--json")
 	first.requireCode(t, 0)
 	var added domain.AddRepoResult
 	decodeJSONInto(t, first.stdout, &added)
@@ -291,7 +291,7 @@ func TestAddRepoAcceptsSubpathsAndExtendsTheSameWorktree(t *testing.T) {
 	requireContains(t, "root override", readFileT(t, filepath.Join(s.rootWT(), "pubspec_overrides.yaml")), "pkg_a:\n    path: ../../packages/hub/pkg_a")
 
 	// A second member of the same repository joins the same worktree.
-	second := s.run(t, "add-repo", s.name, "--scope", s.scope, "--repo", "hub:pkg_b", "--sync-policy", "never", "--non-interactive", "--json")
+	second := s.run(t, "add-repo", s.name, "--scope", s.scope, "--repo", "hub:pkg_b", "--sync-policy", "never", "--non-interactive", "--yes", "--json")
 	second.requireCode(t, 0)
 	decodeJSONInto(t, second.stdout, &added)
 	requireStrings(t, "added_packages", added.AddedPackages, []string{"hub:pkg_b"})
@@ -302,7 +302,7 @@ func TestAddRepoAcceptsSubpathsAndExtendsTheSameWorktree(t *testing.T) {
 	rootOverrides := readFileT(t, filepath.Join(s.rootWT(), "pubspec_overrides.yaml"))
 	requireContains(t, "root override", rootOverrides, "pkg_a:\n    path: ../../packages/hub/pkg_a", "pkg_b:\n    path: ../../packages/hub/pkg_b")
 	// Attaching a member that is already attached is refused, not duplicated.
-	s.run(t, "add-repo", s.name, "--scope", s.scope, "--repo", "hub:pkg_b", "--sync-policy", "never", "--non-interactive").requireCode(t, 2)
+	s.run(t, "add-repo", s.name, "--scope", s.scope, "--repo", "hub:pkg_b", "--sync-policy", "never", "--non-interactive", "--yes").requireCode(t, 2)
 }
 
 // --- status and pubget -----------------------------------------------------------------
@@ -583,7 +583,7 @@ func TestRepositoriesWithARootPubspecKeepTheirPreviousBehavior(t *testing.T) {
 	// add-repo of an ordinary repository keeps added_repos and gains no new key.
 	extra := filepath.Join(s.scope, "extra")
 	initRepoWithPackageName(t, extra, "extra_pkg")
-	add := s.run(t, "add-repo", s.name, "--scope", s.scope, "--repo", "extra", "--package-base", "extra=main", "--sync-policy", "never", "--non-interactive", "--json")
+	add := s.run(t, "add-repo", s.name, "--scope", s.scope, "--repo", "extra", "--package-base", "extra=main", "--sync-policy", "never", "--non-interactive", "--yes", "--json")
 	add.requireCode(t, 0)
 	var added domain.AddRepoResult
 	decodeJSONInto(t, add.stdout, &added)

@@ -164,6 +164,11 @@ func buildCreateWorkspaceTool() mcplib.Tool {
 	return mcplib.NewTool("create_workspace", opts...)
 }
 
+// CreatePlanDocument is the plan_create document (the JSON shape of a dry
+// plan). `flutree create --dry-run --json` and the plan_only envelope of
+// `create --non-interactive` print the same document.
+func CreatePlanDocument(plan domain.CreateDryPlan) any { return toPlanView(plan) }
+
 // planView is the JSON shape of a dry plan.
 type planView struct {
 	Name          string `json:"name"`

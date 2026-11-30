@@ -8,6 +8,7 @@ import (
 	"github.com/EndersonPro/flutree/internal/domain"
 	infraConfig "github.com/EndersonPro/flutree/internal/infra/config"
 	infraGit "github.com/EndersonPro/flutree/internal/infra/git"
+	infraMCP "github.com/EndersonPro/flutree/internal/infra/mcp"
 	"github.com/EndersonPro/flutree/internal/infra/prompt"
 	"github.com/EndersonPro/flutree/internal/infra/registry"
 	infraSDK "github.com/EndersonPro/flutree/internal/infra/sdk"
@@ -27,6 +28,7 @@ type createOptions struct {
 	noWorkspace         bool
 	yes                 bool
 	nonInteractive      bool
+	dryRun              bool
 	reuseExistingBranch bool
 	fromExisting        bool
 	offline             bool
@@ -119,8 +121,14 @@ A branch that is checked out in another worktree (inside or outside the flutree
 registry) is refused with an error that names that worktree, for plain create
 and --from-existing alike: flutree never makes a second checkout of the same
 branch. When that worktree belongs to a registered workspace, --reuse-worktree
-(with --from-existing) uses it as it is instead.`,
+(with --from-existing) uses it as it is instead.
+
+Plan and apply: --dry-run prints the plan (text, or the plan_create document with
+--json) and exits 0; nothing is created. --non-interactive without --yes prints
+the same plan and exits 4 (category plan_only: nothing done); with --yes it
+applies it. Every command that can write takes these two flags.`,
 		Example: `  flutree create feature-login
+  flutree create feature-login --scope ~/code --root-repo app --no-package --dry-run
   flutree create feature-login --scope ~/code --root-repo app --package core --non-interactive --yes
   flutree create feature-login --scope ~/code --root-repo app --package hub:pkg_a --package hub:pkg_b --package-base hub=main --non-interactive --yes
   flutree create --ticket ABC-123 --desc "refactor taxes" --branch-template "feature/{ticket}/{desc}" --root-repo app --non-interactive --yes
@@ -154,8 +162,8 @@ branch. When that worktree belongs to a registered workspace, --reuse-worktree
 	f.StringVar(&opts.rootRepo, "root-repo", "", "Root repository selector: name, package name or path to a Flutter repo (may be outside --scope)")
 	f.BoolVar(&opts.workspace, "workspace", true, "Generate VSCode workspace file (default from config workspace.generate)")
 	f.BoolVar(&opts.noWorkspace, "no-workspace", false, "Disable VSCode workspace generation")
-	f.BoolVar(&opts.yes, "yes", false, "Auto-acknowledge dry plan in non-interactive mode")
-	f.BoolVar(&opts.nonInteractive, "non-interactive", false, "Disable prompts")
+	addNonInteractiveFlags(cmd, &opts.nonInteractive, &opts.yes)
+	f.BoolVar(&opts.dryRun, "dry-run", false, "Print the plan (text, or the plan_create document with --json) and exit 0; nothing is created")
 	f.BoolVar(&opts.reuseExistingBranch, "reuse-existing-branch", false, "Allow non-interactive reuse of existing branch")
 	f.BoolVar(&opts.fromExisting, "from-existing", false, "Join or restore a ticket whose branches already exist: use each repository's existing local or origin branch (real name, case-insensitive), create it only when missing, track origin, refuse a diverged branch")
 	f.BoolVar(&opts.offline, "offline", false, "With --from-existing: read local refs instead of asking origin (warns that they may be stale)")
@@ -359,6 +367,23 @@ func runCreate(cmd *cobra.Command, name string, opts *createOptions) error {
 	// In --json mode stdout carries only the final JSON document.
 	if !jsonOutput(cmd) {
 		ui.RenderCreateDryPlan(plan)
+	}
+
+	if opts.dryRun {
+		if jsonOutput(cmd) {
+			printJSON(cmd.OutOrStdout(), infraMCP.CreatePlanDocument(plan))
+		} else {
+			fmt.Fprintln(cmd.OutOrStdout(), "Dry run: nothing was created. Re-run without --dry-run to create it.")
+		}
+		return nil
+	}
+
+	if planOnlyRequested(opts.nonInteractive, opts.yes, false) {
+		// In text mode the plan table was already printed above.
+		err := planOnlyAfterRendered(cmd, "create", infraMCP.CreatePlanDocument(plan)).(*domain.AppError)
+		// Keeps the wording create printed before plan_only existed.
+		err.Hint = "Final confirmation token required in non-interactive mode. Re-run interactively or pass --yes. " + err.Hint
+		return err
 	}
 
 	if opts.nonInteractive {

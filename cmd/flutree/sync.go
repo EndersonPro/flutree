@@ -24,7 +24,7 @@ func newSyncService() *app.SyncService {
 var syncExit = os.Exit
 
 func newSyncCmd() *cobra.Command {
-	var dryRun, rebase, ffOnly, offline, yes bool
+	var dryRun, rebase, ffOnly, offline, yes, nonInteractive bool
 	var repoName string
 	cmd := &cobra.Command{
 		Use:   "sync <workspace>",
@@ -62,6 +62,16 @@ Exit codes: 0 every repository is synced or up to date, 1 a conflict or a failur
 			svc := newSyncService()
 			out := cmd.OutOrStdout()
 			asJSON := jsonOutput(cmd)
+
+			if planOnlyRequested(nonInteractive, yes, dryRun) {
+				plan := input
+				plan.DryRun = true
+				preview, err := svc.Run(plan)
+				if err != nil {
+					return err
+				}
+				return planOnly(cmd, "sync", preview, func(w io.Writer) { renderSync(w, preview) })
+			}
 
 			if !dryRun && !yes {
 				interactive := ui.SupportsInteractiveWizard() && !asJSON
@@ -103,7 +113,7 @@ Exit codes: 0 every repository is synced or up to date, 1 a conflict or a failur
 	f.BoolVar(&ffOnly, "ff-only", false, "Only fast-forward: a branch with its own commits is skipped, no commit is created")
 	f.StringVar(&repoName, "repo", "", "Sync only this repository of the workspace (its folder name)")
 	f.BoolVar(&offline, "offline", false, "Plan and sync from the origin/<base> refs already local; never touch the network")
-	f.BoolVar(&yes, "yes", false, "Apply without asking (required without a terminal)")
+	addNonInteractiveFlags(cmd, &nonInteractive, &yes)
 	return cmd
 }
 

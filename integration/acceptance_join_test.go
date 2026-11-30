@@ -157,7 +157,7 @@ func TestACC_JON02_PlanShowsExistingVersusNewPerRepoAndAsksBeforeCreating(t *tes
 	args := []string{"create", "ticket", "--scope", fx.scope, "--root-repo", "root-app", "--branch", "feature/x",
 		"--from-existing", "--non-interactive", "--package", "pkg-a", "--package-base", "pkg-a=main"}
 	res := runE2E(t, fx.repos["root-app"], fx.env(), args...)
-	res.requireCode(t, 2)
+	res.requireCode(t, 4)
 	var rootLine, pkgLine string
 	for _, line := range strings.Split(res.stdout, "\n") {
 		switch {

@@ -613,7 +613,7 @@ func TestProjectConfigAddRepoUsesTheProjectSection(t *testing.T) {
 	env := testEnv(ps.home)
 	ps.create(t, env, "ws-add", "--no-package").requireCode(t, 0)
 
-	res := runE2E(t, ps.root, env, "add-repo", "ws-add", "--scope", ps.scope, "--repo", "core-pkg", "--non-interactive", "--json")
+	res := runE2E(t, ps.root, env, "add-repo", "ws-add", "--scope", ps.scope, "--repo", "core-pkg", "--non-interactive", "--yes", "--json")
 	res.requireCode(t, 0)
 	doc := decodeObject(t, res.stdout)
 	if sourcesOf(t, doc)["package_base.core-pkg"] != "project" {
@@ -632,7 +632,7 @@ func TestProjectConfigAddRepoWithoutSectionKeepsTheMainDefault(t *testing.T) {
 	ps := newProjectScope(t)
 	env := testEnv(ps.home)
 	ps.create(t, env, "ws-add", "--no-package").requireCode(t, 0)
-	res := runE2E(t, ps.root, env, "add-repo", "ws-add", "--scope", ps.scope, "--repo", "core-pkg", "--non-interactive", "--json")
+	res := runE2E(t, ps.root, env, "add-repo", "ws-add", "--scope", ps.scope, "--repo", "core-pkg", "--non-interactive", "--yes", "--json")
 	res.requireCode(t, 0)
 	if _, present := decodeObject(t, res.stdout)["config_sources"]; present {
 		t.Errorf("without a section add-repo --json must not have config_sources")

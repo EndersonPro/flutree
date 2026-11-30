@@ -20,6 +20,7 @@ type addRepoOptions struct {
 	scope               string
 	syncPolicy          string
 	nonInteractive      bool
+	yes                 bool
 	reuseExistingBranch bool
 	repos               []string
 	packageBranchSource []string
@@ -67,7 +68,8 @@ If the refresh fails the add is kept, the error is reported and the exit code is
 	f.StringVar(&opts.syncPolicy, "sync-policy", string(domain.AddRepoSyncAuto), "Sync behavior before create: auto|always|never")
 	f.BoolVar(&opts.reuseExistingBranch, "reuse-existing-branch", false, "Allow non-interactive reuse of existing branch")
 	f.StringArrayVar(&opts.copyRootFiles, "copy-root-file", nil, "Extra root file/pattern to copy (repeatable)")
-	f.BoolVar(&opts.nonInteractive, "non-interactive", false, "Disable interactive wizard/prompts and require deterministic selectors")
+	f.BoolVar(&opts.nonInteractive, "non-interactive", false, "Disable interactive wizard/prompts and require deterministic selectors (without --yes it only prints the plan and exits 4)")
+	addNonInteractiveFlags(cmd, &opts.nonInteractive, &opts.yes)
 	f.BoolVar(&opts.noRelink, "no-relink", false, "On a linked workspace, do not re-run link-remote for the new repositories (the managed blocks stay as they are)")
 	return cmd
 }
@@ -130,6 +132,21 @@ func runAddRepo(cmd *cobra.Command, workspaceName string, opts *addRepoOptions) 
 			parsedSyncPolicy = wizardResult.SyncPolicy
 		}
 		nonInteractive = true
+	}
+
+	if planOnlyRequested(opts.nonInteractive, opts.yes, false) && len(repos) > 0 {
+		actions := []string{fmt.Sprintf("create a worktree for each of %d repositor(ies) in workspace '%s' on the workspace branch, update the overrides and the .code-workspace", len(repos), workspaceName)}
+		actions = append(actions, "sync policy before creating: "+string(parsedSyncPolicy))
+		if opts.noRelink {
+			actions = append(actions, "--no-relink: the managed blocks of a linked workspace stay as they are")
+		} else {
+			actions = append(actions, "a linked workspace gets its managed blocks refreshed (link-remote)")
+		}
+		plan := genericPlan{Schema: PlanSchema, Command: "add-repo", Workspace: workspaceName, Actions: actions, Options: map[string]any{
+			"repos": repos, "package_branch_source": branchSourceMap, "package_base": baseMap, "sync_policy": string(parsedSyncPolicy),
+			"reuse_existing_branch": opts.reuseExistingBranch, "no_relink": opts.noRelink, "scope": resolvedScope,
+		}}
+		return planOnly(cmd, "add-repo", plan, func(w io.Writer) { renderGenericPlan(w, plan) })
 	}
 
 	input := domain.AddRepoInput{

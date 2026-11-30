@@ -41,7 +41,7 @@ func newDefaultBaseSource(reg app.RegistryPort) app.DefaultBaseSource {
 }
 
 func newPruneCmd() *cobra.Command {
-	var dryRun, yes, all, includeUnregistered bool
+	var dryRun, yes, nonInteractive, all, includeUnregistered bool
 	var selectNames []string
 	var staleDays int
 	var base string
@@ -94,7 +94,11 @@ func newPruneCmd() *cobra.Command {
 				return err
 			}
 
-			if !yes && !dryRun && !asJSON && ui.SupportsInteractiveWizard() && len(selectablePruneNames(report, includeUnregistered)) > 0 {
+			if planOnlyRequested(nonInteractive, yes, dryRun) && len(selectablePruneNames(report, includeUnregistered)) > 0 {
+				return planOnly(cmd, "prune", report, func(w io.Writer) { renderPruneReport(w, report) })
+			}
+
+			if !yes && !dryRun && !nonInteractive && !asJSON && ui.SupportsInteractiveWizard() && len(selectablePruneNames(report, includeUnregistered)) > 0 {
 				renderPruneReport(out, report)
 				preselected := selectNames
 				if all {
@@ -139,7 +143,7 @@ func newPruneCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Only report; never remove anything (the default without --yes)")
-	cmd.Flags().BoolVar(&yes, "yes", false, "Remove the safe candidates without prompting (merged and clean, broken, missing)")
+	addNonInteractiveFlags(cmd, &nonInteractive, &yes)
 	cmd.Flags().StringSliceVar(&selectNames, "select", nil, "Workspace to remove even when dirty or unmerged (repeatable)")
 	cmd.Flags().IntVar(&staleDays, "stale-days", 0, "Treat workspaces older than N days as stale (default: cleanup.stale_days, 60; 0 = everything is stale)")
 	cmd.Flags().BoolVar(&all, "all", false, "Select every registered workspace (the report still shows what would be lost; removal still needs --yes or the confirmation)")

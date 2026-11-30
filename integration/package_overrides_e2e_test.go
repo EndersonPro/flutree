@@ -250,7 +250,7 @@ func TestE2EAddRepoRegeneratesPackageOverridesAndKeepsUserEdits(t *testing.T) {
 		"dependency_overrides:\n  pkg_a:\n    path: "+filepath.Join(s.scope, "libs/pkg-a")+"\n  custom: 9.9.9\n")
 
 	runE2E(t, s.rootRepo, s.env(), "add-repo", s.name, "--scope", s.scope, "--repo", "pkg-a",
-		"--package-base", "pkg-a=main", "--non-interactive").requireCode(t, 0)
+		"--package-base", "pkg-a=main", "--non-interactive", "--yes").requireCode(t, 0)
 
 	got := readOverrides(t, bWT)
 	if target := overridePathTarget(t, bWT, got["pkg_a"]); target != s.pkgWT("pkg-a") {
@@ -308,7 +308,7 @@ func TestE2EPackageOverridesReportedInJSONResults(t *testing.T) {
 	}
 
 	res = runE2E(t, s.rootRepo, s.env(), "add-repo", s.name, "--scope", s.scope, "--repo", "pkg-a",
-		"--package-base", "pkg-a=main", "--non-interactive", "--json")
+		"--package-base", "pkg-a=main", "--non-interactive", "--yes", "--json")
 	res.requireCode(t, 0)
 	var added struct {
 		PackageOverrides []struct{ Repo, Status string } `json:"package_overrides"`
