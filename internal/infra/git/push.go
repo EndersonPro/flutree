@@ -3,8 +3,10 @@ package git
 import (
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/EndersonPro/flutree/internal/domain"
 )
@@ -84,4 +86,20 @@ func (g *Gateway) PushBranch(repoRoot, branch string, setUpstream bool) (string,
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
 	out, err := cmd.CombinedOutput()
 	return string(out), err
+}
+
+// LocalRefsFetchedAt reports when the remote-tracking refs of the repository
+// (or worktree) at path were last updated: the modification time of FETCH_HEAD
+// in the common git dir. ok is false when git never fetched there (no
+// FETCH_HEAD), so the age of the refs is unknown. Read-only.
+func (g *Gateway) LocalRefsFetchedAt(path string) (at time.Time, ok bool) {
+	dir, err := g.run(path, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	if err != nil {
+		return time.Time{}, false
+	}
+	info, err := os.Stat(filepath.Join(strings.TrimSpace(dir), "FETCH_HEAD"))
+	if err != nil {
+		return time.Time{}, false
+	}
+	return info.ModTime(), true
 }

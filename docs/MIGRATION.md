@@ -10,6 +10,24 @@ Each item states what changed, who is affected and what to do.
 
 ## Next release (unreleased)
 
+### Changed: honest remote state in `status`
+
+- `flutree status --remote` (and MCP `workspace_status remote=true`) no longer fails with a `git`
+  error when origin cannot be queried (network, credentials, no `origin` remote). It exits 0 and, for
+  that repository, reports `on_origin: null`, `remote_checked: false` and
+  `remote_error: {kind: network|credentials|no_origin|unreachable, message, hint?}`; the text says
+  "origin not checked: <repo> (<kind>: <reason>)". Such a repository is never in `missing_on_origin`
+  and never reported as "branch not on origin". **Who is affected:** scripts that relied on a non-zero
+  exit (or the `could not check branches on origin` error) from `status --remote`: read
+  `remote_error` / `remote_checked` instead. `on_origin` can now be `null` besides `true`, `false`
+  and `"unknown"`.
+- New additive fields in `ready_to_push`: `remote_source` (`origin`|`local_refs`|`mixed`),
+  `local_refs_fetched_at` (mtime of `FETCH_HEAD`, RFC 3339 UTC, absent when unknown) and, per
+  repository, `remote_checked`, `remote_source`, `local_refs_fetched_at`, `remote_error`. In the
+  default local-refs mode `on_origin` keeps its existing values and the text adds "based on local
+  refs from <time>, may be stale" (or "an unknown time"); the line `nothing to push` is unchanged
+  apart from that note.
+
 ### Fixed: sync in linked workspaces and push to an existing branch
 
 - `flutree sync` on a workspace linked by `link-remote` now works when the only uncommitted change of a
