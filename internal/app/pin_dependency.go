@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path"
+	"reflect"
 	"sort"
 	"strings"
 
@@ -47,6 +48,47 @@ type depRefChange struct {
 // `dependencies:` to ref, changing only that line (or inserting one when the
 // dependency has no ref). file labels the diff.
 func pinDependencyRef(content, file, name, ref string) (string, depRefChange, error) {
+	next, change, err := pinDependencyRefText(content, file, name, ref)
+	if err != nil {
+		return "", change, err
+	}
+	if err := verifyPinnedYAML(content, next, name, ref); err != nil {
+		return "", change, err
+	}
+	return next, change, nil
+}
+
+// verifyPinnedYAML is the last guard before anything is written: the edited
+// text must still parse, and the whole document must equal the original except
+// for the ref of dependency name.
+func verifyPinnedYAML(before, after, name, ref string) error {
+	refuse := func(detail string) error {
+		return domain.NewError(domain.CategoryPrecondition, 3,
+			"Pinning the ref of dependency '"+name+"' would corrupt pubspec.yaml ("+detail+"); nothing was written.",
+			"Edit the ref of that dependency by hand and run the command again.", nil)
+	}
+	var want, got any
+	if err := yaml.Unmarshal([]byte(before), &want); err != nil {
+		return refuse("the original does not parse")
+	}
+	if err := yaml.Unmarshal([]byte(after), &got); err != nil {
+		return refuse("the edited text does not parse: " + err.Error())
+	}
+	top, _ := want.(map[string]any)
+	deps, _ := top["dependencies"].(map[string]any)
+	dep, _ := deps[name].(map[string]any)
+	gitBody, ok := dep["git"].(map[string]any)
+	if !ok {
+		return refuse("the dependency has no git mapping")
+	}
+	gitBody["ref"] = ref
+	if !reflect.DeepEqual(want, got) {
+		return refuse("other keys of the file changed")
+	}
+	return nil
+}
+
+func pinDependencyRefText(content, file, name, ref string) (string, depRefChange, error) {
 	var change depRefChange
 	var doc yaml.Node
 	if err := yaml.Unmarshal([]byte(content), &doc); err != nil {
@@ -114,7 +156,13 @@ func pinDependencyRef(content, file, name, ref string) (string, depRefChange, er
 		}
 	}
 
+	flow := spec.Style&yaml.FlowStyle != 0 || body.Style&yaml.FlowStyle != 0
 	if refKey == nil {
+		if flow {
+			return "", change, domain.NewError(domain.CategoryPrecondition, 3,
+				"Dependency '"+name+"' declares git: as an inline {...} mapping without a ref, so a ref: line cannot be added.",
+				"Add the ref by hand (or convert the dependency to the block form) and run the command again.", nil)
+		}
 		// No ref: insert one after the last line of the git mapping.
 		idx := last - 1
 		indent := body.Content[0].Column - 1
@@ -148,7 +196,7 @@ func pinDependencyRef(content, file, name, ref string) (string, depRefChange, er
 		if col < 0 || col > len(runes) {
 			return "", change, domain.NewError(domain.CategoryPrecondition, 3, "The ref line of '"+name+"' could not be located.", "", nil)
 		}
-		end := scalarEnd(runes, col, refVal.Style)
+		end := scalarEnd(runes, col, refVal.Style, flow)
 		edited = string(runes[:col]) + renderRef(ref, refVal.Style) + string(runes[end:])
 	}
 	change.diff = diffText(file, change.line, body0, edited)
@@ -157,7 +205,8 @@ func pinDependencyRef(content, file, name, ref string) (string, depRefChange, er
 }
 
 // scalarEnd returns the index in runes where the scalar that starts at col ends.
-func scalarEnd(runes []rune, col int, style yaml.Style) int {
+// In a flow mapping ({...}) a plain scalar also ends at ',' or '}'.
+func scalarEnd(runes []rune, col int, style yaml.Style, flow bool) int {
 	switch {
 	case style&yaml.DoubleQuotedStyle != 0:
 		for i := col + 1; i < len(runes); i++ {
@@ -179,7 +228,15 @@ func scalarEnd(runes []rune, col int, style yaml.Style) int {
 		}
 	default:
 		end := len(runes)
-		for i := col; i+1 < len(runes); i++ {
+		if flow {
+			for i := col; i < len(runes); i++ {
+				if runes[i] == ',' || runes[i] == '}' || runes[i] == ']' {
+					end = i
+					break
+				}
+			}
+		}
+		for i := col; i+1 < end; i++ {
 			if (runes[i] == ' ' || runes[i] == '\t') && runes[i+1] == '#' {
 				end = i
 				break

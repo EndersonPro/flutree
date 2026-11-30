@@ -524,3 +524,25 @@ func TestACC_UNL11_McpPinDependencyAndDropCovered(t *testing.T) {
 		t.Errorf("pinned_dependencies/covered/dropped = %v", out)
 	}
 }
+
+// UNL-09: a flow-style git mapping ({url: ..., ref: main, path: hubsub}) is
+// pinned without losing the keys after ref: only the ref value changes.
+func TestACC_UNL09_PinDependencyKeepsTheRestOfAFlowStyleGitMapping(t *testing.T) {
+	s := hrScenario(t)
+	rootFile := filepath.Join(s.wt["root-app"], "pubspec.yaml")
+	block := "  hub_pkg:\n    git:\n      url: " + s.hubOrigin + "\n      ref: main\n      path: hubsub\n"
+	flow := "  hub_pkg:\n    git: {url: " + s.hubOrigin + ", ref: main, path: hubsub}  # pinned by hand\n"
+	original := hrRead(t, rootFile)
+	if !strings.Contains(original, block) {
+		t.Fatalf("fixture changed, no block-style hub_pkg in:\n%s", original)
+	}
+	before := strings.Replace(original, block, flow, 1)
+	writeFile(t, rootFile, before)
+
+	res := s.run(t, "unlink-remote", s.name, "--pin-dependency", "hub_pkg=hub-v1", "--json")
+	res.requireCode(t, 0)
+	want := strings.Replace(before, "ref: main, path: hubsub}", "ref: hub-v1, path: hubsub}", 1)
+	if got := hrRead(t, rootFile); got != want {
+		t.Errorf("only the ref value changes\n--- want\n%s\n--- got\n%s", want, got)
+	}
+}
