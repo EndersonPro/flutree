@@ -32,6 +32,19 @@ Each item states what changed, who is affected and what to do.
   `linked_as` and `warnings`. `--offline` (MCP `offline`) reads local refs. **Who is affected:** nobody:
   the flags are new, plain `create` and `--reuse-existing-branch` behave as before.
 
+### New: case-variant branches, --branch-for and --reuse-worktree
+
+- `create --from-existing` no longer refuses refs that differ only by case when they point at the same
+  commit: they are one branch (the local one is reused and tracks the remote's real spelling; the plan
+  adds `case_variants` and `resolution: "same_commit"`). At different commits it still refuses
+  (`precondition`), now with `details.refs[]` (each ref, its `commit` and `against[]` ahead/behind) and a
+  hint that points to `--branch-for <repo>=<exact ref>` (repeatable; MCP `branch_for`).
+- A branch checked out in another worktree is refused naming that worktree (`details {repo, branch,
+  worktree, registered, workspace}`), for plain `create` and `--from-existing`; a registered one can be
+  reused with `--reuse-worktree` (MCP `reuse_worktree`). flutree never makes a second checkout of a branch.
+  **Who is affected:** nobody who relied on git's own "already checked out" failure text; the new flags
+  are additive and the refusal still exits non-zero with nothing created.
+
 ### New: sync
 
 - `flutree sync <workspace>` (MCP `sync_workspace`) brings `origin/<base>` into every repository of

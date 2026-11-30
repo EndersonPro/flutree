@@ -198,9 +198,19 @@ type JoinGitPort interface {
 	// local branch and origin are from each other. Online it fetches the
 	// matching origin branch (typed fetch error on failure); offline it uses
 	// the local refs. It never moves a local branch.
+	// Refs differing only by case at one commit resolve as one branch
+	// (BranchState.Resolution); at different commits it is a precondition error
+	// listing each ref with its commit and ahead/behind counts.
 	InspectBranch(repoRoot, branch string, offline bool) (domain.BranchState, error)
-	// SetUpstream makes the local branch track origin/<branch>.
-	SetUpstream(repoRoot, branch string) error
+	// InspectBranchExact is InspectBranch for one exact, case-sensitive ref
+	// (--branch-for): its case variants are ignored.
+	InspectBranchExact(repoRoot, ref string, offline bool) (domain.BranchState, error)
+	// InspectBranchPair re-reads a decision already planned: the local branch
+	// spelled exactly local and the origin branch spelled exactly remote.
+	InspectBranchPair(repoRoot, local, remote string, offline bool) (domain.BranchState, error)
+	// SetUpstream makes the local branch track origin/<remote>, the remote's
+	// real spelling ("" means the same as branch).
+	SetUpstream(repoRoot, branch, remote string) error
 	// CreateBranchFromOrigin creates the local branch from origin/<branch>.
 	CreateBranchFromOrigin(repoRoot, branch string) error
 	// FastForwardBranch moves the local branch to origin/<branch> only when it
