@@ -446,11 +446,11 @@ func TestACC_JON07_BranchPatternChecksTheRealSpellingOfAnExistingBranch(t *testi
 	fx := newAccJonFixture(t, "root-app")
 	root := fx.repos["root-app"]
 	accJonPush(t, root, "Feature/x", "ticket.txt", "origin\n")
-	runE2E(t, t.TempDir(), fx.env(), "config", "set", "--project", root, "branch_pattern", "^feature/").requireCode(t, 0)
+	runE2E(t, t.TempDir(), fx.env(), "config", "set", "--project", root, "branch_pattern", "^(feature|fix)/").requireCode(t, 0)
 
 	res := accJonCreate(t, fx, "ticket", "feature/x", nil)
 	res.requireCode(t, 2)
-	if !strings.Contains(res.stderr, "Feature/x") || !strings.Contains(res.stderr, "^feature/") {
+	if !strings.Contains(res.stderr, "Feature/x") || !strings.Contains(res.stderr, "^(feature|fix)/") {
 		t.Errorf("the refusal must name the real branch and the pattern:\n%s", res.stderr)
 	}
 	if exists(fx.container("ticket")) {
@@ -460,7 +460,9 @@ func TestACC_JON07_BranchPatternChecksTheRealSpellingOfAnExistingBranch(t *testi
 		t.Errorf("no local branch may be created: %q", got)
 	}
 
-	// A branch that matches in its real spelling still joins.
-	accJonPush(t, root, "feature/y", "y.txt", "origin\n")
-	accJonCreate(t, fx, "ticket2", "feature/y", nil).requireCode(t, 0)
+	// A branch that matches in its real spelling still joins. It lives under
+	// another prefix: on a case-insensitive volume a new feature/y would land in
+	// origin's existing Feature/ folder and be listed as Feature/y.
+	accJonPush(t, root, "fix/y", "y.txt", "origin\n")
+	accJonCreate(t, fx, "ticket2", "fix/y", nil).requireCode(t, 0)
 }
