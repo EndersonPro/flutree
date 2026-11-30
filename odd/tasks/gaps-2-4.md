@@ -26,17 +26,21 @@ Assumptions (parent decisions, revisable by the user):
 
 | ID | Specs | Route | Status | Commit |
 | --- | --- | --- | --- | --- |
-| T1 | S1 | delegated (writer trigger a: parallel units, worktree `gaps24/i1`) | pending | |
-| T2 | S2 | delegated (parallel, worktree `gaps24/i2`) | pending | |
-| T5 | S5 | delegated (parallel, worktree `gaps24/i5`) | pending | |
-| T6 | S6 | delegated (parallel, worktree `gaps24/i6`) | pending | |
-| T8 | S8 | delegated (parallel, worktree `gaps24/i8`) | pending | |
-| T3 | S3 | wave 2 (touches every command; after wave 1 merges) | pending | |
-| T4 | S4 | wave 2 (overlaps create with T1) | pending | |
-| T7 | S7 | wave 2 (overlaps overrides with T2) | pending | |
-| T9 | S0 | parent: merge waves, catalog cases, full suite on Linux | pending | |
+| T1 | S1 | delegated (writer trigger a: parallel, worktree) | done | 23997a3, a6eaa81 (merge 1b in feat/gaps-2-4) |
+| T2 | S2 | delegated (parallel, worktree) | done | d917810, bd2bf72 |
+| T5 | S5 | delegated (parallel, worktree) | done | 30e317d |
+| T6 | S6 | delegated (parallel, worktree) | done | e4bf7d0 |
+| T8 | S8 | delegated (parallel, worktree) | done | b9f1f3a |
+| T3 | S3 | delegated (wave 2, worktree) | done | f657c14, 83674f1, f273e86 |
+| T4 | S4 | delegated (wave 2, worktree) | done | d882477 |
+| T7 | S7 | delegated (wave 2, worktree) | done | ea447cc, d750263 |
+| T9 | S0 | inline (parent): merges, conflict resolution, catalog, summary, set_config description | done | merge commits + follow-ups on feat/gaps-2-4 |
 
 ## Log
 
 - L1 (2026-11-30): user request, verbatim in `odd/tasks/gaps-2-4.request.md`.
 - L2: wave 1 = T1, T2, T5, T6, T8 in parallel worktrees under `~/Proyectos/flutree-worktrees/`, parent merges into `feat/gaps-2-4`; wave 2 = T3, T4, T7 (shared surfaces with wave 1).
+- L3: wave 1 merged; doc-only conflicts (MIGRATION, acceptance, status help, workspace_status description) resolved by keeping both sides. `go test ./...` exit 0.
+- L4: wave 2 merged. Follow-ups: `--yes` added to three new add-repo calls (plan-only exit 4 from T3), `set_config` MCP description updated for `{ticket}`/`{desc}`/`branch_pattern`, Deprecated subsection placed after new entries, acceptance summary recounted (covered 137, partial 32, untested 32, needs decision 4, total 205; it was already stale), new cases added to `acceptance-catalog.catalog.md`.
+- L5: verification on merged HEAD (Linux): `go build`, `go vet`, `gofmt -l` clean; `go test ./...` exit 0; `LC_ALL=C go test -count=1 ./...` exit 0; `./scripts/e2e.sh` exit 0. Manual repro of evidence I1 (local `feature/ABC-1/x`, remote `Feature/ABC-1/x`, same commit): resolves with `resolution: same_commit`, upstream `origin/Feature/ABC-1/x`; checked out elsewhere names the worktree. `unlink-remote --non-interactive` exits 4 (plan only); `create --dry-run` exits 0.
+- L6: open points for the user: (a) T3 makes `add-repo --non-interactive` and `link-remote --non-interactive` without `--yes` plan-only (exit 4) as S3 requires; previously they applied; `create`/`complete` non-interactive without `--yes` move from exit 2 to 4. (b) pwsh parity and case-insensitive-volume tests only ran on Linux here (pwsh skipped); macOS/Windows CI must confirm. (c) `mcp doctor` cannot see a long-running older server (its handshake starts a fresh process); the per-call `server_outdated` check covers that case. (d) T5/T6/T8 writers report tests written alongside code, no observed RED. (e) CHANGELOG.md untouched (release-please generates it); deprecations live in MIGRATION (none). Engram mirror pending: no memory tools in this session.
