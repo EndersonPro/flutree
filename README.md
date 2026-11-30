@@ -462,6 +462,13 @@ One ticket that touches the app (`app`) and two package repositories (`core`, an
    flutree unlink-remote abc-1 --pin core=v1.4.0 --pin ui=v2.0.0
    ```
 
+   **When the root reaches the packages through a hub**, `link-remote`, `push --dry-run` and `status` print the whole release order (even when the hub is not a workspace member), each step with its command or "manual": merge the package PRs; tag them if your team does so; update the hub on a ticket branch to the merged or tagged refs, then merge and tag it; pin the hub tag in the root and remove the overrides it covers; merge the root. `--json` has it in `release_plan[]`. Step 4 is `unlink-remote --pin-dependency`: it edits only the `ref:` of the hub dependency, shows the diff, checks the tag on the hub's origin, never creates it, and `--drop-covered` removes only the overrides the pinned hub provably covers (anything it cannot prove is reported `unverified` and kept):
+
+   ```bash
+   flutree unlink-remote abc-1 --pin-dependency hub_pkg=v2.1.0 --drop-covered
+   flutree unlink-remote abc-1   # removes what is left of the block
+   ```
+
 8. **Merge the root.** A pre-push hook or the CI of the pull request can run `flutree check-unlinked` to make sure no temporary block reaches a protected branch.
 
 9. **Close the workspace** and delete the branches that are merged.
@@ -972,12 +979,14 @@ With `--json` it prints `flutree.link_remote/v1`: `{schema, workspace, applied, 
 Removes exactly the managed blocks `link-remote` wrote, gives back the manual entries a take-over kept, and regenerates `pubspec_overrides.yaml`. If nothing else changed, every `pubspec.yaml` ends up byte-identical to its content before `link-remote`. On a workspace that is not linked it does nothing.
 
 ```
-flutree unlink-remote <workspace> [--pin <package>=<ref>]... [--offline] [--force] [--json]
+flutree unlink-remote <workspace> [--pin <package>=<ref>]... [--pin-dependency <package>=<ref>]... [--drop-covered] [--offline] [--force] [--json]
 ```
 
 | Flag | Type | Default | Description |
 |------|------|---------|-------------|
 | `--pin` | string (repeatable) | none | Replace that package's managed override with a pinned git override **outside** the block (same `url` and `path`, `ref` set to the tag or ref you give): the "merge the package, tag it, pin it" step. The ref is first looked up on that package's origin (`git ls-remote` over tags and branches): a tag or a branch of origin is accepted, a full 40-character commit sha cannot be looked up and is accepted with a warning, anything else fails and writes nothing; an origin that cannot be asked is `could not check ref ... on origin: <reason>` |
+| `--pin-dependency` | string (repeatable) | none | Hub release step, root only: edit only the `ref:` line of a regular git dependency of the root `pubspec.yaml` (diff shown first, ref checked on that dependency's origin, no tag ever created, the managed block stays). Reports `pinned_dependencies[]` and which overrides it now covers in `covered[{package, status: covered\|unverified\|not_covered, reason}]`. Not combinable with `--pin` |
+| `--drop-covered` | bool | false | With `--pin-dependency`: remove exactly the covered overrides from the managed block (`dropped[]`), keep the rest. Without it (and without a terminal) they are only reported |
 | `--offline` | bool | false | Skip that ref check (warning; `remote_checked` is `false` in `--json`) |
 | `--force` | bool | false | Remove a managed block even if it was edited by hand. Without it, an edited block makes `unlink-remote` list the changed lines per file, fail with a `precondition` error (exit `1`) and change nothing |
 
@@ -986,6 +995,7 @@ flutree unlink-remote feature-login
 flutree unlink-remote feature-login --pin core=v1.4.0
 flutree unlink-remote feature-login --pin core=v1.4.0 --offline
 flutree unlink-remote feature-login --force
+flutree unlink-remote feature-login --pin-dependency hub_pkg=v2.1.0 --drop-covered
 ```
 
 With `--json` it prints `flutree.unlink_remote/v1`: `{schema, workspace, unlinked, files[{repo, pubspec, status, pinned?, restored?}], overrides[], warnings?, pins?[{package, ref, kind, checked}], remote_checked}`; `remote_checked` is `true` only when origin was asked about at least one pin (`false` without `--pin`, with `--offline`, or when every pin is a sha). Pinning a package that has no managed override is an input error (exit `2`) and changes nothing.

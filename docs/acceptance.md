@@ -48,7 +48,7 @@ test that covers a catalog ID.
 
 These cases cannot be automated until the expected behavior is chosen.
 
-- Every remaining `[NEW]` case: INS-11, UNL-08, VER-05, CMP-07, ROB-10. The other `[NEW]` cases (JON-01..06, ADD-02, RMV-01/02, SYN-01..04, STA-06, PSH-01..04) were decided and are `covered` in the table below with their `TestACC_*` tests.
+- Every remaining `[NEW]` case: INS-11, VER-05, CMP-07, ROB-10. The other `[NEW]` cases (JON-01..06, ADD-02, RMV-01/02, SYN-01..04, STA-06, PSH-01..04) were decided and are `covered` in the table below with their `TestACC_*` tests.
 
 ## Status by ID
 
@@ -181,6 +181,7 @@ These cases cannot be automated until the expected behavior is chosen.
 | STA-06 | [NEW] | covered | `TestACC_STA06_StatusReportsUnpushedCommitsAndBranchesMissingOnOrigin` in `integration/acceptance_push_test.go`<br>`TestACC_STA06_StatusStaysFetchFreeAndRemoteAsksOrigin` in `integration/acceptance_push_test.go`<br>`TestACC_STA06_RemoteWithAnUnreachableOriginIsATypedError` in `integration/acceptance_push_test.go`<br>`TestACC_STA06_ReadyToPushAgreesWithPushOnAZeroCommitWorkspace` and `TestACC_STA06_StatusWithoutRemoteRunsNoFetchOrLsRemote` in `integration/acceptance_regressions_test.go` | Decision (D7): `ready_to_push` in `status --json` and `workspace_status` from local refs (`on_origin: unknown` only when the repository has no origin ref at all; `missing_on_origin` lists only new branches with commits of their own, as `push` does), status stays fetch-free; opt-in `--remote` / `remote=true` uses ls-remote with typed errors. |
 | STA-07 | untagged | untested |  |  |
 | STA-08 | untagged | untested |  |  |
+| STA-12 | untagged | covered | `TestACC_STA12_StatusShowsTheReleaseOrderWhenTheRootReachesPackagesThroughAHub` in `integration/acceptance_hub_release_test.go` | `status` (and MCP `workspace_status`) carry `release_plan` only with a hub. |
 
 ### 9 Sync base into workspace [NEW]
 
@@ -220,10 +221,11 @@ These cases cannot be automated until the expected behavior is chosen.
 | LNK-23 | [2.3.0] | covered | `TestLinkRemoteReportsRepositoriesThatTrackPubspecLock` in `integration/link_remote_e2e_test.go` |  |
 | LNK-24 | [2.3.0] | covered | `TestACC_LNK24_DryRunJSONWritesNothingAndReportsThePlan` in `integration/acceptance_lifecycle_test.go` |  |
 | LNK-25 | [H1] | covered | `TestLinkRemoteEmptyPlanWithPackagesIsAnError` in `integration/link_remote_hub_e2e_test.go` |  |
-| LNK-26 | [2.3.0] | covered | `TestLinkRemoteViaHubLinksTheHubInsteadOfEveryPackageBehindIt` in `integration/link_remote_e2e_test.go` |  |
+| LNK-26 | [2.3.0] | covered | `TestLinkRemoteViaHubLinksTheHubInsteadOfEveryPackageBehindIt` in `integration/link_remote_e2e_test.go`<br>`TestACC_PSH05_HubAsMemberIsPushedAfterThePackagesAndBeforeTheRoot` in `integration/acceptance_hub_release_test.go` | A hub that is a member (`<repo>:<subpath>`) gets its own block linking the packages; push order packages, hub, root. |
 | LNK-27 | [H5] | covered | `TestLinkRemoteNestedPackageGetsItsOwnManagedBlock` in `integration/link_remote_e2e_test.go` |  |
 | LNK-28 | untagged | untested |  |  |
 | LNK-29 | [2.3.0] | covered | `TestLinkRemoteNeedsConfirmationAndShowsThePlan` in `internal/infra/mcp/tools_link_test.go`<br>`TestLinkRemoteMCPToolsEndToEnd` in `integration/link_remote_e2e_test.go` |  |
+| LNK-30 | untagged | covered | `TestACC_LNK30_LinkRemotePrintsTheReleaseOrderWithTheHubStepWhenTheHubIsNotAMember` in `integration/acceptance_hub_release_test.go`<br>`TestACC_LNK30_WithoutAHubTheDeliveryIsUnchanged` in `integration/acceptance_hub_release_test.go` | The delivery section prints the five-step release order when the hub is not a member; without a hub the output is unchanged. |
 
 ### 11 unlink-remote and pin
 
@@ -236,7 +238,10 @@ These cases cannot be automated until the expected behavior is chosen.
 | UNL-05 | untagged | untested |  |  |
 | UNL-06 | untagged | untested |  |  |
 | UNL-07 | untagged | untested |  |  |
-| UNL-08 | [NEW] | needs decision |  | [NEW] |
+| UNL-08 | [NEW] | covered | `TestACC_UNL11_DropCoveredRemovesOnlyTheCoveredEntries` in `integration/acceptance_hub_release_test.go`<br>`TestACC_UNL09_PinDependencyRoundTripKeepsEveryByteOutsideTheEditedLine` in `integration/acceptance_hub_release_test.go` | Decision: `unlink-remote --pin-dependency <package>=<ref>` edits only the `ref:` of a git dependency of the root and keeps the block; coverage is proven from the pinned hub's pubspec at that ref (declares the package at a ref containing the ticket branch), else `unverified`; `--drop-covered` removes only the covered entries. |
+| UNL-09 | untagged | covered | `TestACC_UNL09_PinDependencyRoundTripKeepsEveryByteOutsideTheEditedLine` in `integration/acceptance_hub_release_test.go`<br>`TestACC_UNL09_UnlinkWithoutPinDependencyKeepsItsJSON` in `integration/acceptance_hub_release_test.go` | `--pin-dependency` round trip: byte-identical YAML outside the edited line; plain unlink keeps its JSON. |
+| UNL-10 | untagged | covered | `TestACC_UNL10_PinDependencyRefusesATagThatIsMissingOnOrigin` in `integration/acceptance_hub_release_test.go`<br>`TestACC_UNL10_PinDependencyOriginThatCannotBeAskedIsATypedError` in `integration/acceptance_hub_release_test.go` | A missing tag on origin is refused (exit 2, nothing written, tag never created); an unreachable origin is the typed error; `--offline` skips with a warning. |
+| UNL-11 | untagged | covered | `TestACC_UNL11_DropCoveredRemovesOnlyTheCoveredEntries` in `integration/acceptance_hub_release_test.go`<br>`TestACC_UNL11_McpPinDependencyAndDropCovered` in `integration/acceptance_hub_release_test.go` | `--drop-covered` removes only the covered entries; offline everything is `unverified` and nothing is dropped. |
 
 ### 12 check-unlinked
 
@@ -266,6 +271,7 @@ These cases cannot be automated until the expected behavior is chosen.
 | PSH-02 | [NEW] | covered | `TestACC_PSH02_ConfirmedPushGoesLeafFirstAndStopsAtTheFirstFailure` in `integration/acceptance_push_test.go`<br>`TestACC_PSH02_AFailureStopsTheRunAndReportsPushedFailedNotAttempted` in `integration/acceptance_push_test.go`<br>`TestACC_PSH_OfflinePlansFromLocalRefsAndANonOriginFailureIsTyped` in `integration/acceptance_push_test.go` | Order from `WorkspacePushOrder`; stops at the first failure and reports `pushed`, `failed`, `not_attempted` (exit 1); typed errors rejected/network/credentials/git. |
 | PSH-03 | [NEW] | covered | `TestACC_PSH03_NeverForcePushes` in `integration/acceptance_push_test.go`<br>`TestPushBranchPushesWithUpstreamAndNeverForces` in `internal/infra/git/push_test.go`<br>`TestACC_PSH_RefusesTheBaseBranchAndADetachedHead` in `integration/acceptance_push_test.go`<br>`TestACC_PSH_RefusesABaseBranchInferredFromARecordWithoutBaseBranch` in `integration/acceptance_regressions_test.go` | No force flag and no `+` refspec exist; a non-fast-forward rejection hints `flutree sync`; the base branch and a detached HEAD are refused. |
 | PSH-04 | [NEW] | covered | `TestACC_PSH04_RepositoriesWithNothingToPushAreSkipped` in `integration/acceptance_push_test.go` | Skipped repositories carry a reason. |
+| PSH-05 | untagged | covered | `TestACC_PSH05_PushDryRunShowsTheReleaseOrderWhenTheRootReachesPackagesThroughAHub` in `integration/acceptance_hub_release_test.go`<br>`TestACC_PSH05_HubAsMemberIsPushedAfterThePackagesAndBeforeTheRoot` in `integration/acceptance_hub_release_test.go` | Push dry run prints the release order with a hub, none without. |
 
 ### 15 complete
 
@@ -334,7 +340,7 @@ These cases cannot be automated until the expected behavior is chosen.
 | --- | --- | --- | --- | --- |
 | E2E-01 | untagged | partial | `TestE2EWorkspaceLifecycleCreateListAddRepoComplete` in `integration/workflow_e2e_test.go` | create, list, add-repo and complete; commit, delete-merged-branches and prune not chained. |
 | E2E-02 | untagged | untested |  | No journey test yet; pieces are covered by the per-command rows. |
-| E2E-03 | untagged | untested |  | Depends on UNL-08 ([NEW]). |
+| E2E-03 | untagged | covered | `TestACC_E2E03_HubJourneyPinsTheHubTagAndLeavesTheRootUnlinked` in `integration/acceptance_hub_release_test.go` | F-HUB (hub not a member): link, merge and tag, release the hub, pin it dropping what it covers, unlink the rest, check-unlinked passes. |
 | E2E-04 | untagged | untested |  | JON-01 is covered; the second-machine finish is not automated yet. |
 | E2E-05 | untagged | untested |  | No journey test yet; pieces are covered by the per-command rows. |
 | E2E-06 | untagged | covered | `TestACC_E2E06_AddOnePackageAndRemoveAnotherWhileLinked` in `integration/acceptance_remove_test.go` | add-repo (ADD-02) then remove-repo (RMV-01) on a linked workspace: the managed blocks, `pubspec_overrides.yaml`, registry and worktree folders follow both, then `unlink-remote` leaves no block. |

@@ -343,6 +343,9 @@ type WorkspaceStatus struct {
 	// ReadyToPush summarizes the unpushed commits and the branches missing on
 	// origin, from local refs (see ReadyToPush).
 	ReadyToPush *ReadyToPush `json:"ready_to_push"`
+	// ReleasePlan is the full release order, present only when the root
+	// reaches workspace packages through a hub (a member or not).
+	ReleasePlan []ReleaseStep `json:"release_plan,omitempty"`
 }
 
 type RegistryRecord struct {

@@ -10,6 +10,11 @@ Each item states what changed, who is affected and what to do.
 
 ## Next release (unreleased)
 
+### New: the hub in the release order, and `unlink-remote --pin-dependency`
+
+- When the root reaches workspace packages through a hub (a workspace member, or a git dependency of the root that is not one), `link-remote`, `push --dry-run` and `status` print the full five-step release order, each step with its command or "manual", and `--json` gains `release_plan[{step, description, command, manual}]` (omitted without a hub, so nothing changes for workspaces without one). The MCP tools `link_remote`, `push_workspace` and `workspace_status` return the same field. With the hub as a member (`<repo>:<subpath>`) `push` orders packages, then the hub, then the root.
+- `flutree unlink-remote --pin-dependency <package>=<ref>` (repeatable; MCP `unlink_remote` argument `pin_dependency`; root only, opt-in) edits only the `ref:` line of a regular git dependency of the root `pubspec.yaml`, shows the diff, checks the ref on the origin of that dependency and never creates a tag or touches `version:`. It reports which managed overrides the pinned ref covers (`covered`, `unverified` when it cannot be proven) and `--drop-covered` (MCP `drop_covered`) removes exactly the covered ones. New JSON fields, only with the flag: `pinned_dependencies`, `covered`, `dropped`. **Who is affected:** nobody; existing flags and JSON fields are unchanged.
+
 ### Fixed: sync in linked workspaces and push to an existing branch
 
 - `flutree sync` on a workspace linked by `link-remote` now works when the only uncommitted change of a
