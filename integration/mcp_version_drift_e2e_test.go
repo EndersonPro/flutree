@@ -134,7 +134,17 @@ func (r liveToolResult) allText() string {
 // the running image (works for a running executable on Linux, macOS and Windows).
 func replaceBinary(t *testing.T, path, src string) {
 	t.Helper()
-	if err := os.Rename(path, path+".old"); err != nil {
+	// Each swap moves the current file aside under a new name: on Windows the
+	// first aside copy is the running server's image and cannot be replaced.
+	aside, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".old-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	aside.Close()
+	if err := os.Remove(aside.Name()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(path, aside.Name()); err != nil {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(src)
