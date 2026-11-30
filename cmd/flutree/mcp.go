@@ -6,6 +6,7 @@ import (
 	infraConfig "github.com/EndersonPro/flutree/internal/infra/config"
 	infraGit "github.com/EndersonPro/flutree/internal/infra/git"
 	infraMCP "github.com/EndersonPro/flutree/internal/infra/mcp"
+	"github.com/EndersonPro/flutree/internal/infra/mcpinstall"
 	"github.com/EndersonPro/flutree/internal/infra/prompt"
 	infraPub "github.com/EndersonPro/flutree/internal/infra/pub"
 	"github.com/EndersonPro/flutree/internal/infra/registry"
@@ -67,6 +68,9 @@ func newMCPServeCmd() *cobra.Command {
 				Sync:         newSyncService(),
 				RemoveRepo:   newRemoveRepoService(),
 				Push:         newPushService(),
+			}
+			if stable, serr := mcpinstall.ResolveStablePath(); serr == nil {
+				services.BinaryPath = stable.Path
 			}
 			srv, err := infraMCP.BuildServer(displayVersion(), services)
 			if err != nil {

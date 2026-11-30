@@ -268,6 +268,21 @@ A **team profile** holds the defaults a team shares for one root repository (def
 | `remove_profile` | `name` (required), `confirm`. Always asks the user first. `{schema: "flutree.profile_change/v1", name, removed}`. |
 | `show_config` | `project?` (absolute path of a root repository). Read-only. `{schema: "flutree.config_show/v1", project?, profile?, settings: [{key, value, source}]}` with `source` one of `project` (the user's own section), `profile:<name>`, `global` or `default`; the project section and the matching profile take part only with `project`. |
 
+### Version drift: `server_outdated`
+
+An MCP client keeps its server process alive across `brew upgrade flutree`, so the running server can
+expose old tool schemas for days. On every tool call the server runs `<binary> --version` for the binary
+its client config points to (the stable path, with a 2 second timeout, cached for about 60 seconds). When
+that binary is newer (semantic version; an unparsable or `dev` version never warns, and a failing check
+never fails the call), the result carries `server_outdated: {running, installed, hint}` with
+`hint: "restart the MCP client to load the new tools"`, both in `structuredContent` and in the JSON text,
+plus a text line starting with `WARNING server_outdated`. Tell the user to restart the client; never
+restart or kill it. `flutree mcp doctor` reports `running_version`, `installed_version` and
+`server_outdated` too (its handshake starts a fresh server, so it flags drift only when that fresh server
+and `--version` disagree; the per-call check is what catches a long-running one). Test-only:
+`FLUTREE_MCP_VERSION_CHECK_TTL` (a Go duration such as `0s`) replaces the 60 second cache; it is not a
+supported setting.
+
 ### Existing tools
 
 Names and arguments are unchanged apart from the new optional `confirm` on `complete_worktree` and `pubget`; descriptions now say when to use them.

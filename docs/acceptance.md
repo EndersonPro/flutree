@@ -323,6 +323,7 @@ These cases cannot be automated until the expected behavior is chosen.
 | MCP-03 | untagged | partial | `TestE2EMCPNewToolsReturnStructuredContent` in `integration/mcp_server_e2e_test.go` | No test compares each tool with its CLI --json. |
 | MCP-04 | untagged | partial | `TestE2EMCPToolErrorsAreReportedAsToolResults` in `integration/mcp_e2e_test.go`<br>`TestBugJSONErrorCodeMatchesExitCode` in `integration/bugs_e2e_test.go` | No stack-trace assertion across every tool. |
 | MCP-05 | untagged | partial | `TestCodexFinding1ConfirmIsInToolSchemas` in `integration/codex_findings_e2e_test.go`<br>`TestLinkToolDescriptionsTellAnAgentWhatToAskAndWhatTheyEdit` in `internal/infra/mcp/tools_link_test.go`<br>`TestE2EMCPInstructionsDescribeAskingTheUser` in `integration/mcp_elicitation_e2e_test.go` | Per-option coverage of every CLI command is not checked. |
+| MCP-06 | [NEW] | covered | `TestACC_MCP06_UpgradeUnderARunningServerWarnsOnTheNextToolCall` in `integration/mcp_version_drift_e2e_test.go`<br>`TestACC_MCP06_OlderOrUnreadableBinaryNeverWarns` in `integration/mcp_version_drift_e2e_test.go`<br>`TestMCPDoctorReportsRunningAndInstalledVersions` in `integration/mcp_version_drift_e2e_test.go`<br>`TestVersionDriftWarnsOnlyWhenTheBinaryIsNewer` in `internal/infra/mcp/version_drift_test.go` | Upgrade the binary while a server runs; the next tool call carries `server_outdated`. Cache TTL overridable with test-only `FLUTREE_MCP_VERSION_CHECK_TTL`. |
 
 ### 20 End-to-end journeys
 

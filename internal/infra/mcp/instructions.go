@@ -78,6 +78,7 @@ RULES
 - create_worktree is the older one-shot create (no confirmation step); prefer plan_create + create_workspace.
 - clean_worktree runs flutter/dart clean in the managed worktree the server was started in (no workspace name; rarely needed: use it only when the user asks to clean the build output of the worktree you run in).
 - get_version returns the version of the flutree binary this server runs: use it when the user asks which flutree is installed or to report a problem.
+- server_outdated: when the flutree binary on disk is newer than this running server (an upgrade happened while the client kept the server open), every tool result carries server_outdated {running, installed, hint} and a text line starting with WARNING server_outdated. This server still exposes the OLD tools and arguments: tell the user to restart the MCP client (or reload its MCP servers) to load the new ones. Never try to restart or kill the client yourself. No field means no drift.
 - Errors are tool results with isError=true and a JSON body {category, message, hint, code}. Follow the hint; categories are input, precondition, git, persistence and unexpected.
 `
 
@@ -405,4 +406,8 @@ Failures are tool results with ` + "`isError: true`" + ` and a JSON body
   (it takes no workspace name; rarely needed, use it only when the user asks for it).
 - ` + "`get_version`" + ` returns the version of the flutree binary the server runs: use it when the user asks
   which flutree is installed or when reporting a problem.
+- ` + "`server_outdated`" + ` in a tool result ({running, installed, hint} plus a text line starting with
+  WARNING) means the flutree binary on disk is newer than this running server (checked on every call,
+  cached about 60 seconds). The server still exposes the old tools and arguments: tell the user to
+  restart the MCP client to load the new ones. Never restart or kill the client yourself.
 `
