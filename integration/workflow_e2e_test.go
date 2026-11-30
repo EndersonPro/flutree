@@ -41,7 +41,7 @@ func TestE2EWorkspaceLifecycleCreateListAddRepoComplete(t *testing.T) {
 
 	runE2E(t, ws.rootRepo, testEnv(ws.home),
 		"add-repo", ws.name, "--scope", ws.scope, "--repo", "extra-pkg",
-		"--package-base", "extra-pkg=main", "--non-interactive").requireCode(t, 0)
+		"--package-base", "extra-pkg=main", "--non-interactive", "--yes").requireCode(t, 0)
 	pkgWT := filepath.Join(ws.home, "Documents", "worktrees", ws.name, "packages", "extra-pkg")
 	if !exists(filepath.Join(pkgWT, "pubspec.yaml")) {
 		t.Fatalf("expected attached package worktree at %s", pkgWT)
@@ -126,7 +126,7 @@ func TestE2EJSONOutputIsTheOnlyStdoutContent(t *testing.T) {
 		{"pubget", ws.home, []string{"pubget", ws.name, "--json"}},
 		{"clean", ws.rootWT, []string{"clean", "--json"}},
 		{"create", other, []string{"create", "feature-json-2", "--scope", ws.scope, "--root-repo", "other-app", "--no-package", "--yes", "--non-interactive", "--json"}},
-		{"add-repo", ws.rootRepo, []string{"add-repo", ws.name, "--scope", ws.scope, "--repo", "extra-pkg", "--package-base", "extra-pkg=main", "--non-interactive", "--json"}},
+		{"add-repo", ws.rootRepo, []string{"add-repo", ws.name, "--scope", ws.scope, "--repo", "extra-pkg", "--package-base", "extra-pkg=main", "--non-interactive", "--yes", "--json"}},
 		{"complete", ws.home, []string{"complete", ws.name, "--yes", "--non-interactive", "--force", "--json"}},
 	}
 	for _, tc := range cases {

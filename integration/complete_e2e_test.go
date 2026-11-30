@@ -66,7 +66,7 @@ func TestE2ECompleteAfterAddRepoWithoutForce(t *testing.T) {
 	ws := createWorkspace(t, "feature-added", nil, "")
 	initRepoWithPackageName(t, filepath.Join(ws.scope, "core-pkg"), "core")
 	runE2E(t, ws.rootRepo, testEnv(ws.home), "add-repo", ws.name, "--scope", ws.scope, "--repo", "core-pkg",
-		"--package-base", "core-pkg=main", "--non-interactive").requireCode(t, 0)
+		"--package-base", "core-pkg=main", "--non-interactive", "--yes").requireCode(t, 0)
 	if status := gitStatusPorcelain(t, ws.rootWT); status != "" {
 		t.Fatalf("root worktree must be clean after add-repo, got:\n%s", status)
 	}

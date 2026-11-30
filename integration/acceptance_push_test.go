@@ -160,23 +160,6 @@ func TestACC_STA06_StatusStaysFetchFreeAndRemoteAsksOrigin(t *testing.T) {
 	}
 }
 
-func TestACC_STA06_RemoteWithAnUnreachableOriginIsATypedError(t *testing.T) {
-	s := newLinkScenario(t)
-	s.pushAll(t)
-	runGit(t, s.wt["pkg-a"], "remote", "set-url", "origin", filepath.Join(s.home, "gone.git"))
-
-	// Fetch-free status keeps working: it never talks to origin.
-	accPshStatus(t, s)
-
-	res := s.run(t, "status", s.name, "--json", "--remote")
-	if res.code == 0 || !strings.Contains(res.stderr, "fetch failed") || !strings.Contains(res.stderr, `"category": "git"`) {
-		t.Fatalf("--remote with an unreachable origin must be a typed fetch error, got code %d\n%s", res.code, res.stderr)
-	}
-	if category := toolErrorCategory(t, s.root, s.env, "workspace_status", map[string]any{"name": s.name, "remote": true}); category != "git" {
-		t.Errorf("workspace_status remote=true with an unreachable origin: category %s, want git", category)
-	}
-}
-
 // ------------------------------------------------------------------ PSH
 
 // accPshPlanStep and accPshResult decode the flutree.push/v1 document.

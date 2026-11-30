@@ -23,7 +23,7 @@ func newLinkRemoteService() *app.LinkRemoteService {
 
 func newLinkRemoteCmd() *cobra.Command {
 	var onConflict, onUnpushed, hub, packageOverrides string
-	var viaHub, dryRun, nonInteractive, rootOnlyGraph, offline bool
+	var viaHub, dryRun, nonInteractive, yes, rootOnlyGraph, offline bool
 	cmd := &cobra.Command{
 		Use:   "link-remote <workspace>",
 		Short: "Write temporary git overrides into every pubspec.yaml so CI resolves the ticket branches",
@@ -41,7 +41,7 @@ Everything flutree writes sits between '# flutree:managed-begin <workspace>' and
 
 If a package already has a manual entry outside the block you choose take-over (flutree replaces it while linked and gives it back on unlink), keep (leave the manual entry) or abort, with --on-conflict; in a terminal you are asked, without one the default is to abort with an error.
 
-Before anything is decided or written, each referenced branch is looked up on origin with 'git ls-remote --heads'. If origin cannot be queried (authentication, HTTP 403, DNS, timeout) link-remote stops with "could not check branches on origin: <reason>" and --on-unpushed continue does not hide it; --offline plans without that check (warning in the text, remote_checked: false in --json). A branch that is not pushed yet is a warning and you choose continue or abort (--on-unpushed; abort without a terminal). The report ends with the push order: leaf packages first, packages that depend on them next, the root last; packages that override each other (a cycle) are reported, and all of them must be pushed before any of their CI can pass. It also prints what that means for delivery: every repository with a block, packages included, must run unlink-remote (or --pin to the released tag) before merging into its base, and check-unlinked belongs in the CI of every repository. A workspace with packages where nothing would be linked is an error (non-zero), never a silent empty plan. Repositories that track pubspec.lock are reported: it must be refreshed against the remote refs with pub get in a clean checkout of the pushed branch, without pubspec_overrides.yaml (verify-remote only checks the root and never changes pubspec.lock).
+Before anything is decided or written, each referenced branch is looked up on origin with 'git ls-remote --heads'. If origin cannot be queried (authentication, HTTP 403, DNS, timeout) link-remote stops with "could not check branches on origin: <reason>" and --on-unpushed continue does not hide it; --offline plans without that check (warning in the text, remote_checked: false in --json). A branch that is not pushed yet is a warning and you choose continue or abort (--on-unpushed; abort without a terminal). The report ends with the push order: leaf packages first, packages that depend on them next, the root last; packages that override each other (a cycle) are reported, and all of them must be pushed before any of their CI can pass. When the root reaches workspace packages through a hub (a workspace member, or a git dependency of the root that is not a member), the delivery section also prints the full release order, each step with the command that does it or "manual": (1) merge the package PRs; (2) tag the packages, if the team does so; (3) update the hub on a ticket branch to the merged or tagged refs, then merge and tag it; (4) pin the hub tag in the root and remove the overrides it covers ('flutree unlink-remote <workspace> --pin-dependency <hub>=<tag> --drop-covered'); (5) merge the root. --json has the same steps in release_plan[{step, description, command, manual}] (absent without a hub); push --dry-run and status print it too. It also prints what that means for delivery: every repository with a block, packages included, must run unlink-remote (or --pin to the released tag) before merging into its base, and check-unlinked belongs in the CI of every repository. A workspace with packages where nothing would be linked is an error (non-zero), never a silent empty plan. Repositories that track pubspec.lock are reported: it must be refreshed against the remote refs with pub get in a clean checkout of the pushed branch, without pubspec_overrides.yaml (verify-remote only checks the root and never changes pubspec.lock).
 
 pubspec_overrides.yaml of the root and of every package is regenerated so a local 'pub get' keeps resolving to the worktrees.
 
@@ -54,6 +54,7 @@ flutree never commits, pushes or creates files inside the repositories except th
   flutree link-remote feature-login --package-overrides all --root-only-graph --offline`,
 		Args: requireName("Missing workspace name.", "Usage: flutree link-remote <workspace> [flags]"),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			stopAfterPlan := planOnlyRequested(nonInteractive, yes, dryRun)
 			result, err := newLinkRemoteService().Run(domain.LinkRemoteInput{
 				Name:           args[0],
 				OnConflict:     onConflict,
@@ -61,7 +62,7 @@ flutree never commits, pushes or creates files inside the repositories except th
 				ViaHub:         viaHub,
 				ViaHubSet:      cmd.Flags().Changed("via-hub"),
 				Hub:            hub,
-				DryRun:         dryRun,
+				DryRun:         dryRun || stopAfterPlan,
 				NonInteractive: nonInteractive || jsonOutput(cmd) || !ui.SupportsInteractiveWizard(),
 
 				RootOnlyGraph:    rootOnlyGraph,
@@ -71,6 +72,12 @@ flutree never commits, pushes or creates files inside the repositories except th
 			})
 			if err != nil {
 				return err
+			}
+			if stopAfterPlan {
+				return planOnly(cmd, "link-remote", result, func(w io.Writer) {
+					ui.RenderLinkRemote(w, result)
+					renderLinkRemoteDelivery(w, result)
+				})
 			}
 			if jsonOutput(cmd) {
 				printJSON(cmd.OutOrStdout(), result)
@@ -87,7 +94,8 @@ flutree never commits, pushes or creates files inside the repositories except th
 	f.BoolVar(&viaHub, "via-hub", false, "Link the hub (aggregator package) instead of every package behind it")
 	f.StringVar(&hub, "hub", "", "Package name of the hub for --via-hub (default: detected from the dependency graph)")
 	f.BoolVar(&dryRun, "dry-run", false, "Report what would be written (and check origin) without changing any file")
-	f.BoolVar(&nonInteractive, "non-interactive", false, "Disable prompts")
+	f.BoolVar(&nonInteractive, "non-interactive", false, "Disable prompts (without --yes it only prints the plan and exits 4; preview with --dry-run)")
+	addNonInteractiveFlags(cmd, &nonInteractive, &yes)
 	f.BoolVar(&rootOnlyGraph, "root-only-graph", false, "The root overrides only the packages its dependency graph reaches, not every workspace package")
 	f.StringVar(&packageOverrides, "package-overrides", "", "Which siblings each package repository overrides: graph (its resolved graph, default), all (every sibling) or none (only the root is linked)")
 	f.BoolVar(&offline, "offline", false, "Plan without asking origin which branches exist (the report warns and says remote_checked: false)")
@@ -120,6 +128,24 @@ func renderLinkRemoteDelivery(w io.Writer, result domain.LinkRemoteResult) {
 		fmt.Fprintln(w, "Delivery:")
 		for _, note := range result.Delivery {
 			fmt.Fprintf(w, "  - %s\n", note)
+		}
+	}
+	renderReleasePlan(w, result.ReleasePlan)
+}
+
+// renderReleasePlan prints the release order a hub adds (link-remote, push and
+// status share it): each step with the command that does it, or "(manual)".
+// Nothing is printed without a plan.
+func renderReleasePlan(w io.Writer, steps []domain.ReleaseStep) {
+	if len(steps) == 0 {
+		return
+	}
+	fmt.Fprintln(w, "Release order (the root reaches workspace packages through a hub):")
+	for _, step := range steps {
+		if step.Command != nil {
+			fmt.Fprintf(w, "  %d. %s\n     command: %s\n", step.Step, step.Description, *step.Command)
+		} else {
+			fmt.Fprintf(w, "  %d. %s (manual)\n", step.Step, step.Description)
 		}
 	}
 }

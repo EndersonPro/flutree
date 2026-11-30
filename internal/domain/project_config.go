@@ -1,10 +1,8 @@
 package domain
 
 import (
-	"errors"
 	"fmt"
 	"path/filepath"
-	"regexp"
 	"strings"
 )
 
@@ -68,6 +66,14 @@ func (p *ProjectConfig) EffBranchTemplate() (string, ConfigSource) {
 		return "", ConfigSourceDefault
 	}
 	return p.layered(p.BranchTemplate, p.profileOr(func(a *AppliedProfile) string { return a.BranchTemplate }))
+}
+
+// EffBranchPattern is the branch_pattern decided by the section or the profile.
+func (p *ProjectConfig) EffBranchPattern() (string, ConfigSource) {
+	if p == nil {
+		return "", ConfigSourceDefault
+	}
+	return p.layered(p.BranchPattern, p.profileOr(func(a *AppliedProfile) string { return a.BranchPattern }))
 }
 
 // EffSDKManager is the sdk.manager decided by the section or the profile.
@@ -145,27 +151,6 @@ func CanonicalProjectRoot(path string) string {
 	return p
 }
 
-var branchPlaceholder = regexp.MustCompile(`\{[^{}]*\}`)
-
-// ValidateBranchTemplate requires the {name} placeholder (otherwise every
-// workspace would get the same branch) and rejects any other placeholder.
-func ValidateBranchTemplate(tmpl string) error {
-	if strings.TrimSpace(tmpl) == "" {
-		return errors.New("The template cannot be empty.")
-	}
-	hasName := false
-	for _, ph := range branchPlaceholder.FindAllString(tmpl, -1) {
-		if ph != "{name}" {
-			return fmt.Errorf("Unknown placeholder %s. Supported: {name}.", ph)
-		}
-		hasName = true
-	}
-	if !hasName {
-		return errors.New("The template must contain {name}, for example feature/{name}.")
-	}
-	return nil
-}
-
 // Validate checks the values of a section read from the config file (which may
 // have been edited by hand). The error names the project and the key.
 func (p UserProjectConfig) Validate(root string) error {
@@ -187,6 +172,11 @@ func (p UserProjectConfig) Validate(root string) error {
 			return invalid("branch_template", err.Error())
 		}
 	}
+	if p.BranchPattern != "" {
+		if err := ValidateBranchPattern(p.BranchPattern); err != nil {
+			return invalid("branch_pattern", err.Error())
+		}
+	}
 	for selector, branch := range p.PackageBase {
 		if strings.TrimSpace(selector) == "" || strings.TrimSpace(branch) == "" {
 			return invalid("package_base", "Expected non-empty <selector>: <branch> pairs.")
@@ -198,7 +188,7 @@ func (p UserProjectConfig) Validate(root string) error {
 // IsEmpty reports whether the section decides nothing.
 func (p UserProjectConfig) IsEmpty() bool {
 	return len(p.Packages) == 0 && p.BaseBranch == "" && len(p.PackageBase) == 0 &&
-		p.SDKManager == "" && p.UpdateLocalBase == "" && p.BranchTemplate == "" && len(p.CopyRootFiles) == 0
+		p.SDKManager == "" && p.UpdateLocalBase == "" && p.BranchTemplate == "" && p.BranchPattern == "" && len(p.CopyRootFiles) == 0
 }
 
 // ConfigSource says which layer decided a configuration value.

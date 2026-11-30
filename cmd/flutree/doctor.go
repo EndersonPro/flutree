@@ -30,7 +30,7 @@ func newDoctorService() *app.DoctorService {
 }
 
 func newDoctorCmd() *cobra.Command {
-	var fix, yes, pruneWorktrees bool
+	var fix, yes, nonInteractive, pruneWorktrees bool
 	var base string
 	cmd := &cobra.Command{
 		Use:   "doctor",
@@ -66,13 +66,22 @@ func newDoctorCmd() *cobra.Command {
 				if asJSON {
 					planOut = cmd.ErrOrStderr()
 				}
+				stopAfterPlan := planOnlyRequested(nonInteractive, yes, false)
+				if stopAfterPlan && asJSON {
+					// stdout is the report, stderr is only the plan_only envelope.
+					printJSON(out, report)
+					return domain.NewPlanOnlyError("doctor --fix", map[string]any{"fixes": report.Fixes})
+				}
 				fmt.Fprintln(planOut, "Safe fixes:")
 				for _, f := range report.Fixes {
 					fmt.Fprintf(planOut, "  - %s\n", f.Description)
 					printIndented(planOut, f.Diff, "      ")
 				}
-				nonInteractive := asJSON || !ui.SupportsInteractiveWizard()
-				confirmed, err := prompt.New().Confirm("Apply these fixes?", nonInteractive, yes)
+				if stopAfterPlan {
+					return domain.NewPlanOnlyError("doctor --fix", map[string]any{"fixes": report.Fixes})
+				}
+				noPrompt := nonInteractive || asJSON || !ui.SupportsInteractiveWizard()
+				confirmed, err := prompt.New().Confirm("Apply these fixes?", noPrompt, yes)
 				if err != nil {
 					return err
 				}
@@ -98,7 +107,7 @@ func newDoctorCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().BoolVar(&fix, "fix", false, "Apply the safe fixes (remove registry entries whose folder is gone and their git worktree metadata) after confirmation")
-	cmd.Flags().BoolVar(&yes, "yes", false, "Confirm --fix without prompting (required when there is no terminal)")
+	addNonInteractiveFlags(cmd, &nonInteractive, &yes)
 	cmd.Flags().BoolVar(&pruneWorktrees, "prune-worktrees", false, "With --fix, also run git worktree prune in every known source repository that lists worktrees whose folder is gone")
 	cmd.Flags().StringVar(&base, "base", "", "Force this base branch for the merged-branches check (default: the recorded base, else an inferred one)")
 	return cmd

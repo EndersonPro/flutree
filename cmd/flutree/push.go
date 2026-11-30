@@ -18,7 +18,7 @@ func newPushService() *app.PushService {
 }
 
 func newPushCmd() *cobra.Command {
-	var dryRun, yes, offline bool
+	var dryRun, yes, nonInteractive, offline bool
 	cmd := &cobra.Command{
 		Use:   "push <workspace>",
 		Short: "Push the branches of a workspace in dependency order (never forced)",
@@ -29,6 +29,8 @@ Without --yes (or with --dry-run) it only prints the ordered plan: for each repo
 With --yes it pushes in that order with 'git push [-u] origin <branch>' and nothing else: there is no force option, no '+' refspec and no other git command. It stops at the first failure and reports pushed[], failed and not_attempted[] (--json: schema "flutree.push/v1"; exit 1 on a failure). A non-fast-forward rejection stops with a hint to run 'flutree sync'; origin is never overwritten.
 
 The order is the dependency order link-remote reports (leaf packages first, the root last). When the dependency graph cannot be detected the packages go before the root and a warning says so. Repositories with nothing to push are skipped. The base branch (recorded, or inferred like prune does when none is recorded) and a detached HEAD are refused (precondition error, exit 1). Uncommitted changes and uncommitted link-remote managed blocks are warned about: push sends commits only.
+
+When the root reaches workspace packages through a hub (a member or not), the plan also prints the full release order (merge the package PRs, tag them, update and tag the hub, pin the hub tag in the root with 'flutree unlink-remote <workspace> --pin-dependency <hub>=<tag> --drop-covered', merge the root), each step with its command or "manual"; --json has it in release_plan (absent without a hub). With the hub as a workspace member (<repo>:<subpath>) the push order is packages, then the hub, then the root.
 
 The plan asks origin with 'git ls-remote' which branches exist (an origin that cannot be queried is a typed error "could not check branches on origin"); --offline plans from the local refs without asking.`,
 		Example: `  flutree push feature-login --dry-run
@@ -46,13 +48,18 @@ The plan asks origin with 'git ls-remote' which branches exist (an origin that c
 				printJSON(cmd.OutOrStdout(), result)
 			} else {
 				ui.RenderPush(cmd.OutOrStdout(), result)
+				renderReleasePlan(cmd.OutOrStdout(), result.ReleasePlan)
+			}
+			if planOnlyRequested(nonInteractive, yes, dryRun) {
+				// The plan was printed above; --non-interactive without --yes pushes nothing.
+				return domain.NewPlanOnlyError("push", result)
 			}
 			return app.PushError(result)
 		},
 	}
 	f := cmd.Flags()
 	f.BoolVar(&dryRun, "dry-run", false, "Only print the ordered plan; never push (the default without --yes)")
-	f.BoolVar(&yes, "yes", false, "Push in order without prompting (stops at the first failure)")
+	addNonInteractiveFlags(cmd, &nonInteractive, &yes)
 	f.BoolVar(&offline, "offline", false, "Plan from local refs without asking origin which branches exist")
 	return cmd
 }

@@ -570,8 +570,26 @@ func ReadyToPushSummary(r domain.ReadyToPush) string {
 	if len(r.MissingOnOrigin) > 0 {
 		parts = append(parts, "branch not on origin: "+strings.Join(r.MissingOnOrigin, ", "))
 	}
-	if len(parts) == 0 {
-		return "nothing to push"
+	if unchecked := r.NotChecked(); len(unchecked) > 0 {
+		items := make([]string, 0, len(unchecked))
+		for _, repo := range unchecked {
+			items = append(items, repo.Repo+" ("+repo.RemoteError.Kind+": "+repo.RemoteError.Message+")")
+		}
+		parts = append(parts, "origin not checked: "+strings.Join(items, ", "))
+	}
+	nothing := len(parts) == 0
+	if nothing {
+		parts = append(parts, "nothing to push")
+	}
+	if r.UsesLocalRefs() {
+		when := "an unknown time"
+		if r.LocalRefsFetchedAt != "" {
+			when = r.LocalRefsFetchedAt
+		}
+		parts = append(parts, "based on local refs from "+when+", may be stale")
+	}
+	if nothing {
+		return strings.Join(parts, "; ")
 	}
 	return strings.Join(parts, "; ") + "; 'flutree push <workspace> --dry-run' shows the plan"
 }

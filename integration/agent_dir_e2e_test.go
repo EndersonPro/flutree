@@ -112,7 +112,7 @@ func TestAddRepoReportsAgentDir(t *testing.T) {
 	initRepoWithPackageName(t, filepath.Join(ws.scope, "extra-pkg"), "extra_pkg")
 	container := filepath.Join(ws.home, "Documents", "worktrees", "feature-addagent")
 
-	add := runE2E(t, ws.rootRepo, testEnv(ws.home), "add-repo", ws.name, "--scope", ws.scope, "--repo", "extra-pkg", "--package-base", "extra-pkg=main", "--non-interactive", "--json")
+	add := runE2E(t, ws.rootRepo, testEnv(ws.home), "add-repo", ws.name, "--scope", ws.scope, "--repo", "extra-pkg", "--package-base", "extra-pkg=main", "--non-interactive", "--yes", "--json")
 	add.requireCode(t, 0)
 	doc := decodeObject(t, add.stdout)
 	if doc["container_path"] != container || doc["agent_dir"] != container {

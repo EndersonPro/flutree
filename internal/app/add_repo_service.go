@@ -246,6 +246,9 @@ func (s *AddRepoService) Run(input domain.AddRepoInput) (domain.AddRepoResult, e
 				nil,
 			)
 		}
+		if err := domain.CheckBranchPattern(settings.BranchPattern, settings.BranchPatternSource, normalizeBranchName(branch)); err != nil {
+			return domain.AddRepoResult{}, err
+		}
 		newPlans = append(newPlans, domain.PlannedWorktree{
 			Repo:       repo,
 			Role:       "package",

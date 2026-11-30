@@ -2,15 +2,19 @@ package domain
 
 import "encoding/json"
 
-// OnOrigin is the tri-state "is this branch on origin": a JSON true or false
+// OnOrigin is the "is this branch on origin" answer: a JSON true or false
 // when it is known, the string "unknown" when it cannot be told from the refs
-// that were looked at (no origin remote, or no remote-tracking ref at all).
+// that were looked at (no origin remote, or no remote-tracking ref at all), and
+// null when origin was asked and could not be queried (not checked).
 type OnOrigin int
 
 const (
 	OnOriginUnknown OnOrigin = iota
 	OnOriginYes
 	OnOriginNo
+	// OnOriginNotChecked is JSON null: origin could not be queried, so
+	// nothing is known about the branch there (see ReadyToPushRepo.RemoteError).
+	OnOriginNotChecked
 )
 
 func (o OnOrigin) MarshalJSON() ([]byte, error) {
@@ -19,6 +23,8 @@ func (o OnOrigin) MarshalJSON() ([]byte, error) {
 		return []byte("true"), nil
 	case OnOriginNo:
 		return []byte("false"), nil
+	case OnOriginNotChecked:
+		return []byte("null"), nil
 	default:
 		return []byte(`"unknown"`), nil
 	}
@@ -30,6 +36,8 @@ func (o *OnOrigin) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	switch b := v.(type) {
+	case nil:
+		*o = OnOriginNotChecked
 	case bool:
 		if b {
 			*o = OnOriginYes
@@ -40,6 +48,37 @@ func (o *OnOrigin) UnmarshalJSON(data []byte) error {
 		*o = OnOriginUnknown
 	}
 	return nil
+}
+
+// Sources of the on_origin answer of status (remote_source).
+const (
+	// RemoteSourceOrigin: origin itself answered (git ls-remote).
+	RemoteSourceOrigin = "origin"
+	// RemoteSourceLocalRefs: the answer comes from the local remote-tracking
+	// refs, which may be stale (status never fetches).
+	RemoteSourceLocalRefs = "local_refs"
+	// RemoteSourceMixed (workspace level): origin answered for some
+	// repositories and could not be queried for others.
+	RemoteSourceMixed = "mixed"
+)
+
+// Kinds of RemoteError: the verify-remote kinds (network, credentials) plus
+// these.
+const (
+	// RemoteErrorNoOrigin: the repository has no origin remote to ask.
+	RemoteErrorNoOrigin = "no_origin"
+	// RemoteErrorUnreachable: origin failed in a way git did not classify.
+	RemoteErrorUnreachable = "unreachable"
+)
+
+// RemoteError says why origin could not be queried for a repository.
+type RemoteError struct {
+	// Kind is network, credentials, no_origin or unreachable.
+	Kind string `json:"kind"`
+	// Message is the short reason, e.g. "origin refused access".
+	Message string `json:"message"`
+	// Hint is what git said (URL credentials redacted), when it said anything.
+	Hint string `json:"hint,omitempty"`
 }
 
 // ReadyToPushRepo is one repository of a workspace in the ready-to-push
@@ -57,6 +96,19 @@ type ReadyToPushRepo struct {
 	// NewBranch is true when Branch is not on origin yet, so the first push
 	// creates it (and sets the upstream).
 	NewBranch bool `json:"new_branch"`
+	// RemoteChecked is true when origin itself answered on_origin (status
+	// --remote). False in the default local-refs mode and when origin could
+	// not be queried (RemoteError is then set and on_origin is null).
+	RemoteChecked bool `json:"remote_checked"`
+	// RemoteSource is origin or local_refs: where on_origin and the counts
+	// come from.
+	RemoteSource string `json:"remote_source"`
+	// LocalRefsFetchedAt is when the local remote-tracking refs were last
+	// updated (mtime of FETCH_HEAD, RFC 3339 UTC); absent when unknown or when
+	// origin answered.
+	LocalRefsFetchedAt string `json:"local_refs_fetched_at,omitempty"`
+	// RemoteError is set when origin was asked and could not be queried.
+	RemoteError *RemoteError `json:"remote_error,omitempty"`
 }
 
 // ReadyToPush summarizes what a workspace still has to push. It is computed
@@ -66,7 +118,34 @@ type ReadyToPush struct {
 	Repos           []ReadyToPushRepo `json:"repos"`
 	TotalUnpushed   int               `json:"total_unpushed"`
 	MissingOnOrigin []string          `json:"missing_on_origin"`
-	RemoteChecked   bool              `json:"remote_checked"`
+	// RemoteChecked is true when origin answered for every repository.
+	RemoteChecked bool `json:"remote_checked"`
+	// RemoteSource is origin, local_refs or mixed.
+	RemoteSource string `json:"remote_source"`
+	// LocalRefsFetchedAt is the oldest fetch time of the local refs used,
+	// absent when any of them is unknown or no local refs were used.
+	LocalRefsFetchedAt string `json:"local_refs_fetched_at,omitempty"`
+}
+
+// NotChecked lists the repositories whose origin could not be queried.
+func (r ReadyToPush) NotChecked() []ReadyToPushRepo {
+	var out []ReadyToPushRepo
+	for _, repo := range r.Repos {
+		if repo.RemoteError != nil {
+			out = append(out, repo)
+		}
+	}
+	return out
+}
+
+// UsesLocalRefs reports whether any repository answered from local refs.
+func (r ReadyToPush) UsesLocalRefs() bool {
+	for _, repo := range r.Repos {
+		if repo.RemoteSource == RemoteSourceLocalRefs {
+			return true
+		}
+	}
+	return false
 }
 
 // PushSchema is the schema of the document `flutree push` prints.
@@ -155,6 +234,9 @@ type PushResult struct {
 	// NotAttempted are the repositories after the failure, never pushed.
 	NotAttempted []PushOutcome `json:"not_attempted"`
 	Warnings     []string      `json:"warnings"`
+	// ReleasePlan is the full release order, present only when the root
+	// reaches workspace packages through a hub (a member or not).
+	ReleasePlan []ReleaseStep `json:"release_plan,omitempty"`
 }
 
 // ToPush lists the steps whose action is push.

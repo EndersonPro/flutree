@@ -343,6 +343,9 @@ type WorkspaceStatus struct {
 	// ReadyToPush summarizes the unpushed commits and the branches missing on
 	// origin, from local refs (see ReadyToPush).
 	ReadyToPush *ReadyToPush `json:"ready_to_push"`
+	// ReleasePlan is the full release order, present only when the root
+	// reaches workspace packages through a hub (a member or not).
+	ReleasePlan []ReleaseStep `json:"release_plan,omitempty"`
 }
 
 type RegistryRecord struct {
@@ -412,6 +415,8 @@ type UserProjectConfig struct {
 	UpdateLocalBase string `json:"update_local_base,omitempty"`
 	// BranchTemplate names the new branch, for example "feature/{name}".
 	BranchTemplate string `json:"branch_template,omitempty"`
+	// BranchPattern is a regular expression every branch must match.
+	BranchPattern string `json:"branch_pattern,omitempty"`
 	// CopyRootFiles are the extra root file patterns to copy.
 	CopyRootFiles []string `json:"copy_root_files,omitempty"`
 }
@@ -684,8 +689,15 @@ type CleanResult struct {
 }
 
 type CreateInput struct {
-	Name           string
-	Branch         string
+	Name   string
+	Branch string
+	// BranchTemplate is an explicit template (--branch-template); it ranks
+	// below Branch and above the project section and the profile.
+	BranchTemplate string
+	// Ticket (used verbatim) and Desc (slugified) fill {ticket} and {desc};
+	// without a Name they also decide the workspace name.
+	Ticket         string
+	Desc           string
 	BaseBranch     string
 	ExecutionScope string
 	// Repos is an optional explicit candidate set. When non-empty it replaces
@@ -712,6 +724,10 @@ type CreateInput struct {
 	// local refs instead of asking origin; it only applies with FromExisting.
 	FromExisting bool
 	Offline      bool
+	// BranchFor picks the exact ref (branch spelling) to use per repository
+	// under FromExisting; keys are repository selectors (name or path). The
+	// branch applies to every other repository.
+	BranchFor map[string]string
 }
 
 type PlannedWorktree struct {
@@ -720,6 +736,10 @@ type PlannedWorktree struct {
 	Path       string
 	Branch     string
 	BaseBranch string
+	// Remote is the real spelling of the origin branch the local Branch tracks
+	// under --from-existing ("" when origin has none). It differs from Branch
+	// only when case variants were resolved as one branch.
+	Remote string
 }
 
 // PackageOverridePlan is the pubspec_overrides.yaml a package worktree will get.

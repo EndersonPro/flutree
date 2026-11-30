@@ -12,7 +12,7 @@ import (
 // package_base.<selector> (a package name or a path) holds one base branch.
 const settingPackageBasePrefix = domain.SettingPackageBase + "."
 
-const projectKeysHint = "Per-project keys: packages, base_branch, package_base.<selector>, sdk.manager, sync.update_local_base, branch_template, copy_root_files."
+const projectKeysHint = "Per-project keys: packages, base_branch, package_base.<selector>, sdk.manager, sync.update_local_base, branch_template, branch_pattern, copy_root_files."
 
 // ConfigEntry is one setting with the layer that decided it.
 type ConfigEntry = domain.ConfigEntry
@@ -128,6 +128,12 @@ func (s *ConfigService) SetProject(root, key, value string) (string, error) {
 			return "", domain.NewError(domain.CategoryInput, 2, "Invalid value for branch_template.", err.Error(), nil)
 		}
 		pc.BranchTemplate = stored
+	case k == settingBranchPattern:
+		stored = strings.TrimSpace(value)
+		if err := domain.ValidateBranchPattern(stored); err != nil {
+			return "", domain.NewError(domain.CategoryInput, 2, "Invalid value for branch_pattern.", err.Error(), nil)
+		}
+		pc.BranchPattern = stored
 	default:
 		return "", unsupportedProjectKeyError(key)
 	}
@@ -183,6 +189,8 @@ func (s *ConfigService) UnsetProject(root, key string) error {
 		pc.UpdateLocalBase = ""
 	case k == settingBranchTemplate:
 		pc.BranchTemplate = ""
+	case k == settingBranchPattern:
+		pc.BranchPattern = ""
 	default:
 		return unsupportedProjectKeyError(key)
 	}
@@ -200,7 +208,7 @@ func (s *ConfigService) UnsetProject(root, key string) error {
 func isProjectKey(k string) bool {
 	switch k {
 	case domain.SettingPackages, domain.SettingCopyRootFiles, domain.SettingBaseBranch, domain.SettingPackageBase,
-		sdkManagerKey, updateLocalBaseKey, settingBranchTemplate:
+		sdkManagerKey, updateLocalBaseKey, settingBranchTemplate, settingBranchPattern:
 		return true
 	}
 	return strings.HasPrefix(k, settingPackageBasePrefix) && len(k) > len(settingPackageBasePrefix)
@@ -229,6 +237,7 @@ func (s *ConfigService) ProjectSettings(root string) ([]ConfigEntry, error) {
 	add(sdkManagerKey, string(pc.SDKManager))
 	add(updateLocalBaseKey, pc.UpdateLocalBase)
 	add(settingBranchTemplate, pc.BranchTemplate)
+	add(settingBranchPattern, pc.BranchPattern)
 	add(domain.SettingCopyRootFiles, strings.Join(pc.CopyRootFiles, ","))
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Key < out[j].Key })
 	return out, nil

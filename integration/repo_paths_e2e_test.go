@@ -76,7 +76,7 @@ func TestRepoPathAddRepoAcceptsRepoOutsideScope(t *testing.T) {
 	initRepoWithPackageName(t, outside, "pkg_z")
 
 	res := runE2E(t, ws.rootRepo, testEnv(ws.home), "add-repo", ws.name, "--scope", ws.scope,
-		"--repo", outside, "--package-base", "pkg-z=main", "--non-interactive")
+		"--repo", outside, "--package-base", "pkg-z=main", "--non-interactive", "--yes")
 	res.requireCode(t, 0)
 	if !exists(filepath.Join(ws.home, "Documents", "worktrees", ws.name, "packages", "pkg-z")) {
 		t.Fatalf("expected the attached package worktree")

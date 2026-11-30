@@ -8,6 +8,89 @@ here (see "Versioning and deprecation" in `CONTRIBUTING.md`).
 
 Each item states what changed, who is affected and what to do.
 
+## Next release (unreleased)
+
+### Changed: package overrides are the same whether or not the workspace was linked
+
+- A package worktree's `pubspec_overrides.yaml` now always carries path overrides to every sibling workspace package in its resolved graph, from `create` on (before, a package that reached a sibling only through a hub had none until `link-remote` added it, and kept it after `unlink-remote`). `create`, `add-repo`, `remove-repo`, `sync`, `link-remote` and `unlink-remote` regenerate the files through one function, so the same workspace state gives the same bytes. Overrides committed in a package's own `pubspec.yaml` are still carried over. The files stay git-excluded.
+- **Who is affected:** people who ran `pub get` in a package worktree expecting its siblings to come from git (the committed `pubspec.yaml`) before linking: they now resolve from the sibling worktrees, like the root already did. Run `flutree verify-remote` (root) or `pub get` in a clean checkout to test what CI resolves. No flag, JSON field or MCP argument changed.
+
+### New: branch names that follow team conventions (`{ticket}`, `{desc}`, `branch_pattern`)
+
+- `branch_template` (profile, project config, new `create --branch-template`) now supports `{ticket}` (verbatim, keeps its case) and `{desc}` (slug) next to `{name}`; at least one placeholder is required (it used to be `{name}`). New `create` flags `--ticket` and `--desc` and MCP arguments `ticket`, `desc` and `branch_template` on `plan_create` / `create_workspace`. Example: `feature/{ticket}/{desc}` with `--ticket ABC-123 --desc "refactor taxes"` gives `feature/ABC-123/refactor-taxes`; the workspace folder stays lowercase. A placeholder whose value is missing is an input error naming the flag. Without `<name>`, `create` derives the workspace name from the slug of `<ticket>-<desc>`.
+- New optional key `branch_pattern` (a regular expression) in the profile (`flutree.profile/v1`, additive field), the project config and `config set --project`. `create`, `create --from-existing` and `add-repo` refuse a branch that does not match (exit `2`, nothing created). Default: none.
+- **Who is affected:** nobody; existing templates, flags, JSON fields and MCP arguments are unchanged, and without `branch_pattern` no branch is refused.
+
+### Changed: one set of non-interactive options, and exit code `4` for "plan only"
+
+- Every command that can ask or write (`create`, `add-repo`, `remove-repo`, `link-remote`, `unlink-remote`, `sync`, `push`, `complete`, `prune`, `doctor --fix`) now accepts the same two flags: `--non-interactive` (never prompt) and `--yes` (accept the shown plan). `unlink-remote`, `remove-repo`, `sync`, `push`, `prune` and `doctor --fix` gained `--non-interactive`; `link-remote`, `unlink-remote` and `add-repo` gained `--yes`. Both are additive.
+- `--non-interactive` without `--yes` now prints the plan, changes nothing and exits `4` (JSON envelope `category: "plan_only"`, `code: 4`, the plan in `details.plan`; the plan is also the stdout document with `--json`). Exit `4` is new and differs from `1` (failure), `2` (input) and `3` (`sync` skipped a repository). `create --dry-run` prints the same plan and exits `0`.
+- **Who is affected:** scripts that relied on the old exit codes of the non-interactive paths without `--yes`, and scripts that ran `add-repo --non-interactive` or `link-remote --non-interactive` expecting them to apply: `create --non-interactive` and `complete --non-interactive` without `--yes` used to exit `2` (`Final confirmation token required in non-interactive mode`, `Confirmation required in non-interactive mode`; the create wording is kept in the hint) and now exit `4`; `add-repo --non-interactive` and `link-remote --non-interactive` used to apply immediately and now stop after the plan. **What to do:** add `--yes` to every non-interactive call that must apply; treat `4` as "plan only, nothing done". Runs with `--yes`, and every run without `--non-interactive`, behave as before.
+
+### New: the hub in the release order, and `unlink-remote --pin-dependency`
+
+- When the root reaches workspace packages through a hub (a workspace member, or a git dependency of the root that is not one), `link-remote`, `push --dry-run` and `status` print the full five-step release order, each step with its command or "manual", and `--json` gains `release_plan[{step, description, command, manual}]` (omitted without a hub, so nothing changes for workspaces without one). The MCP tools `link_remote`, `push_workspace` and `workspace_status` return the same field. With the hub as a member (`<repo>:<subpath>`) `push` orders packages, then the hub, then the root.
+- `flutree unlink-remote --pin-dependency <package>=<ref>` (repeatable; MCP `unlink_remote` argument `pin_dependency`; root only, opt-in) edits only the `ref:` line of a regular git dependency of the root `pubspec.yaml`, shows the diff, checks the ref on the origin of that dependency and never creates a tag or touches `version:`. It reports which managed overrides the pinned ref covers (`covered`, `unverified` when it cannot be proven) and `--drop-covered` (MCP `drop_covered`) removes exactly the covered ones. New JSON fields, only with the flag: `pinned_dependencies`, `covered`, `dropped`. **Who is affected:** nobody; existing flags and JSON fields are unchanged.
+
+### Changed: honest remote state in `status`
+
+- `flutree status --remote` (and MCP `workspace_status remote=true`) no longer fails with a `git`
+  error when origin cannot be queried (network, credentials, no `origin` remote). It exits 0 and, for
+  that repository, reports `on_origin: null`, `remote_checked: false` and
+  `remote_error: {kind: network|credentials|no_origin|unreachable, message, hint?}`; the text says
+  "origin not checked: <repo> (<kind>: <reason>)". Such a repository is never in `missing_on_origin`
+  and never reported as "branch not on origin". **Who is affected:** scripts that relied on a non-zero
+  exit (or the `could not check branches on origin` error) from `status --remote`: read
+  `remote_error` / `remote_checked` instead. `on_origin` can now be `null` besides `true`, `false`
+  and `"unknown"`.
+- New additive fields in `ready_to_push`: `remote_source` (`origin`|`local_refs`|`mixed`),
+  `local_refs_fetched_at` (mtime of `FETCH_HEAD`, RFC 3339 UTC, absent when unknown) and, per
+  repository, `remote_checked`, `remote_source`, `local_refs_fetched_at`, `remote_error`. In the
+  default local-refs mode `on_origin` keeps its existing values and the text adds "based on local
+  refs from <time>, may be stale" (or "an unknown time"); the line `nothing to push` is unchanged
+  apart from that note.
+
+### New: CI guard with no flutree binary, and the marker contract
+
+- `flutree check-unlinked --print-ci-snippet <sh|pwsh|github-actions>` prints a guard that needs only `git`
+  (tracked `pubspec.yaml` files; same files, lines and pass/fail as `check-unlinked`). MCP: `check_unlinked`
+  with `ci_snippet`. The value is required. Nothing changes for `check-unlinked` without the flag.
+- The managed block markers (`# flutree:managed-begin <workspace>` / `# flutree:managed-end`) are now a
+  documented, versioned contract (v1, docs/usage.md): changing them is a breaking change. **Who is affected:**
+  nobody; this only documents what already was.
+
+### New: MCP version drift warning
+
+- Every MCP tool result adds `server_outdated: {running, installed, hint: "restart the MCP client to load
+  the new tools"}` (structured content, the JSON text and a `WARNING server_outdated` text line) when the
+  flutree binary on disk is newer than the running server, checked with `<binary> --version` and cached
+  for about 60 seconds. `flutree mcp doctor` adds `running_version`, `installed_version` and
+  `server_outdated` (`--json`) and a `versions:` line. Nothing is restarted or killed. **Who is affected:**
+  nobody: the fields are additive and absent when the versions match.
+
+### New: case-variant branches and --branch-for
+
+- `create --from-existing` no longer refuses refs that differ only by case when they point at the same
+  commit: they are one branch (the local one is reused and tracks the remote's real spelling; the plan
+  adds `case_variants` and `resolution: "same_commit"`). At different commits it still refuses
+  (`precondition`), now with `details.refs[]` (each ref, its `commit` and `against[]` ahead/behind) and a
+  hint that points to `--branch-for <repo>=<exact ref>` (repeatable; MCP `branch_for`).
+- On a case-insensitive file system (macOS, Windows; flutree reads git's `core.ignorecase`) a local
+  branch cannot sit next to one spelled differently only by case. There the different-commits hint offers
+  only the local spelling, and picking the remote spelling while the local one exists is refused at plan time
+  (`precondition`, exit 1, nothing created) naming both spellings; use `--branch-for <repo>=<local spelling>`
+  or rename the local branch (`git branch -m`).
+- A branch checked out in another worktree is refused naming that worktree (`details {repo, branch,
+  worktree, registered, workspace}`), for plain `create` and `--from-existing`. When that worktree
+  belongs to a registered workspace the hint names it and suggests working in it (`flutree status <workspace>`,
+  `flutree add-repo <workspace> --repo <repo>`) or completing it first. flutree never makes a second checkout
+  of a branch. **Who is affected:** nobody who relied on git's own "already checked out" failure text; the
+  refusal still exits non-zero with nothing created.
+
+### Deprecated
+
+- Nothing is renamed or removed by the options change above; no form is deprecated.
+
 ## 2.4.0
 
 ### Fixed: sync in linked workspaces and push to an existing branch

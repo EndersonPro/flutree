@@ -327,7 +327,7 @@ func addRepoFixture(t *testing.T) e2eWorkspace {
 func addExtra(t *testing.T, ws e2eWorkspace) e2eResult {
 	t.Helper()
 	return runE2E(t, ws.rootRepo, testEnv(ws.home), "add-repo", ws.name,
-		"--scope", ws.scope, "--repo", "extra-pkg", "--sync-policy", "always", "--non-interactive")
+		"--scope", ws.scope, "--repo", "extra-pkg", "--sync-policy", "always", "--non-interactive", "--yes")
 }
 
 func TestStateFetchFailureIsATypedErrorNamingTheRepoAndTheRemote(t *testing.T) {
@@ -347,7 +347,7 @@ func TestStateFetchFailureIsATypedErrorNamingTheRepoAndTheRemote(t *testing.T) {
 	}
 
 	jsonRes := runE2E(t, ws.rootRepo, testEnv(ws.home), "add-repo", ws.name, "--scope", ws.scope,
-		"--repo", "extra-pkg", "--sync-policy", "always", "--non-interactive", "--json")
+		"--repo", "extra-pkg", "--sync-policy", "always", "--non-interactive", "--yes", "--json")
 	jsonRes.requireCode(t, 1)
 	// The category stays "git" as before; the message names the fetch failure.
 	if !strings.Contains(jsonRes.stderr, `"category": "git"`) || !strings.Contains(jsonRes.stderr, "fetch failed") {
@@ -478,7 +478,7 @@ func TestStateRegressionCreateAndAddRepoOutputKeepTheirFields(t *testing.T) {
 	ws := createWorkspace(t, "feature-keep", nil, "")
 	initRepoWithPackageName(t, filepath.Join(ws.scope, "extra-pkg"), "extra_pkg")
 
-	add := runE2E(t, ws.rootRepo, testEnv(ws.home), "add-repo", ws.name, "--scope", ws.scope, "--repo", "extra-pkg", "--non-interactive", "--json")
+	add := runE2E(t, ws.rootRepo, testEnv(ws.home), "add-repo", ws.name, "--scope", ws.scope, "--repo", "extra-pkg", "--non-interactive", "--yes", "--json")
 	add.requireCode(t, 0)
 	var added map[string]any
 	if err := json.Unmarshal([]byte(add.stdout), &added); err != nil {
@@ -549,8 +549,8 @@ func TestStateFetchErrorRedactsRemoteCredentials(t *testing.T) {
 	env := append(testEnv(ws.home), "GIT_TERMINAL_PROMPT=0")
 
 	for _, args := range [][]string{
-		{"add-repo", ws.name, "--scope", ws.scope, "--repo", "extra-pkg", "--sync-policy", "always", "--non-interactive"},
-		{"add-repo", ws.name, "--scope", ws.scope, "--repo", "extra-pkg", "--sync-policy", "always", "--non-interactive", "--json"},
+		{"add-repo", ws.name, "--scope", ws.scope, "--repo", "extra-pkg", "--sync-policy", "always", "--non-interactive", "--yes"},
+		{"add-repo", ws.name, "--scope", ws.scope, "--repo", "extra-pkg", "--sync-policy", "always", "--non-interactive", "--yes", "--json"},
 	} {
 		res := runE2E(t, ws.rootRepo, env, args...)
 		res.requireCode(t, 1)

@@ -172,7 +172,7 @@ func TestE2EAddRepoRunsSDKSetupForAttachedPackage(t *testing.T) {
 	tc := newFakeToolchain(t, 0)
 
 	runE2E(t, ws.rootRepo, tc.env(ws.home), "add-repo", ws.name, "--scope", ws.scope, "--repo", "core-pkg",
-		"--package-base", "core-pkg=main", "--non-interactive").requireCode(t, 0)
+		"--package-base", "core-pkg=main", "--non-interactive", "--yes").requireCode(t, 0)
 
 	pkgWT := realPath(t, filepath.Join(ws.home, "Documents", "worktrees", ws.name, "packages", "core-pkg"))
 	want := []string{"fvm use 3.19.6 --force --skip-pub-get @ " + pkgWT}

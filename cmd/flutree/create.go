@@ -8,6 +8,7 @@ import (
 	"github.com/EndersonPro/flutree/internal/domain"
 	infraConfig "github.com/EndersonPro/flutree/internal/infra/config"
 	infraGit "github.com/EndersonPro/flutree/internal/infra/git"
+	infraMCP "github.com/EndersonPro/flutree/internal/infra/mcp"
 	"github.com/EndersonPro/flutree/internal/infra/prompt"
 	"github.com/EndersonPro/flutree/internal/infra/registry"
 	infraSDK "github.com/EndersonPro/flutree/internal/infra/sdk"
@@ -17,6 +18,9 @@ import (
 
 type createOptions struct {
 	branch              string
+	branchTemplate      string
+	ticket              string
+	desc                string
 	baseBranch          string
 	scope               string
 	rootRepo            string
@@ -24,6 +28,7 @@ type createOptions struct {
 	noWorkspace         bool
 	yes                 bool
 	nonInteractive      bool
+	dryRun              bool
 	reuseExistingBranch bool
 	fromExisting        bool
 	offline             bool
@@ -32,6 +37,7 @@ type createOptions struct {
 	repos               []string
 	packageBase         []string
 	copyRootFiles       []string
+	branchFor           []string
 }
 
 func newCreateCmd() *cobra.Command {
@@ -87,28 +93,81 @@ origin refuses the whole create before anything is made. The plan lists the
 branch, its source (local, origin, both or new) and ahead/behind per repository;
 --json adds branch_plan. When a pushed pubspec already holds a flutree managed
 block the result reports linked, linked_files and, for another workspace name,
-linked_as. --offline reads local refs instead of asking origin, with a warning.`,
+linked_as. --offline reads local refs instead of asking origin, with a warning.
+
+Branches that differ only by case (feature/x locally, Feature/x on origin) are one
+branch when they all point at the same commit: the local branch is reused, tracks
+the remote-tracking ref with the remote's real spelling, and the plan reports
+case_variants and resolution "same_commit". At different commits create refuses
+and lists each ref with its commit and ahead/behind counts; pick one with
+--branch-for <repo>=<exact ref> (repeatable; --branch keeps applying to every
+other repository).
+
+Branch naming. The branch is --branch, else --branch-template, else the project
+or profile branch_template, else feature/<name>. A template mixes placeholders:
+{name} (slug of the workspace name), {ticket} (--ticket, used verbatim: the case
+is kept) and {desc} (slug of --desc). With feature/{ticket}/{desc}, --ticket
+ABC-123 --desc "refactor taxes" gives feature/ABC-123/refactor-taxes in every
+repository; the workspace folder stays lowercase and slugified. A template needs
+at least one placeholder; a placeholder whose flag is missing is an input error
+naming it. Without a <name>, --ticket and/or --desc decide the workspace name:
+the slug of "<ticket>-<desc>" (abc-123-refactor-taxes). When the profile or
+project config has a branch_pattern (a regular expression), create, create
+--from-existing and add-repo refuse a branch that does not match it (exit 2,
+nothing created).
+
+A branch that is checked out in another worktree (inside or outside the flutree
+registry) is refused with an error that names that worktree, for plain create
+and --from-existing alike: flutree never makes a second checkout of the same
+branch. When that worktree belongs to a registered workspace, the error names
+that workspace: keep working in it (flutree status <workspace>; flutree add-repo
+<workspace> --repo <repo> to grow it) or complete it first.
+
+Plan and apply: --dry-run prints the plan (text, or the plan_create document with
+--json) and exits 0; nothing is created. --non-interactive without --yes prints
+the same plan and exits 4 (category plan_only: nothing done); with --yes it
+applies it. Every command that can write takes these two flags.`,
 		Example: `  flutree create feature-login
+  flutree create feature-login --scope ~/code --root-repo app --no-package --dry-run
   flutree create feature-login --scope ~/code --root-repo app --package core --non-interactive --yes
   flutree create feature-login --scope ~/code --root-repo app --package hub:pkg_a --package hub:pkg_b --package-base hub=main --non-interactive --yes
-  flutree create feature-login --scope ~/code --root-repo app --package core --package-base core=main --from-existing`,
-		Args: requireName("Missing worktree name.", "Usage: flutree create <name> [flags]"),
+  flutree create --ticket ABC-123 --desc "refactor taxes" --branch-template "feature/{ticket}/{desc}" --root-repo app --non-interactive --yes
+  flutree create feature-login --scope ~/code --root-repo app --package core --package-base core=main --from-existing
+  flutree create feature-login --scope ~/code --root-repo app --package core --package-base core=main --from-existing --branch feature/x --branch-for core=Feature/x`,
+		Args: func(cmd *cobra.Command, args []string) error {
+			// The name is optional when --ticket or --desc can decide it.
+			if len(args) == 0 && opts.ticket == "" && opts.desc == "" {
+				return requireName("Missing worktree name.", "Usage: flutree create <name> [flags] (or pass --ticket / --desc)")(cmd, args)
+			}
+			if len(args) > 1 {
+				return usageError(cmd, fmt.Sprintf("accepts 1 arg(s), received %d", len(args)))
+			}
+			return nil
+		},
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runCreate(cmd, args[0], opts)
+			name := ""
+			if len(args) > 0 {
+				name = args[0]
+			}
+			return runCreate(cmd, name, opts)
 		},
 	}
 	f := cmd.Flags()
 	f.StringVar(&opts.branch, "branch", "", "Target branch name (default: feature/<name>)")
+	f.StringVar(&opts.branchTemplate, "branch-template", "", "Branch name template for this run, e.g. feature/{ticket}/{desc}; placeholders {name} (slug of the name), {ticket} (verbatim, case kept) and {desc} (slug of --desc); wins over the project and profile branch_template, --branch wins over it")
+	f.StringVar(&opts.ticket, "ticket", "", "Ticket id for the {ticket} placeholder, used verbatim (case kept), e.g. ABC-123; without <name> it also names the workspace")
+	f.StringVar(&opts.desc, "desc", "", "Description for the {desc} placeholder (slugified), e.g. \"refactor taxes\"; without <name> it also names the workspace")
 	f.StringVar(&opts.baseBranch, "base-branch", "main", "Base branch for worktree creation")
 	f.StringVar(&opts.scope, "scope", ".", "Directory scope for Flutter repo discovery")
 	f.StringVar(&opts.rootRepo, "root-repo", "", "Root repository selector: name, package name or path to a Flutter repo (may be outside --scope)")
 	f.BoolVar(&opts.workspace, "workspace", true, "Generate VSCode workspace file (default from config workspace.generate)")
 	f.BoolVar(&opts.noWorkspace, "no-workspace", false, "Disable VSCode workspace generation")
-	f.BoolVar(&opts.yes, "yes", false, "Auto-acknowledge dry plan in non-interactive mode")
-	f.BoolVar(&opts.nonInteractive, "non-interactive", false, "Disable prompts")
+	addNonInteractiveFlags(cmd, &opts.nonInteractive, &opts.yes)
+	f.BoolVar(&opts.dryRun, "dry-run", false, "Print the plan (text, or the plan_create document with --json) and exit 0; nothing is created")
 	f.BoolVar(&opts.reuseExistingBranch, "reuse-existing-branch", false, "Allow non-interactive reuse of existing branch")
 	f.BoolVar(&opts.fromExisting, "from-existing", false, "Join or restore a ticket whose branches already exist: use each repository's existing local or origin branch (real name, case-insensitive), create it only when missing, track origin, refuse a diverged branch")
 	f.BoolVar(&opts.offline, "offline", false, "With --from-existing: read local refs instead of asking origin (warns that they may be stale)")
+	f.StringArrayVar(&opts.branchFor, "branch-for", nil, "With --from-existing: the exact ref to use for one repository, <repo>=<exact ref> (repeatable); --branch applies to every other repository. Use it when branches differ only by case at different commits")
 	f.BoolVar(&opts.noPackage, "no-package", false, "Create root-only worktree without package selection")
 	f.StringArrayVar(&opts.copyRootFiles, "copy-root-file", nil, "Extra root file/pattern to copy (repeatable)")
 	f.StringArrayVar(&opts.packages, "package", nil, "Package repository selector: name, package name or path to a Flutter repo, or <repo>:<subpath> for a package of a repository with no pubspec.yaml at its root (repeatable)")
@@ -131,6 +190,9 @@ func runCreate(cmd *cobra.Command, name string, opts *createOptions) error {
 	if opts.offline && !opts.fromExisting {
 		return domain.NewError(domain.CategoryInput, 2, "Flag --offline requires --from-existing.", "Add --from-existing, or remove --offline.", nil)
 	}
+	if len(opts.branchFor) > 0 && !opts.fromExisting {
+		return domain.NewError(domain.CategoryInput, 2, "Flag --branch-for requires --from-existing.", "Add --from-existing, or remove --branch-for.", nil)
+	}
 	if opts.nonInteractive && strings.TrimSpace(opts.rootRepo) == "" {
 		return domain.NewError(domain.CategoryInput, 2, "Non-interactive mode requires explicit root repository selection.", "Pass --root-repo with a discovered repository name or path.", nil)
 	}
@@ -142,6 +204,12 @@ func runCreate(cmd *cobra.Command, name string, opts *createOptions) error {
 	if cmd.Flags().Changed("base-branch") {
 		explicitBase = strings.TrimSpace(opts.baseBranch)
 	}
+	if strings.TrimSpace(name) == "" {
+		name = domain.DeriveWorkspaceName(opts.ticket, opts.desc)
+		if name == "" {
+			return domain.NewError(domain.CategoryInput, 2, "Missing worktree name.", "Pass a name, or a --ticket / --desc with at least one letter or digit.", nil)
+		}
+	}
 	branchName := explicitBranch
 	if branchName == "" {
 		branchName = defaultBranchForName(name) // wizard prefill only
@@ -152,6 +220,11 @@ func runCreate(cmd *cobra.Command, name string, opts *createOptions) error {
 	}
 
 	baseMap, err := parseAssignments(opts.packageBase, "package-base")
+	if err != nil {
+		return err
+	}
+
+	branchForMap, err := parseAssignments(opts.branchFor, "branch-for")
 	if err != nil {
 		return err
 	}
@@ -182,6 +255,9 @@ func runCreate(cmd *cobra.Command, name string, opts *createOptions) error {
 	createInput := domain.CreateInput{
 		Name:              name,
 		Branch:            explicitBranch,
+		BranchTemplate:    strings.TrimSpace(opts.branchTemplate),
+		Ticket:            strings.TrimSpace(opts.ticket),
+		Desc:              strings.TrimSpace(opts.desc),
 		BaseBranch:        explicitBase,
 		ExecutionScope:    resolvedScope,
 		RootSelector:      opts.rootRepo,
@@ -194,6 +270,7 @@ func runCreate(cmd *cobra.Command, name string, opts *createOptions) error {
 		NonInteractive:    opts.nonInteractive,
 		FromExisting:      opts.fromExisting,
 		Offline:           opts.offline,
+		BranchFor:         branchForMap,
 	}
 
 	applyAfterDryRun := true
@@ -227,13 +304,14 @@ func runCreate(cmd *cobra.Command, name string, opts *createOptions) error {
 				// just keeps its own defaults.
 				settings, err := resolver.ResolveCreate(root, domain.CreateInput{
 					Name: wizardName, Branch: explicitBranch, BaseBranch: explicitBase,
+					BranchTemplate: strings.TrimSpace(opts.branchTemplate), Ticket: strings.TrimSpace(opts.ticket), Desc: strings.TrimSpace(opts.desc),
 					NoPackage: opts.noPackage, PackageSelectors: opts.packages, RootFiles: opts.copyRootFiles,
 				})
 				if err != nil || settings.Project == nil {
 					return ui.WizardProjectDefaults{}
 				}
 				out := ui.WizardProjectDefaults{Packages: settings.PackageSelectors, PackageBase: settings.PackageBase}
-				if settings.Sources[domain.SettingBranch] == domain.ConfigSourceProject {
+				if src := settings.Sources[domain.SettingBranch]; src == domain.ConfigSourceProject || src == domain.ConfigSourceFlag || strings.HasPrefix(string(src), domain.ConfigSourceProfilePrefix) {
 					out.Branch = settings.Branch
 				}
 				if settings.Sources[domain.SettingBaseBranch] == domain.ConfigSourceProject {
@@ -284,6 +362,23 @@ func runCreate(cmd *cobra.Command, name string, opts *createOptions) error {
 	// In --json mode stdout carries only the final JSON document.
 	if !jsonOutput(cmd) {
 		ui.RenderCreateDryPlan(plan)
+	}
+
+	if opts.dryRun {
+		if jsonOutput(cmd) {
+			printJSON(cmd.OutOrStdout(), infraMCP.CreatePlanDocument(plan))
+		} else {
+			fmt.Fprintln(cmd.OutOrStdout(), "Dry run: nothing was created. Re-run without --dry-run to create it.")
+		}
+		return nil
+	}
+
+	if planOnlyRequested(opts.nonInteractive, opts.yes, false) {
+		// In text mode the plan table was already printed above.
+		err := planOnlyAfterRendered(cmd, "create", infraMCP.CreatePlanDocument(plan)).(*domain.AppError)
+		// Keeps the wording create printed before plan_only existed.
+		err.Hint = "Final confirmation token required in non-interactive mode. Re-run interactively or pass --yes. " + err.Hint
+		return err
 	}
 
 	if opts.nonInteractive {

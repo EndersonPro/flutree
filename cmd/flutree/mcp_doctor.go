@@ -19,8 +19,14 @@ type doctorReport struct {
 	Binary    string                     `json:"binary"`
 	Warning   string                     `json:"binary_warning,omitempty"`
 	Handshake mcpinstall.HandshakeResult `json:"handshake"`
-	Clients   []mcpinstall.ClientCheck   `json:"clients"`
-	Fixes     []mcpinstall.FixItem       `json:"fixes,omitempty"`
+	// InstalledVersion is what `<binary> --version` prints now; RunningVersion
+	// is the serverInfo.version the handshake reported. ServerOutdated is set
+	// when the binary on disk is newer than the server the handshake reached.
+	InstalledVersion string                     `json:"installed_version,omitempty"`
+	RunningVersion   string                     `json:"running_version,omitempty"`
+	ServerOutdated   *mcpinstall.ServerOutdated `json:"server_outdated,omitempty"`
+	Clients          []mcpinstall.ClientCheck   `json:"clients"`
+	Fixes            []mcpinstall.FixItem       `json:"fixes,omitempty"`
 }
 
 // newMCPDoctorCmd diagnoses the binary, each client's config entry and a live
@@ -35,7 +41,9 @@ func newMCPDoctorCmd() *cobra.Command {
 		Short: "Diagnose the flutree MCP installation (binary, client entries, server handshake)",
 		Long: "Report the resolved flutree binary, per client whether it was detected, its config path, " +
 			"whether the flutree entry exists and its command is an existing executable, and run a live " +
-			"`mcp serve` initialize handshake (5s timeout).\n\n" +
+			"`mcp serve` initialize handshake (5s timeout). It also reports the version the handshake returned and the version " +
+			"of the installed binary (`<binary> --version`); when the binary on disk is newer than the server the handshake reached, " +
+			"it prints a [WARN] and --json carries server_outdated {running, installed, hint}: a server a client started before an upgrade keeps the old tools until the client is restarted (flutree never restarts or kills a client).\n\n" +
 			"An entry whose command lives in a versioned directory (for example a Homebrew Cellar path) breaks on upgrade and is a [WARN]. " +
 			"--fix rewrites only the command of flutree entries that are versioned or broken to the stable binary path, " +
 			"after showing the plan and asking for confirmation (--yes skips the prompt; required with --non-interactive). " +
@@ -74,6 +82,13 @@ func newMCPDoctorCmd() *cobra.Command {
 				Fixes:     fixes,
 				Handshake: mcpinstall.Handshake(bin, 5*time.Second),
 				Clients:   checks,
+			}
+			if rep.Handshake.OK {
+				rep.RunningVersion = rep.Handshake.ServerVersion
+				if v, verr := mcpinstall.InstalledVersion(bin, 5*time.Second); verr == nil {
+					rep.InstalledVersion = v
+					rep.ServerOutdated = mcpinstall.OutdatedFor(rep.RunningVersion, v)
+				}
 			}
 			failed := !rep.Handshake.OK
 			for _, c := range checks {
@@ -116,6 +131,12 @@ func newMCPDoctorCmd() *cobra.Command {
 				}
 				if rep.Handshake.OK {
 					fmt.Fprintf(out, "[OK]   handshake: %s %s\n", rep.Handshake.ServerName, rep.Handshake.ServerVersion)
+					if rep.InstalledVersion != "" {
+						fmt.Fprintf(out, "[OK]   versions: running server %s, installed binary %s\n", rep.RunningVersion, rep.InstalledVersion)
+					}
+					if rep.ServerOutdated != nil {
+						fmt.Fprintf(out, "[WARN] a running MCP server may be older than the installed binary (%s < %s): %s\n", rep.ServerOutdated.Running, rep.ServerOutdated.Installed, rep.ServerOutdated.Hint)
+					}
 				} else {
 					fmt.Fprintf(out, "[ERR]  handshake: %s\n", rep.Handshake.Error)
 				}

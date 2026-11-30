@@ -23,7 +23,7 @@ func newRemoveRepoService() *app.RemoveRepoService {
 
 func newRemoveRepoCmd() *cobra.Command {
 	var repo string
-	var force, dryRun, yes, noRelink bool
+	var force, dryRun, yes, nonInteractive, noRelink bool
 	cmd := &cobra.Command{
 		Use:   "remove-repo <workspace> --repo <selector>",
 		Short: "Remove one package repository from a workspace (its worktree and registry entry); the branch is kept",
@@ -44,17 +44,21 @@ The output shows the workspace Location and "Open your agent from"; --json adds 
   flutree remove-repo abc-1 --repo hub --yes          # a repository with packages in subfolders, whole`,
 		Args: requireName("Missing workspace name.", "Usage: flutree remove-repo <workspace> --repo <selector> [flags]"),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			stopAfterPlan := planOnlyRequested(nonInteractive, yes, dryRun)
 			result, err := newRemoveRepoService().Run(domain.RemoveRepoInput{
 				WorkspaceName:  strings.TrimSpace(args[0]),
 				Repo:           repo,
 				Force:          force,
-				DryRun:         dryRun,
+				DryRun:         dryRun || stopAfterPlan,
 				NoRelink:       noRelink,
 				Yes:            yes,
-				NonInteractive: !ui.SupportsInteractiveWizard(),
+				NonInteractive: nonInteractive || !ui.SupportsInteractiveWizard(),
 			})
 			if err != nil {
 				return err
+			}
+			if stopAfterPlan {
+				return planOnly(cmd, "remove-repo", result, func(w io.Writer) { renderRemoveRepo(w, result) })
 			}
 			if jsonOutput(cmd) {
 				printJSON(cmd.OutOrStdout(), result)
@@ -71,7 +75,7 @@ The output shows the workspace Location and "Open your agent from"; --json adds 
 	f.StringVar(&repo, "repo", "", "Package repository to remove: folder name, package name or path (required)")
 	f.BoolVar(&force, "force", false, "Remove the worktree although it has uncommitted changes or unpushed commits (uncommitted files are lost; the branch keeps the commits)")
 	f.BoolVar(&dryRun, "dry-run", false, "Report what would be removed and what is at risk; change nothing")
-	f.BoolVar(&yes, "yes", false, "Confirm the removal without asking (required without a terminal)")
+	addNonInteractiveFlags(cmd, &nonInteractive, &yes)
 	f.BoolVar(&noRelink, "no-relink", false, "On a linked workspace, do not re-run link-remote (the managed blocks stay as they are)")
 	return cmd
 }

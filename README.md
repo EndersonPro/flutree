@@ -68,7 +68,7 @@ Install and set up flutree (https://github.com/EndersonPro/flutree) for me:
 
 - **AI-native (MCP)**: a built-in MCP server (`flutree mcp serve`) with 33 tools, resources and prompts. The agent discovers your repos, plans a workspace, asks you for the missing decisions and creates it only after you confirm.
 - **Interactive create**: a wizard that works from any directory, with a folder navigator, filter-as-you-type lists and a dry plan before anything is written.
-- **Overrides and dependency graph**: a `pubspec_overrides.yaml` in the root worktree and in every package worktree that depends on other selected packages. They keep the overrides already in your `pubspec.yaml` and resolve the whole dependency graph from the selected worktrees.
+- **Overrides and dependency graph**: a `pubspec_overrides.yaml` in the root worktree and in every package worktree that depends on other selected packages. They keep the overrides already in your `pubspec.yaml` and resolve the whole dependency graph from the selected worktrees. The rule is the same whether or not the workspace was ever linked: a package worktree's file always carries path overrides to every sibling workspace package in its resolved graph (including one it reaches only through a hub, when its `pubspec.lock` or the hub's cached pubspec says so), from `create` on, so a local `pub get` in a package resolves its siblings from the worktrees. `create`, `add-repo`, `remove-repo`, `sync`, `link-remote` and `unlink-remote` all regenerate these files with the same function, so the same workspace state gives the same bytes; entries you committed in a package's own `pubspec.yaml` stay.
 - **Remote-linked overrides (opt-in)**: `link-remote` / `unlink-remote` write and remove a marked block of git overrides in every `pubspec.yaml` (real branch per repository, origin URL, `path:` for subfolders, transitive and hub dependencies), and `check-unlinked` stops them from being merged.
 - **Team profiles (no files in your repos)**: `profile export` / `profile import` share defaults (packages, base branches, hub, branch template, SDK manager, `link-remote` defaults, stale days) as one versioned file kept outside the product repositories; `create`, `add-repo` and `link-remote` apply the one matching the root's origin URL, and `config show --origin` says where every value comes from.
 - **Multi-repo workspaces**: root and package worktrees grouped in one folder, with an optional VSCode `.code-workspace`.
@@ -193,6 +193,8 @@ flutree mcp doctor
 ### Step 4: restart or reload the agent
 
 Restart the agent (or reload its MCP servers) so it picks up the new entry. See the per-client notes below.
+
+After upgrading flutree the same applies: a client keeps its running MCP server (and the old tool schemas) until it restarts. The server checks the installed binary on every tool call and, when it is newer, adds `server_outdated: {running, installed, hint}` plus a `WARNING server_outdated` text line to the result; the agent tells you to restart the client. `flutree mcp doctor` shows `running_version`, `installed_version` and `server_outdated` (`--json`). flutree never restarts or kills a client.
 
 ### Step 5: try it
 
@@ -394,7 +396,7 @@ Then:
 ```bash
 flutree list                       # workspaces of the current repo (global outside a repo)
 flutree pubget feature-login       # pub get across packages, root last
-flutree add-repo feature-login --repo analytics --non-interactive
+flutree add-repo feature-login --repo analytics --non-interactive --yes
 flutree complete feature-login --yes
 ```
 
@@ -418,7 +420,7 @@ One ticket that touches the app (`app`) and two package repositories (`core`, an
 
    If a package repository keeps its packages in subfolders instead of at its root (a hub with `pkg_a/` and `pkg_b/`), select them one by one: `--package hub:pkg_a --package hub:pkg_b --package-base hub=main`. The hub gets one worktree and one branch, `link-remote` pushes it once and writes one git override per package with `path: <subpath>` ([details](#packages-in-subfolders)).
 
-   To join or restore a ticket whose branches already exist (a teammate pushed them, or you completed the workspace earlier), add `--from-existing` (MCP: `from_existing=true`): each repository uses the branch it already has, with its real name, tracks `origin`, and gets a new branch only when it has none. The plan shows `source` and ahead/behind per repository, a branch that diverged from `origin` refuses the create before anything is made, and no local commit is lost.
+   To join or restore a ticket whose branches already exist (a teammate pushed them, or you completed the workspace earlier), add `--from-existing` (MCP: `from_existing=true`): each repository uses the branch it already has, with its real name, tracks `origin`, and gets a new branch only when it has none. The plan shows `source` and ahead/behind per repository, a branch that diverged from `origin` refuses the create before anything is made, and no local commit is lost. Branches that differ only by case (`feature/x` and `Feature/x`) at the same commit are one branch (the plan reports `case_variants`, `resolution: same_commit`); at different commits the error lists each ref and `--branch-for <repo>=<exact ref>` (MCP `branch_for`) picks one. A branch checked out in another worktree is refused naming that worktree and, when it belongs to a registered workspace, that workspace (work in it, grow it with `add-repo`, or complete it first).
 
    ```bash
    flutree create abc-1 --root-repo app --package core --package ui --package-base core=main --package-base ui=main --from-existing
@@ -460,6 +462,13 @@ One ticket that touches the app (`app`) and two package repositories (`core`, an
 
    ```bash
    flutree unlink-remote abc-1 --pin core=v1.4.0 --pin ui=v2.0.0
+   ```
+
+   **When the root reaches the packages through a hub**, `link-remote`, `push --dry-run` and `status` print the whole release order (even when the hub is not a workspace member), each step with its command or "manual": merge the package PRs; tag them if your team does so; update the hub on a ticket branch to the merged or tagged refs, then merge and tag it; pin the hub tag in the root and remove the overrides it covers; merge the root. `--json` has it in `release_plan[]`. Step 4 is `unlink-remote --pin-dependency`: it edits only the `ref:` of the hub dependency, shows the diff, checks the tag on the hub's origin, never creates it, and `--drop-covered` removes only the overrides the pinned hub provably covers (anything it cannot prove is reported `unverified` and kept):
+
+   ```bash
+   flutree unlink-remote abc-1 --pin-dependency hub_pkg=v2.1.0 --drop-covered
+   flutree unlink-remote abc-1   # removes what is left of the block
    ```
 
 8. **Merge the root.** A pre-push hook or the CI of the pull request can run `flutree check-unlinked` to make sure no temporary block reaches a protected branch.
@@ -510,6 +519,7 @@ flutree create <name> [flags]
 | `--copy-root-file` | stringArray |  | Extra root file or pattern to copy (repeatable). `.env` and `.env.*` are copied by default |
 | `--reuse-existing-branch` | bool | `false` | Allow non-interactive reuse of an existing branch |
 | `--from-existing` | bool | `false` | Join or restore a ticket whose branches already exist: use each repository's existing local or origin branch (real name, case-insensitive), create it only when missing, track `origin`, refuse a diverged branch. `--json` adds `branch_plan`, `linked`, `linked_files`, `linked_as` |
+| `--branch-for` | stringArray |  | With `--from-existing`: exact ref for one repository, `<repo>=<exact ref>` (repeatable); use it when branches differ only by case at different commits |
 | `--offline` | bool | `false` | With `--from-existing`: read local refs instead of asking `origin` (warns they may be stale) |
 | `--non-interactive` | bool | `false` | Disable prompts |
 | `--yes` | bool | `false` | Auto-acknowledge the dry plan in non-interactive mode |
@@ -523,6 +533,22 @@ flutree create feature-login --scope ~/code --root-repo app --package hub:pkg_a 
 When it succeeds, `create` prints where the workspace is (`Location`) and `Open your agent from`: the workspace folder when it has packages (so the agent sees `root/` and `packages/`), the root worktree when it is root-only. `--json` adds `container_path`, `agent_dir` and `agent_dir_reason` (`next_step` is unchanged); `add-repo` reports the same fields.
 
 If `create` fails, the branches it created are deleted again; pre-existing branches are never touched. If the scope you picked in the navigator differs from `scope.root`, the review step offers to save it as the default (`s` toggles, on by default).
+
+#### Branch names that follow team conventions
+
+`create` names the branch, in order: `--branch`, `--branch-template`, the project config or profile `branch_template`, else `feature/<name>`. A template mixes three placeholders, at least one required: `{name}` (slug of the workspace name), `{ticket}` (`--ticket`, used verbatim, so `ABC-123` keeps its case) and `{desc}` (slug of `--desc`).
+
+```sh
+flutree config set --project ~/code/app branch_template "feature/{ticket}/{desc}"
+flutree create --ticket ABC-123 --desc "refactor taxes" --root-repo app --non-interactive --yes
+# branch feature/ABC-123/refactor-taxes in every repository; folder abc-123-refactor-taxes
+```
+
+- The workspace folder stays slugified and lowercase. Without a `<name>`, `--ticket` and/or `--desc` decide it: the slug of `<ticket>-<desc>` (`abc-123-refactor-taxes`). With a `<name>` it is used as before.
+- A placeholder the template uses whose value is missing is an input error (exit `2`) naming the flag, for example `Branch template 'feature/{ticket}/{desc}' needs --ticket.` An explicit `--branch` needs none of them. Unknown placeholders are input errors; old `{name}` templates keep working.
+- `branch_pattern` (profile, project config, `flutree config set --project <root> branch_pattern <regexp>`) is an optional Go regular expression, matched case-sensitively and unanchored (use `^...$` for the whole name). `create`, `create --from-existing` and `add-repo` refuse a branch that does not match (input error, exit `2`, the pattern is shown, nothing is created). Default: no pattern.
+- The branch is used with its exact case in every repository, in `link-remote` refs and in every report (`push --dry-run`, `status`); only folders are lowercased.
+- MCP: `plan_create` and `create_workspace` take `ticket`, `desc` and `branch_template`; `name` stays required there. Agents ask the user for the ticket and description when the template needs them.
 
 ### add-repo
 
@@ -548,8 +574,8 @@ On a workspace that `link-remote` linked, `add-repo` re-runs `link-remote` so th
 
 ```bash
 flutree add-repo feature-login
-flutree add-repo feature-login --repo core --sync-policy never --non-interactive
-flutree add-repo feature-login --repo hub:pkg_a --repo hub:pkg_b --package-base hub=main --non-interactive
+flutree add-repo feature-login --repo core --sync-policy never --non-interactive --yes
+flutree add-repo feature-login --repo hub:pkg_a --repo hub:pkg_b --package-base hub=main --non-interactive --yes
 ```
 
 ### remove-repo
@@ -585,7 +611,7 @@ Some repositories have no `pubspec.yaml` at their root: their packages live one 
 
 ```bash
 flutree create abc-1 --scope ~/code --root-repo app --package hub:pkg_a --package hub:pkg_b --package-base hub=main --yes --non-interactive
-flutree add-repo abc-1 --scope ~/code --repo hub:pkg_c --non-interactive      # joins the same hub worktree
+flutree add-repo abc-1 --scope ~/code --repo hub:pkg_c --non-interactive --yes  # joins the same hub worktree
 ```
 
 - **Selection never guesses.** In a terminal the wizards list every package as its own row (`hub:pkg_a`). With `--non-interactive`, `--json` or MCP, the bare repository name (`--package hub`) is an `input` error (exit `2`) that lists the candidates (`hub:pkg_a`, `hub:pkg_b`); discovery lists them too (`discover_repos`, `inspect_repo`). A root repository needs its own `pubspec.yaml`; the subpath form is for packages. `<repo>` is a name or a path, the subpath is relative to the repository root and may be deeper than one level when you name it yourself.
@@ -606,7 +632,7 @@ flutree config list [--project <root>] [--json]
 flutree config show [--project <root>] [--origin] [--json]
 ```
 
-`config get --project <root>` shows the effective value together with the layer that decided it (`project`, `global` or `default`), taking the root repository's [project config](#project-config-per-root-repository) into account. With it, `get` also reads the project-only keys `packages`, `base_branch`, `package_base`, `package_base.<selector>`, `branch_template` and `copy_root_files`. Without `--project` the output of `get` and `set` is unchanged.
+`config get --project <root>` shows the effective value together with the layer that decided it (`project`, `global` or `default`), taking the root repository's [project config](#project-config-per-root-repository) into account. With it, `get` also reads the project-only keys `packages`, `base_branch`, `package_base`, `package_base.<selector>`, `branch_template`, `branch_pattern` and `copy_root_files`. Without `--project` the output of `get` and `set` is unchanged.
 
 | Key | Description |
 |-----|-------------|
@@ -677,7 +703,8 @@ flutree config unset --project ~/code/my-app                     # the whole sec
 | `package_base.<selector>` | Base branch of one package; the selector is a folder name, package name or path (`--package-base` wins) |
 | `sdk.manager` | `auto`, `fvm`, `puro` or `none`, same values as the global key |
 | `sync.update_local_base` | `ask`, `always` or `never`, same values as the global key |
-| `branch_template` | New branch name; `{name}` is the normalized workspace name and the only placeholder (`--branch` wins) |
+| `branch_template` | New branch name. Placeholders: `{name}` (slug of the workspace name), `{ticket}` (`create --ticket`, verbatim: the case is kept) and `{desc}` (slug of `create --desc`); at least one is required, e.g. `feature/{ticket}/{desc}`. `--branch` wins, then `--branch-template`; see [Branch names that follow team conventions](#branch-names-that-follow-team-conventions) |
+| `branch_pattern` | Optional regular expression every branch must match; `create`, `create --from-existing` and `add-repo` refuse one that does not. No pattern by default |
 | `copy_root_files` | Extra root files to copy (`--copy-root-file` replaces them) |
 
 `<root>` must be an existing directory; it is stored as an absolute, cleaned path with symlinks resolved, so the same repo is found however it is spelled. `config list` without `--project` shows every global key with its source plus the roots that have a section. `config unset` removes a key that is not set without error.
@@ -686,7 +713,7 @@ flutree config unset --project ~/code/my-app                     # the whole sec
 
 **Which layer decided what.** With a section present, the dry plan prints one line (`Config decided by ...`), and the `--json` result of `create` / `add-repo` and the MCP `plan_create` result carry an additive `config_sources` object (`{"branch": "project", "base_branch": "flag", "sdk.manager": "global", ...}` with the values `flag`, `project`, `profile:<name>`, `global` or `default`) plus `profile` (the applied team profile) and `config_file` (the local config file). Without a section none of this appears.
 
-**Validation.** `config set` validates before saving: an invalid value is an input error (exit `2`) that names the key and leaves the file unchanged, for example `Invalid value for sdk.manager.`; `branch_template` must contain `{name}` and supports no other placeholder. A value edited into the JSON by hand is validated when it is read and fails with the same exit code.
+**Validation.** `config set` validates before saving: an invalid value is an input error (exit `2`) that names the key and leaves the file unchanged, for example `Invalid value for sdk.manager.`; `branch_template` must contain at least one of `{name}`, `{ticket}` or `{desc}` and supports no other placeholder, and `branch_pattern` must be a valid regular expression. A value edited into the JSON by hand is validated when it is read and fails with the same exit code.
 
 ### list
 
@@ -730,7 +757,7 @@ Statuses and reasons are the ones described in [list](#list); the workspace stat
 
 `linked` (and `linked_files`, the `pubspec.yaml` paths) tell whether the workspace holds a [`link-remote`](#link-remote) block; the text output adds a `Linked` line. `stale_overrides[{file, package, ref, branch}]` lists block overrides whose `ref` no longer matches the branch checked out in the repository they point to (re-run `link-remote`); the text output adds a `Stale override:` line.
 
-`ready_to_push{repos[{repo, role, branch, unpushed_commits, on_origin: true|false|"unknown", new_branch}], total_unpushed, missing_on_origin[], remote_checked}` says what [`push`](#push) would send. It comes from local refs only (status never fetches): `on_origin` is `true` when `refs/remotes/origin/<branch>` exists, `false` when the repository has origin refs but not that branch, and `"unknown"` when it has no origin ref at all; `missing_on_origin` lists only new branches with commits of their own, like `push`. `--remote` asks origin with `git ls-remote` instead.
+`ready_to_push{repos[{repo, role, branch, unpushed_commits, on_origin: true|false|"unknown", new_branch}], total_unpushed, missing_on_origin[], remote_checked}` says what [`push`](#push) would send. It comes from local refs only (status never fetches): `on_origin` is `true` when `refs/remotes/origin/<branch>` exists, `false` when the repository has origin refs but not that branch, and `"unknown"` when it has no origin ref at all; `missing_on_origin` lists only new branches with commits of their own, like `push`. `--remote` asks origin with `git ls-remote` instead. Each repository also carries `remote_checked`, `remote_source` (`origin`|`local_refs`) and, from local refs, `local_refs_fetched_at` (mtime of FETCH_HEAD; text: "based on local refs from <time>, may be stale"); the block has `remote_source` (`origin`|`local_refs`|`mixed`). When origin cannot be queried (`--remote`), status never fails: that repository reports `on_origin: null`, `remote_checked: false` and `remote_error: {kind: network|credentials|no_origin|unreachable, message, hint?}`, the text says "origin not checked: <repo> (<kind>: <reason>)", and it is never in `missing_on_origin`.
 
 ```bash
 flutree status feature-login
@@ -792,7 +819,8 @@ package_base:                     # base branch per package (folder name, packag
   core: develop
   ui: main
 hub: acme_hub                     # hub package name, used by link-remote --via-hub
-branch_template: feature/{name}
+branch_template: feature/{name}      # {name}, {ticket} (case kept), {desc}
+branch_pattern: '^feature/[A-Z]+-[0-9]+/.+$'   # optional: refuse other branches
 sdk:
   manager: fvm                    # auto | fvm | puro | none
 sync:
@@ -811,7 +839,7 @@ cleanup:
 - **Import validates, shows the diff and asks.** `profile import` checks the schema (`flutree.profile/v1`), rejects unknown keys and wrong types, validates every value, prints what would change against the stored profile of the same name (`+ key = value`, `~ key: old -> new`, `- key (was old)`) and asks before writing. `--yes` skips the question; without a terminal (or with `--json`) and without `--yes` it is refused and nothing is written, so an unattended run never changes your profiles. `--dry-run` only shows the diff. An unchanged profile is reported as already up to date.
 - **Only https, never executed.** A URL must be `https://` (a plain `http://` URL is refused without connecting), redirects to a non-https URL are refused, the download is limited to 1 MiB and times out after 15 seconds. A failed fetch is a typed error (`Failed to fetch the profile from <url>`, category `git`, exit `1`, the same `fetch failed` family as git) and **leaves the local profile unchanged**. Nothing in the file is ever executed or evaluated.
 - **Sync on demand.** `FLUTREE_PROFILE_SOURCE` (environment variable, wins) or the config key `profile.source` (`flutree config set profile.source <file|https-url>`) name a file or URL; `flutree profile sync` refreshes the local copy with the same validation, diff and confirmation. flutree never fetches a profile automatically.
-- **What each setting does.** `packages`, `base_branch`, `package_base`, `branch_template`, `copy_root_files`, `sdk.manager` and `sync.update_local_base` behave like the [project config](#project-config-per-root-repository) keys of the same name; `hub` names the hub for `link-remote --via-hub` (consulted before the dependency-graph heuristic); `link_remote.*` are defaults for `link-remote` flags; `cleanup.stale_days` is the stale threshold `prune` uses for workspaces of that root when `--stale-days` is not given (a workspace whose root repository cannot be located keeps the global `cleanup.stale_days`).
+- **What each setting does.** `packages`, `base_branch`, `package_base`, `branch_template`, `branch_pattern`, `copy_root_files`, `sdk.manager` and `sync.update_local_base` behave like the [project config](#project-config-per-root-repository) keys of the same name; `hub` names the hub for `link-remote --via-hub` (consulted before the dependency-graph heuristic); `link_remote.*` are defaults for `link-remote` flags; `cleanup.stale_days` is the stale threshold `prune` uses for workspaces of that root when `--stale-days` is not given (a workspace whose root repository cannot be located keeps the global `cleanup.stale_days`).
 - **Precedence**, decided in one place: CLI flags (or MCP arguments) **>** the user's own project section (`config set --project`) **>** the matching profile **>** the global config **>** built-in defaults. The source of each value is `flag`, `project`, `profile:<name>`, `global` or `default`; `project` and `global` are the "user" layer, and the existing spellings are kept for compatibility. `flutree config show --project <root> --origin` prints every effective value with its source.
 - Two layers on purpose: the profile is the **team** layer (shareable, keyed by origin), the project section is **your** local override (keyed by path) and wins over it.
 
@@ -915,7 +943,7 @@ flutree verify-remote feature-login --analyze --json
 Opt-in. While a ticket spans several repositories you resolve packages locally through `pubspec_overrides.yaml`, but CI only sees the committed `pubspec.yaml`. `link-remote` writes temporary **git overrides** pointing at your ticket branches into the `pubspec.yaml` of every repository of the workspace, so CI resolves them too. **This is the one flutree command that edits `pubspec.yaml`**; `create`, `add-repo` and the rest never do.
 
 ```
-flutree link-remote <workspace> [--dry-run] [--on-conflict take-over|keep|abort] [--on-unpushed continue|abort] [--via-hub [--hub <package>]] [--root-only-graph] [--package-overrides graph|all|none] [--offline] [--non-interactive] [--json]
+flutree link-remote <workspace> [--dry-run] [--on-conflict take-over|keep|abort] [--on-unpushed continue|abort] [--via-hub [--hub <package>]] [--root-only-graph] [--package-overrides graph|all|none] [--offline] [--non-interactive] [--yes] [--json]
 ```
 
 | Flag | Type | Default | Description |
@@ -970,12 +998,14 @@ With `--json` it prints `flutree.link_remote/v1`: `{schema, workspace, applied, 
 Removes exactly the managed blocks `link-remote` wrote, gives back the manual entries a take-over kept, and regenerates `pubspec_overrides.yaml`. If nothing else changed, every `pubspec.yaml` ends up byte-identical to its content before `link-remote`. On a workspace that is not linked it does nothing.
 
 ```
-flutree unlink-remote <workspace> [--pin <package>=<ref>]... [--offline] [--force] [--json]
+flutree unlink-remote <workspace> [--pin <package>=<ref>]... [--pin-dependency <package>=<ref>]... [--drop-covered] [--offline] [--force] [--json]
 ```
 
 | Flag | Type | Default | Description |
 |------|------|---------|-------------|
 | `--pin` | string (repeatable) | none | Replace that package's managed override with a pinned git override **outside** the block (same `url` and `path`, `ref` set to the tag or ref you give): the "merge the package, tag it, pin it" step. The ref is first looked up on that package's origin (`git ls-remote` over tags and branches): a tag or a branch of origin is accepted, a full 40-character commit sha cannot be looked up and is accepted with a warning, anything else fails and writes nothing; an origin that cannot be asked is `could not check ref ... on origin: <reason>` |
+| `--pin-dependency` | string (repeatable) | none | Hub release step, root only: edit only the `ref:` line of a regular git dependency of the root `pubspec.yaml` (diff shown first, ref checked on that dependency's origin, no tag ever created, the managed block stays). Reports `pinned_dependencies[]` and which overrides it now covers in `covered[{package, status: covered\|unverified\|not_covered, reason}]`. Not combinable with `--pin` |
+| `--drop-covered` | bool | false | With `--pin-dependency`: remove exactly the covered overrides from the managed block (`dropped[]`), keep the rest. Without it (and without a terminal) they are only reported |
 | `--offline` | bool | false | Skip that ref check (warning; `remote_checked` is `false` in `--json`) |
 | `--force` | bool | false | Remove a managed block even if it was edited by hand. Without it, an edited block makes `unlink-remote` list the changed lines per file, fail with a `precondition` error (exit `1`) and change nothing |
 
@@ -984,6 +1014,7 @@ flutree unlink-remote feature-login
 flutree unlink-remote feature-login --pin core=v1.4.0
 flutree unlink-remote feature-login --pin core=v1.4.0 --offline
 flutree unlink-remote feature-login --force
+flutree unlink-remote feature-login --pin-dependency hub_pkg=v2.1.0 --drop-covered
 ```
 
 With `--json` it prints `flutree.unlink_remote/v1`: `{schema, workspace, unlinked, files[{repo, pubspec, status, pinned?, restored?}], overrides[], warnings?, pins?[{package, ref, kind, checked}], remote_checked}`; `remote_checked` is `true` only when origin was asked about at least one pin (`false` without `--pin`, with `--offline`, or when every pin is a sha). Pinning a package that has no managed override is an input error (exit `2`) and changes nothing.
@@ -1020,6 +1051,21 @@ flutree check-unlinked [path] [--json]
 `path` defaults to the current directory (a `pubspec.yaml` file is accepted too). Exit `0` when there is no block, `1` when there is at least one, `2` for a path that does not exist. `--json` prints `flutree.check_unlinked/v1`: `{schema, path, ok, checked, linked[{file, workspace, line}]}`.
 
 flutree never installs hooks or files in your repositories. Copy-paste snippets for a shared CI template and a user-level global hook (`core.hooksPath`) are in [docs/usage.md](docs/usage.md#check-unlinked).
+
+**No flutree binary on the CI runner?** `flutree check-unlinked --print-ci-snippet <sh|pwsh|github-actions>` (MCP: `check_unlinked` with `ci_snippet`) prints a guard that needs only `git`. It fails when any tracked `pubspec.yaml` has a line `# flutree:managed-begin`, ignores `.dart_tool/`, `build/` and the pub cache, prints every file and line, and finds the same files and lines as `check-unlinked` (which also reads untracked files). POSIX shell version:
+
+```sh
+root=$(git rev-parse --show-toplevel) || exit 1
+rc=0
+git -C "$root" grep -n -E '^[[:space:]]*# flutree:managed-begin([[:space:]]*$| )' -- ':(glob)**/pubspec.yaml' ':(exclude,glob)**/.dart_tool/**' ':(exclude,glob)**/build/**' ':(exclude,glob)**/node_modules/**' ':(exclude,glob)**/.symlinks/**' ':(exclude,glob)**/.pub-cache/**' || rc=$?
+if [ "$rc" -eq 0 ]; then
+  echo "error: the pubspec.yaml lines above hold a flutree link-remote block; run 'flutree unlink-remote <workspace>' before merging" >&2
+  exit 1
+fi
+[ "$rc" -eq 1 ] || exit "$rc"
+```
+
+The PowerShell and GitHub Actions versions, and the "Managed block marker contract v1" (the exact begin and end lines; changing them is a breaking change), are in [docs/usage.md](docs/usage.md#ci-guard-with-no-flutree-binary).
 
 ```bash
 flutree check-unlinked
@@ -1265,10 +1311,11 @@ The VSCode workspace output is minimal and includes `folders` entries only (no `
 
 - `create` requires a final confirmation in interactive mode.
 - `create --yes` only auto-approves together with `--non-interactive`.
-- `create --non-interactive` without `--yes` fails fast by design, and it also requires `--root-repo`.
+- `create --non-interactive` without `--yes` prints the plan, changes nothing and exits `4` (`plan_only`), and it also requires `--root-repo`. `create --dry-run` prints the same plan and exits `0`.
 - `create --non-interactive` requires `--reuse-existing-branch` when the target branch already exists.
-- `complete` requires confirmation unless `--yes` is passed; `complete --non-interactive` without `--yes` fails fast.
-- `add-repo --non-interactive` never prompts and requires explicit `--repo` selectors.
+- `complete` requires confirmation unless `--yes` is passed; `complete --non-interactive` without `--yes` prints the plan and exits `4` (`plan_only`).
+- `add-repo --non-interactive` never prompts and requires explicit `--repo` selectors; without `--yes` it prints the plan and exits `4`.
+- Every command that can ask or write (`create`, `add-repo`, `remove-repo`, `link-remote`, `unlink-remote`, `sync`, `push`, `complete`, `prune`, `doctor --fix`) takes the same two flags: `--non-interactive` (never prompt) and `--yes` (accept the plan). `--non-interactive` without `--yes` prints the plan (text, or the plan document with `--json`), changes nothing and exits `4`.
 
 With `--json`, commands print machine-readable results on stdout and errors as an envelope on stderr:
 
@@ -1286,8 +1333,9 @@ A remote that cannot be reached while syncing (network, authentication, unknown 
 - `1`: every failure that is not an input error: `precondition` (for example `unlink-remote` on an edited block, `remove-repo` on dirty work, `push` of the base branch), `git`, `persistence`, `unexpected`, a failed `verify-remote` or `doctor`
 - `2`: input error or user-cancelled flow (including unknown commands)
 - `3`: only `sync`, when a repository was skipped (dirty, detached, mid-merge, no base) and nothing else failed
+- `4`: plan only, nothing done: a command that can write ran with `--non-interactive` and without `--yes`, printed its plan and changed nothing (error envelope `category: "plan_only"`, `code: 4`, the plan in `details.plan`). Re-run the same command with `--yes` to apply it
 
-The process exit code comes from the error category only: `input` is `2`, any other category is `1`. With `--json` the error envelope carries the `category` (for example `precondition`) and `code` equals the process exit code; scripts that need to tell a refusal from a failure read `category`, not the exit code. Only `sync` exits `3` (its dedicated partial-result path).
+The process exit code comes from the error category only: `input` is `2`, `plan_only` is `4`, any other category is `1`. With `--json` the error envelope carries the `category` (for example `precondition`) and `code` equals the process exit code; scripts that need to tell a refusal from a failure read `category`, not the exit code. Only `sync` exits `3` (its dedicated partial-result path).
 
 ## Registry
 
