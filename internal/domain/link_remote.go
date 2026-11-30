@@ -211,6 +211,9 @@ type LinkRemoteResult struct {
 	Cycles [][]string `json:"cycles"`
 	// Delivery lists what the plan means for package CI and for merging.
 	Delivery []string `json:"delivery"`
+	// ReleasePlan is the full release order, present only when the root
+	// reaches workspace packages through a hub (a member or not).
+	ReleasePlan []ReleaseStep `json:"release_plan,omitempty"`
 }
 
 // UnlinkRemoteInput selects the workspace to unlink. Pin maps a package name
@@ -223,6 +226,16 @@ type UnlinkRemoteInput struct {
 	Force bool
 	// Offline skips the check that every pinned tag exists on its origin.
 	Offline bool
+	// PinDependency maps a regular git dependency of the root pubspec.yaml to
+	// the ref its `ref:` is edited to. It does not unlink: the managed block
+	// stays (minus the entries DropCovered removes).
+	PinDependency map[string]string
+	// DropCovered removes, from the root's managed block, the overrides the
+	// pinned dependencies cover.
+	DropCovered bool
+	// NonInteractive forbids prompts (the diff confirmation and the offer to
+	// drop covered overrides).
+	NonInteractive bool
 }
 
 // UnlinkRemoteFile is one pubspec.yaml unlink-remote handled.
@@ -253,6 +266,11 @@ type UnlinkRemoteResult struct {
 	// or ref when it was not looked up) and whether origin was asked. Omitted
 	// without pins.
 	Pins []UnlinkRemotePin `json:"pins,omitempty"`
+	// PinnedDependencies, Covered and Dropped report --pin-dependency; they are
+	// omitted without it.
+	PinnedDependencies []UnlinkRemotePinnedDependency `json:"pinned_dependencies,omitempty"`
+	Covered            []UnlinkRemoteCovered          `json:"covered,omitempty"`
+	Dropped            []string                       `json:"dropped,omitempty"`
 }
 
 // UnlinkRemotePin is one pin applied by `unlink-remote --pin`.

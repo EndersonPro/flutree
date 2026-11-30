@@ -155,6 +155,9 @@ type PushResult struct {
 	// NotAttempted are the repositories after the failure, never pushed.
 	NotAttempted []PushOutcome `json:"not_attempted"`
 	Warnings     []string      `json:"warnings"`
+	// ReleasePlan is the full release order, present only when the root
+	// reaches workspace packages through a hub (a member or not).
+	ReleasePlan []ReleaseStep `json:"release_plan,omitempty"`
 }
 
 // ToPush lists the steps whose action is push.

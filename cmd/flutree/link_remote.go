@@ -41,7 +41,7 @@ Everything flutree writes sits between '# flutree:managed-begin <workspace>' and
 
 If a package already has a manual entry outside the block you choose take-over (flutree replaces it while linked and gives it back on unlink), keep (leave the manual entry) or abort, with --on-conflict; in a terminal you are asked, without one the default is to abort with an error.
 
-Before anything is decided or written, each referenced branch is looked up on origin with 'git ls-remote --heads'. If origin cannot be queried (authentication, HTTP 403, DNS, timeout) link-remote stops with "could not check branches on origin: <reason>" and --on-unpushed continue does not hide it; --offline plans without that check (warning in the text, remote_checked: false in --json). A branch that is not pushed yet is a warning and you choose continue or abort (--on-unpushed; abort without a terminal). The report ends with the push order: leaf packages first, packages that depend on them next, the root last; packages that override each other (a cycle) are reported, and all of them must be pushed before any of their CI can pass. It also prints what that means for delivery: every repository with a block, packages included, must run unlink-remote (or --pin to the released tag) before merging into its base, and check-unlinked belongs in the CI of every repository. A workspace with packages where nothing would be linked is an error (non-zero), never a silent empty plan. Repositories that track pubspec.lock are reported: it must be refreshed against the remote refs with pub get in a clean checkout of the pushed branch, without pubspec_overrides.yaml (verify-remote only checks the root and never changes pubspec.lock).
+Before anything is decided or written, each referenced branch is looked up on origin with 'git ls-remote --heads'. If origin cannot be queried (authentication, HTTP 403, DNS, timeout) link-remote stops with "could not check branches on origin: <reason>" and --on-unpushed continue does not hide it; --offline plans without that check (warning in the text, remote_checked: false in --json). A branch that is not pushed yet is a warning and you choose continue or abort (--on-unpushed; abort without a terminal). The report ends with the push order: leaf packages first, packages that depend on them next, the root last; packages that override each other (a cycle) are reported, and all of them must be pushed before any of their CI can pass. When the root reaches workspace packages through a hub (a workspace member, or a git dependency of the root that is not a member), the delivery section also prints the full release order, each step with the command that does it or "manual": (1) merge the package PRs; (2) tag the packages, if the team does so; (3) update the hub on a ticket branch to the merged or tagged refs, then merge and tag it; (4) pin the hub tag in the root and remove the overrides it covers ('flutree unlink-remote <workspace> --pin-dependency <hub>=<tag> --drop-covered'); (5) merge the root. --json has the same steps in release_plan[{step, description, command, manual}] (absent without a hub); push --dry-run and status print it too. It also prints what that means for delivery: every repository with a block, packages included, must run unlink-remote (or --pin to the released tag) before merging into its base, and check-unlinked belongs in the CI of every repository. A workspace with packages where nothing would be linked is an error (non-zero), never a silent empty plan. Repositories that track pubspec.lock are reported: it must be refreshed against the remote refs with pub get in a clean checkout of the pushed branch, without pubspec_overrides.yaml (verify-remote only checks the root and never changes pubspec.lock).
 
 pubspec_overrides.yaml of the root and of every package is regenerated so a local 'pub get' keeps resolving to the worktrees.
 
@@ -120,6 +120,24 @@ func renderLinkRemoteDelivery(w io.Writer, result domain.LinkRemoteResult) {
 		fmt.Fprintln(w, "Delivery:")
 		for _, note := range result.Delivery {
 			fmt.Fprintf(w, "  - %s\n", note)
+		}
+	}
+	renderReleasePlan(w, result.ReleasePlan)
+}
+
+// renderReleasePlan prints the release order a hub adds (link-remote, push and
+// status share it): each step with the command that does it, or "(manual)".
+// Nothing is printed without a plan.
+func renderReleasePlan(w io.Writer, steps []domain.ReleaseStep) {
+	if len(steps) == 0 {
+		return
+	}
+	fmt.Fprintln(w, "Release order (the root reaches workspace packages through a hub):")
+	for _, step := range steps {
+		if step.Command != nil {
+			fmt.Fprintf(w, "  %d. %s\n     command: %s\n", step.Step, step.Description, *step.Command)
+		} else {
+			fmt.Fprintf(w, "  %d. %s (manual)\n", step.Step, step.Description)
 		}
 	}
 }

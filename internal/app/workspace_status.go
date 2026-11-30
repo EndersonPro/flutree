@@ -238,6 +238,13 @@ func (s *InspectService) WorkspaceStatusWithRemote(name string, remote bool) (do
 		return domain.WorkspaceStatus{}, err
 	}
 	status.ReadyToPush = &ready
+	// The release order, only when the root reaches packages through a hub. It
+	// never fails the status; without --remote nothing is asked from origin.
+	if port, ok := s.git.(LinkRemoteGitPort); ok {
+		if plan, err := NewLinkRemoteService(s.registry, port, nil).WorkspaceReleasePlan(root.Name, !remote); err == nil {
+			status.ReleasePlan = plan
+		}
+	}
 	return status, nil
 }
 

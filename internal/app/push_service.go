@@ -119,6 +119,12 @@ func (s *PushService) Run(input domain.PushInput) (domain.PushResult, error) {
 		result.Plan = append(result.Plan, step)
 	}
 	result.Warnings = append(result.Warnings, s.worktreeWarnings(root.Name, ordered)...)
+	if source, ok := s.order.(ReleasePlanSource); ok {
+		// Optional: without a hub (or when the plan cannot be built) there is none.
+		if plan, err := source.WorkspaceReleasePlan(root.Name, input.Offline); err == nil {
+			result.ReleasePlan = plan
+		}
+	}
 	if input.Offline {
 		result.Warnings = append(result.Warnings, "Offline: origin was not asked, so the plan comes from local refs only.")
 	}

@@ -353,6 +353,7 @@ func (s *LinkRemoteService) Run(input domain.LinkRemoteInput) (domain.LinkRemote
 		result.Warnings = append(result.Warnings, "Cycle: "+strings.Join(cycle, " and ")+" override each other, so all of them must be pushed before either CI can pass.")
 	}
 	result.Delivery = deliveryNotes(ws, result.Cycles)
+	result.ReleasePlan = s.releasePlan(ws, members, graph, hub, input.Offline)
 	trackedSeen := map[string]bool{}
 	for _, p := range plans {
 		if len(p.entries) == 0 {
@@ -905,6 +906,14 @@ func (s *LinkRemoteService) Unlink(input domain.UnlinkRemoteInput) (domain.Unlin
 	}
 	result := domain.UnlinkRemoteResult{Schema: domain.UnlinkRemoteSchema, Workspace: ws,
 		Files: []domain.UnlinkRemoteFile{}, Overrides: []string{}, RemoteChecked: false}
+	if input.DropCovered && len(input.PinDependency) == 0 {
+		return result, domain.NewError(domain.CategoryInput, 2,
+			"--drop-covered needs --pin-dependency.", "It removes the overrides a pinned dependency covers: flutree unlink-remote <workspace> --pin-dependency <package>=<ref> --drop-covered.", nil)
+	}
+	if len(input.PinDependency) > 0 {
+		// A separate mode: it pins a dependency of the root and does not unlink.
+		return result, s.pinDependencies(input, ws, members, &result)
+	}
 
 	type change struct {
 		member  int
