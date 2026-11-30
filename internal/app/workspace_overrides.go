@@ -7,30 +7,47 @@ import (
 	"github.com/EndersonPro/flutree/internal/domain"
 )
 
+// regenerateOverrideFiles is THE function that writes the pubspec overrides of
+// a workspace: the root override file (and its local git exclude) and the file
+// of every package worktree. create, add-repo, remove-repo, sync, link-remote
+// and unlink-remote all call it, so the same workspace state always gives the
+// same bytes, whether or not the workspace was ever linked (decision A2): a
+// package's file carries path overrides to every sibling workspace package in
+// its resolved graph from create on, plus the entries it already held (the
+// package's own committed overrides stay, see mergeOverrides). extraFor, used
+// only while a workspace is linked, supplies per worktree the swaps of packages
+// that are not workspace members; it is nil otherwise.
+func regenerateOverrideFiles(git interface{ EnsureLocalExclude(string, string) error }, rootPath, rootRepoRoot string, packages []domain.PlannedWorktree, extraFor func(dir string) overrideSet) ([]domain.PackageOverrideResult, error) {
+	var rootExtra overrideSet
+	if extraFor != nil {
+		rootExtra = extraFor(rootPath)
+	}
+	if err := writeOverrideFile(filepath.Join(rootPath, overrideFileName), rootPath, rootRepoRoot, packages, rootExtra); err != nil {
+		return nil, domain.NewError(domain.CategoryPersistence, 5, "Failed to update pubspec_overrides.yaml.", err.Error(), err)
+	}
+	if err := git.EnsureLocalExclude(rootPath, overrideExcludePattern); err != nil {
+		return nil, domain.NewError(domain.CategoryPersistence, 5, "Failed to ignore pubspec_overrides.yaml in .git/info/exclude.", err.Error(), err)
+	}
+	results, err := writePackageOverridesWith(git, packages, extraFor)
+	if err != nil {
+		return nil, domain.NewError(domain.CategoryPersistence, 5, "Failed to update package pubspec_overrides.yaml.", err.Error(), err)
+	}
+	return results, nil
+}
+
 // regenerateWorkspaceOverrides rewrites the pubspec overrides of a workspace
-// from its current members: the root override file (and its local git exclude),
-// the override file of every package worktree, and the .code-workspace file when
-// one exists in containerPath. add-repo uses it today; remove-repo and sync use
-// it to refresh the overrides after the member set or a pubspec changes. It
-// returns the per-package results and wraps every failure in a persistence
-// error, leaving any rollback to the caller.
+// from its current members through regenerateOverrideFiles, and refreshes the
+// .code-workspace file when one exists in containerPath. It returns the
+// per-package results and wraps every failure in a persistence error, leaving
+// any rollback to the caller.
 func regenerateWorkspaceOverrides(git interface{ EnsureLocalExclude(string, string) error }, rootRecord domain.RegistryRecord, packages []domain.RegistryRecord, containerPath string) ([]domain.PackageOverrideResult, error) {
 	overridePackages := make([]domain.PlannedWorktree, 0, len(packages))
 	for _, pkg := range packages {
 		overridePackages = append(overridePackages, plannedFromRecord(pkg))
 	}
-
-	overridePath := filepath.Join(rootRecord.Path, overrideFileName)
-	if err := writeOverrideFile(overridePath, rootRecord.Path, rootRecord.RepoRoot, overridePackages); err != nil {
-		return nil, domain.NewError(domain.CategoryPersistence, 5, "Failed to update pubspec_overrides.yaml.", err.Error(), err)
-	}
-	if err := git.EnsureLocalExclude(rootRecord.Path, overrideExcludePattern); err != nil {
-		return nil, domain.NewError(domain.CategoryPersistence, 5, "Failed to ignore pubspec_overrides.yaml in .git/info/exclude.", err.Error(), err)
-	}
-
-	results, err := writePackageOverrides(git, overridePackages)
+	results, err := regenerateOverrideFiles(git, rootRecord.Path, rootRecord.RepoRoot, overridePackages, nil)
 	if err != nil {
-		return nil, domain.NewError(domain.CategoryPersistence, 5, "Failed to update package pubspec_overrides.yaml.", err.Error(), err)
+		return nil, err
 	}
 
 	workspacePackages := make([]domain.PlannedWorktree, 0, len(packages))
