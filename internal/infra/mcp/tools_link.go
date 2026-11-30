@@ -289,8 +289,9 @@ func sortedPinNames(m map[string]string) []string {
 
 func buildCheckUnlinkedTool() mcplib.Tool {
 	return mcplib.NewTool("check_unlinked",
-		mcplib.WithDescription("READ-ONLY: look for flutree managed blocks (written by link_remote) in the pubspec.yaml files under a path and report them. It is the same check as `flutree check-unlinked`, which CI and git hooks run to stop a temporary link from being merged. Use it before the user merges or pushes to a protected branch, or to see which files of a worktree are still linked (workspace_status shows it per workspace). It only reads files, needs no registry, skips .git, .dart_tool, build and node_modules and never follows symlinks. path is a repository or worktree folder (searched recursively) or a pubspec.yaml; it defaults to the server's working directory. Returns {schema:\"flutree.check_unlinked/v1\", path, ok, checked, linked[{file, workspace, line}]}; ok=false is a normal result (show the files and tell the user to run unlink_remote with the workspace name). Fails with category input when the path does not exist."),
-		mcplib.WithString("path", mcplib.Description("Folder (searched recursively) or pubspec.yaml file to check. Default: the server's working directory.")),
+		mcplib.WithDescription("READ-ONLY: look for flutree managed blocks (written by link_remote) in the pubspec.yaml files under a path and report them. It is the same check as `flutree check-unlinked`, which CI and git hooks run to stop a temporary link from being merged. Use it before the user merges or pushes to a protected branch, or to see which files of a worktree are still linked (workspace_status shows it per workspace). It only reads files, needs no registry, skips .git, .dart_tool, build and node_modules and never follows symlinks. path is a repository or worktree folder (searched recursively) or a pubspec.yaml; it defaults to the server's working directory. Returns {schema:\"flutree.check_unlinked/v1\", path, ok, checked, linked[{file, workspace, line}]}; ok=false is a normal result (show the files and tell the user to run unlink_remote with the workspace name). CI WITHOUT FLUTREE: when the team's shared CI pipeline cannot install flutree, pass ci_snippet (sh, pwsh or github-actions) to get a ready-to-copy guard that needs only git instead of running the check: it fails when any tracked pubspec.yaml has a line '# flutree:managed-begin', ignoring .dart_tool, build, node_modules, .symlinks and .pub-cache, and it finds the same files and lines and gives the same pass/fail as this tool on tracked files (this tool also reads untracked files). Show the snippet to the user to add to their pipeline themselves (flutree never writes it into their repositories); with ci_snippet nothing is checked and path is ignored, and the result is {schema:\"flutree.ci_snippet/v1\", kind, snippet}. Fails with category input when the path does not exist or ci_snippet is not one of sh, pwsh, github-actions."),
+		mcplib.WithString("path", mcplib.Description("Folder (searched recursively) or pubspec.yaml file to check. Default: the server's working directory. Ignored when ci_snippet is given.")),
+		mcplib.WithString("ci_snippet", mcplib.Description("Optional: return a CI guard snippet that needs no flutree binary instead of checking: sh (POSIX shell), pwsh (PowerShell) or github-actions (a workflow step running the sh guard). No default: omit it to run the check.")),
 		mcplib.WithReadOnlyHintAnnotation(true), mcplib.WithDestructiveHintAnnotation(false),
 	)
 }
@@ -298,6 +299,13 @@ func buildCheckUnlinkedTool() mcplib.Tool {
 func makeCheckUnlinkedHandler(svc MCPServices) toolHandler {
 	return func(_ context.Context, req mcplib.CallToolRequest) (*mcplib.CallToolResult, error) {
 		return withPanicRecovery(func() (*mcpCallToolResult, error) {
+			if kind := strings.TrimSpace(req.GetString("ci_snippet", "")); kind != "" {
+				snippet, err := domain.CISnippet(kind)
+				if err != nil {
+					return toToolError(err), nil
+				}
+				return marshalStructured(domain.CISnippetResult{Schema: domain.CISnippetSchema, Kind: kind, Snippet: snippet})
+			}
 			result, err := svc.LinkRemote.CheckUnlinked(strings.TrimSpace(req.GetString("path", "")))
 			if err != nil {
 				return toToolError(err), nil

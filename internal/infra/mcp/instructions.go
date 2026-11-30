@@ -49,7 +49,7 @@ REMOTE LINK (opt-in, the only edit of pubspec.yaml)
 - via_hub=true links the hub (an aggregator package that depends on several other workspace packages) instead of every package behind it; the hub is detected from the dependency graph, pass hub=<package> when it is ambiguous.
 - Tell the user the delivery consequences (result.delivery): a package's CI only passes once the sibling branches it points to are pushed (push_order covers packages, leaf first); every repository with a block, packages included and not only the root, must run unlink_remote (or pin the released tag) before merging into its base; check_unlinked belongs in the CI of every repository, packages included.
 - Tell the user: the pubspec.yaml changes are temporary and uncommitted, which files changed (repos[].pubspec), and that before merging they must run unlink_remote(name) (pin={package: tag} replaces a managed override with a pinned tag/ref outside the block after the package was merged and tagged) or CI's check_unlinked will fail. workspace_status and doctor show whether a workspace is linked (linked, linked_files).
-- check_unlinked(path?) is read-only: ok=false lists the linked files ([{file, workspace, line}]); it is the same check as the CLI 'flutree check-unlinked' that CI and git hooks run. flutree never installs hooks or files in the user's repositories; the snippets are in docs/usage.md.
+- check_unlinked(path?) is read-only: ok=false lists the linked files ([{file, workspace, line}]); it is the same check as the CLI 'flutree check-unlinked' that CI and git hooks run. flutree never installs hooks or files in the user's repositories; the snippets are in docs/usage.md. If the team's shared CI cannot install flutree, call check_unlinked(ci_snippet=sh|pwsh|github-actions) to get a guard that needs only git (it finds the same lines in tracked pubspec.yaml files) and give it to the user to add to their pipeline.
 
 PROJECT CONFIG (local, per root repository)
 - The user may store project defaults for a root repository in their local flutree config (flutree config set --project <root> <key> <value>; nothing is read from the repository): packages, base_branch, package_base.<selector>, branch_template (for example feature/{name}), copy_root_files, sdk.manager and sync.update_local_base. Precedence: explicit tool arguments > project section > matching team profile (see TEAM PROFILES) > global config (get_config) > built-in defaults. plan_create fills what you omit from it, does not ask the user again for what it decides, and reports config_sources ({setting: flag|project|profile:<name>|global|default}) plus config_file (the local config file holding the section) and profile (the team profile applied, when one matched).
@@ -218,7 +218,9 @@ worktrees.
    to the user, and only if they accept losing those edits call again with ` + "`force: true`" + `.
 5. ` + "`check_unlinked {path?}`" + ` is read-only and tells whether any ` + "`pubspec.yaml`" + ` still holds a block (the same
    check as ` + "`flutree check-unlinked`" + `, for CI and git hooks; flutree never installs hooks or files in the
-   repositories). ` + "`workspace_status`" + ` shows ` + "`linked`" + ` and ` + "`linked_files`" + `,
+   repositories). ` + "`check_unlinked {ci_snippet: sh|pwsh|github-actions}`" + ` returns instead a copy-paste CI guard
+   that needs no flutree binary (only git, tracked files), for pipelines that cannot install flutree: show it to the user.
+   ` + "`workspace_status`" + ` shows ` + "`linked`" + ` and ` + "`linked_files`" + `,
    and ` + "`stale_overrides`" + ` (` + "`[{file, package, ref, branch}]`" + `): block overrides whose ref no longer matches the branch
    checked out in the repository they point to; ` + "`doctor`" + ` reports them too. Tell the user to re-run ` + "`link_remote`" + `.
 

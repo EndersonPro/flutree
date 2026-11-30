@@ -425,11 +425,68 @@ jobs:
         run: flutree check-unlinked .
 ```
 
-Without installing anything, the same guard in plain shell:
+### CI guard with no flutree binary
+
+For a shared pipeline that must not install flutree, this guard needs only `git`: it fails when any **tracked** `pubspec.yaml` has a line `# flutree:managed-begin`. It ignores `.dart_tool/`, `build/`, `node_modules/`, `.symlinks/` and `.pub-cache/` at any depth, prints every file and line found (`file:line:text`) and exits non-zero (`1`) when anything is found. It matches exactly what `flutree check-unlinked` matches: a line that, once trimmed, is the begin marker alone or followed by a space (leading and trailing whitespace and CRLF do not matter; `# flutree:managed-beginner` is not a marker). A begin marker without its end is found too (the check looks for begin markers only), and an end marker alone is not a finding. Both guards are tested against `check-unlinked` on the same fixtures (CHK-06).
+
+One difference: the guard reads the files git tracks, while `check-unlinked` reads the folder on disk, untracked files included. On a CI checkout that is the same set.
+
+`flutree check-unlinked --print-ci-snippet <sh|pwsh|github-actions>` prints these texts (the value is required; there is no default, so a missing or unknown value is an input error, exit `2`). It only prints, writes nothing and exits `0`. MCP: `check_unlinked` with `ci_snippet`.
+
+POSIX shell (`sh`):
 
 ```sh
-! grep -rn --include=pubspec.yaml 'flutree:managed-begin' .
+root=$(git rev-parse --show-toplevel) || exit 1
+rc=0
+git -C "$root" grep -n -E '^[[:space:]]*# flutree:managed-begin([[:space:]]*$| )' -- ':(glob)**/pubspec.yaml' ':(exclude,glob)**/.dart_tool/**' ':(exclude,glob)**/build/**' ':(exclude,glob)**/node_modules/**' ':(exclude,glob)**/.symlinks/**' ':(exclude,glob)**/.pub-cache/**' || rc=$?
+if [ "$rc" -eq 0 ]; then
+  echo "error: the pubspec.yaml lines above hold a flutree link-remote block; run 'flutree unlink-remote <workspace>' before merging" >&2
+  exit 1
+fi
+[ "$rc" -eq 1 ] || exit "$rc"
 ```
+
+PowerShell (`pwsh`, also Windows PowerShell 5.1):
+
+```powershell
+$root = git rev-parse --show-toplevel
+if ($LASTEXITCODE -ne 0) { exit 1 }
+git -C $root grep -n -E '^[[:space:]]*# flutree:managed-begin([[:space:]]*$| )' -- ':(glob)**/pubspec.yaml' ':(exclude,glob)**/.dart_tool/**' ':(exclude,glob)**/build/**' ':(exclude,glob)**/node_modules/**' ':(exclude,glob)**/.symlinks/**' ':(exclude,glob)**/.pub-cache/**'
+$rc = $LASTEXITCODE
+if ($rc -eq 0) {
+  [Console]::Error.WriteLine("error: the pubspec.yaml lines above hold a flutree link-remote block; run 'flutree unlink-remote <workspace>' before merging")
+  exit 1
+}
+if ($rc -ne 1) { exit $rc }
+```
+
+GitHub Actions step (`github-actions`, runs the shell guard):
+
+```yaml
+- name: No flutree link-remote block in pubspec.yaml
+  shell: bash
+  run: |
+    root=$(git rev-parse --show-toplevel) || exit 1
+    rc=0
+    git -C "$root" grep -n -E '^[[:space:]]*# flutree:managed-begin([[:space:]]*$| )' -- ':(glob)**/pubspec.yaml' ':(exclude,glob)**/.dart_tool/**' ':(exclude,glob)**/build/**' ':(exclude,glob)**/node_modules/**' ':(exclude,glob)**/.symlinks/**' ':(exclude,glob)**/.pub-cache/**' || rc=$?
+    if [ "$rc" -eq 0 ]; then
+      echo "error: the pubspec.yaml lines above hold a flutree link-remote block; run 'flutree unlink-remote <workspace>' before merging" >&2
+      exit 1
+    fi
+    [ "$rc" -eq 1 ] || exit "$rc"
+```
+
+### Managed block marker contract v1
+
+The block `link-remote` writes into a `pubspec.yaml` is fenced by these two lines. They are a documented, versioned contract that the CI guards above, `check-unlinked`, `unlink-remote` and the teams' own tooling rely on:
+
+```
+# flutree:managed-begin <workspace>
+# flutree:managed-end
+```
+
+- A begin line is a line that, trimmed, is `# flutree:managed-begin` alone or followed by a space and the workspace name.
+- Changing either line, or how a begin line is recognised, is a breaking change: it needs a new contract version (`v2`), a major release and a `docs/MIGRATION.md` entry. Adding lines inside the block (`# flutree:was`, `# flutree:sum`) is not.
 
 User-level global hook (`core.hooksPath`), for every repository of your machine and nothing inside the repositories. This one only blocks pushes to protected branches:
 

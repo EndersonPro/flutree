@@ -250,9 +250,10 @@ These cases cannot be automated until the expected behavior is chosen.
 | --- | --- | --- | --- | --- |
 | CHK-01 | [2.3.0] | covered | `TestCheckUnlinkedExitCodes` in `integration/link_remote_e2e_test.go` |  |
 | CHK-02 | [2.3.0] | covered | `TestCheckUnlinkedExitCodes` in `integration/link_remote_e2e_test.go` |  |
-| CHK-03 | untagged | partial | `TestCheckUnlinkedSkipsGeneratedFoldersAndSymlinks` in `internal/app/link_remote_service_test.go` | Unit level; nested pubspecs scan not asserted end to end. |
-| CHK-04 | untagged | untested |  |  |
-| CHK-05 | untagged | untested |  |  |
+| CHK-03 | untagged | covered | `TestACC_CHK03_NestedPubspecsScannedGeneratedFoldersIgnored` in `integration/acceptance_check_unlinked_test.go`; `TestCheckUnlinkedSkipsGeneratedFoldersAndSymlinks` in `internal/app/link_remote_service_test.go` |  |
+| CHK-04 | untagged | covered | `TestACC_CHK04_WorksOnAFreshRunner` in `integration/acceptance_check_unlinked_test.go` | Fresh HOME, no registry, proxy pointing nowhere. |
+| CHK-05 | untagged | covered | `TestACC_CHK05_BeginWithoutEndFails` in `integration/acceptance_check_unlinked_test.go` |  |
+| CHK-06 | [NEW] | covered | `TestACC_CHK06_CIGuardsMatchCheckUnlinked`, `TestACC_CHK06_PrintCISnippet`, `TestACC_CHK06_CheckUnlinkedKeepsItsBehavior` in `integration/acceptance_check_unlinked_test.go`; `TestDocsEmbedTheCISnippetsAndMarkerContract` in `integration/docs_contract_test.go` | The sh guard (skipped without `sh`) and the pwsh guard (skipped without `pwsh`/`powershell`) find the same files and lines and give the same pass/fail as `check-unlinked`. |
 
 ### 13 verify-remote
 

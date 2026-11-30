@@ -185,6 +185,13 @@ func TestCheckUnlinkedIsReadOnlyAndPassesThePath(t *testing.T) {
 	if _, res := callJSON(t, makeCheckUnlinkedHandler(MCPServices{LinkRemote: &fakeLinkRemoteRunner{err: errors.New("boom")}}), map[string]any{}); !res.IsError {
 		t.Fatal("a service error must be a tool error")
 	}
+	snip, res := callJSON(t, h, map[string]any{"ci_snippet": "pwsh"})
+	if res.IsError || snip["schema"] != domain.CISnippetSchema || snip["kind"] != "pwsh" || !strings.Contains(snip["snippet"].(string), "managed-begin") || len(fake.checks) != 1 {
+		t.Fatalf("ci_snippet result = %v, calls = %v", snip, fake.checks)
+	}
+	if _, bad := callJSON(t, h, map[string]any{"ci_snippet": "bash"}); !bad.IsError {
+		t.Fatal("an unknown ci_snippet is an input error")
+	}
 	tool := buildCheckUnlinkedTool()
 	if tool.Annotations.ReadOnlyHint == nil || !*tool.Annotations.ReadOnlyHint {
 		t.Error("check_unlinked is read-only")
@@ -205,7 +212,7 @@ func TestLinkToolDescriptionsTellAnAgentWhatToAskAndWhatTheyEdit(t *testing.T) {
 		}
 	}
 	check := buildCheckUnlinkedTool().Description
-	for _, want := range []string{"READ-ONLY", "check-unlinked", "unlink_remote"} {
+	for _, want := range []string{"READ-ONLY", "check-unlinked", "unlink_remote", "ci_snippet", "github-actions"} {
 		if !strings.Contains(check, want) {
 			t.Errorf("check_unlinked description lacks %q", want)
 		}

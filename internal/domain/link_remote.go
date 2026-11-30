@@ -1,5 +1,7 @@
 package domain
 
+import "strings"
+
 // Schemas of the link-remote family of JSON documents.
 const (
 	LinkRemoteSchema    = "flutree.link_remote/v1"
@@ -309,4 +311,78 @@ type CheckUnlinkedResult struct {
 	OK      bool         `json:"ok"`
 	Checked int          `json:"checked"`
 	Linked  []LinkedFile `json:"linked"`
+}
+
+// ManagedBlockContract is the version of the managed block marker contract: the
+// exact begin and end lines above. Changing either line, or how a begin marker
+// is recognised, is a breaking change and bumps this version.
+const ManagedBlockContract = "v1"
+
+// CISnippetSchema is the schema of `check-unlinked --print-ci-snippet --json`
+// and of the check_unlinked MCP result when ci_snippet is given.
+const CISnippetSchema = "flutree.ci_snippet/v1"
+
+// CI snippet kinds accepted by `check-unlinked --print-ci-snippet`.
+const (
+	CISnippetSh            = "sh"
+	CISnippetPwsh          = "pwsh"
+	CISnippetGitHubActions = "github-actions"
+)
+
+// CISnippetKinds lists the accepted kinds in documentation order.
+var CISnippetKinds = []string{CISnippetSh, CISnippetPwsh, CISnippetGitHubActions}
+
+// ciSnippetSh is the dependency-free guard for POSIX shell. It finds exactly
+// what `flutree check-unlinked` finds in tracked files: a line that, once
+// trimmed, is the begin marker alone or followed by a space, in a pubspec.yaml
+// outside .dart_tool, build, node_modules, .symlinks and .pub-cache. It is safe
+// under `set -e`.
+const ciSnippetSh = `root=$(git rev-parse --show-toplevel) || exit 1
+rc=0
+git -C "$root" grep -n -E '^[[:space:]]*# flutree:managed-begin([[:space:]]*$| )' -- ':(glob)**/pubspec.yaml' ':(exclude,glob)**/.dart_tool/**' ':(exclude,glob)**/build/**' ':(exclude,glob)**/node_modules/**' ':(exclude,glob)**/.symlinks/**' ':(exclude,glob)**/.pub-cache/**' || rc=$?
+if [ "$rc" -eq 0 ]; then
+  echo "error: the pubspec.yaml lines above hold a flutree link-remote block; run 'flutree unlink-remote <workspace>' before merging" >&2
+  exit 1
+fi
+[ "$rc" -eq 1 ] || exit "$rc"
+`
+
+// ciSnippetPwsh is the same guard for PowerShell (Windows PowerShell 5.1 and
+// PowerShell 7).
+const ciSnippetPwsh = `$root = git rev-parse --show-toplevel
+if ($LASTEXITCODE -ne 0) { exit 1 }
+git -C $root grep -n -E '^[[:space:]]*# flutree:managed-begin([[:space:]]*$| )' -- ':(glob)**/pubspec.yaml' ':(exclude,glob)**/.dart_tool/**' ':(exclude,glob)**/build/**' ':(exclude,glob)**/node_modules/**' ':(exclude,glob)**/.symlinks/**' ':(exclude,glob)**/.pub-cache/**'
+$rc = $LASTEXITCODE
+if ($rc -eq 0) {
+  [Console]::Error.WriteLine("error: the pubspec.yaml lines above hold a flutree link-remote block; run 'flutree unlink-remote <workspace>' before merging")
+  exit 1
+}
+if ($rc -ne 1) { exit $rc }
+`
+
+// CISnippet returns the CI guard snippet of the given kind. It is the single
+// source of the text the README and docs/usage.md embed.
+func CISnippet(kind string) (string, error) {
+	switch kind {
+	case CISnippetSh:
+		return ciSnippetSh, nil
+	case CISnippetPwsh:
+		return ciSnippetPwsh, nil
+	case CISnippetGitHubActions:
+		var b strings.Builder
+		b.WriteString("- name: No flutree link-remote block in pubspec.yaml\n  shell: bash\n  run: |\n")
+		for _, line := range strings.Split(strings.TrimRight(ciSnippetSh, "\n"), "\n") {
+			b.WriteString("    " + line + "\n")
+		}
+		return b.String(), nil
+	}
+	return "", NewError(CategoryInput, 2, "Unknown CI snippet '"+kind+"'.",
+		"Use one of: "+strings.Join(CISnippetKinds, ", ")+".", nil)
+}
+
+// CISnippetResult is the JSON form of a CI snippet.
+type CISnippetResult struct {
+	Schema  string `json:"schema"`
+	Kind    string `json:"kind"`
+	Snippet string `json:"snippet"`
 }
