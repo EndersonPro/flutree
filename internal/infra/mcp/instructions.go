@@ -253,7 +253,7 @@ details ` + "`{repo, branch, ahead, behind}`" + `) before anything is created. N
 one repository (local and/or origin) at the SAME commit are one branch (the local one is reused, it tracks the remote's
 real spelling; branch_plan[].case_variants lists them and resolution is "same_commit"). At DIFFERENT commits the plan is
 refused (precondition, details.refs[{ref, commit, against[{other, ahead, behind}]}]): show the refs to the user, ask which
-one, then pass branch_for={"<repo>": "<exact branch>"} (branch still applies to the other repositories). A branch already
+one, then pass branch_for={"<repo>": "<exact branch>"} (branch still applies to the other repositories). On a case-insensitive file system (macOS, Windows) only the local spelling can work: the hint offers just that one, and an origin spelling that collides by case with a local branch is refused at plan time (nothing created). A branch already
 checked out in another worktree refuses the plan with an error that names it (details {repo, branch, worktree, registered,
 workspace}): show it to the user; for a REGISTERED workspace worktree the error names that workspace: suggest working
 in it (get_status, add_repo to grow it) or completing it first, or another branch. A second checkout of a branch is never made. An unreachable origin is a typed fetch error ("fetch failed"); only with

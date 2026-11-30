@@ -75,6 +75,11 @@ Each item states what changed, who is affected and what to do.
   adds `case_variants` and `resolution: "same_commit"`). At different commits it still refuses
   (`precondition`), now with `details.refs[]` (each ref, its `commit` and `against[]` ahead/behind) and a
   hint that points to `--branch-for <repo>=<exact ref>` (repeatable; MCP `branch_for`).
+- On a case-insensitive file system (macOS, Windows; flutree reads git's `core.ignorecase`) a local
+  branch cannot sit next to one spelled differently only by case. There the different-commits hint offers
+  only the local spelling, and picking the remote spelling while the local one exists is refused at plan time
+  (`precondition`, exit 1, nothing created) naming both spellings; use `--branch-for <repo>=<local spelling>`
+  or rename the local branch (`git branch -m`).
 - A branch checked out in another worktree is refused naming that worktree (`details {repo, branch,
   worktree, registered, workspace}`), for plain `create` and `--from-existing`. When that worktree
   belongs to a registered workspace the hint names it and suggests working in it (`flutree status <workspace>`,
