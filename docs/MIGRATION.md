@@ -8,7 +8,7 @@ here (see "Versioning and deprecation" in `CONTRIBUTING.md`).
 
 Each item states what changed, who is affected and what to do.
 
-## 2.4.0
+## Next release (unreleased)
 
 ### Changed: package overrides are the same whether or not the workspace was linked
 
@@ -59,20 +59,6 @@ Each item states what changed, who is affected and what to do.
   documented, versioned contract (v1, docs/usage.md): changing them is a breaking change. **Who is affected:**
   nobody; this only documents what already was.
 
-### Deprecated
-
-- Nothing is renamed or removed by the options change above; no form is deprecated.
-
-### Fixed: sync in linked workspaces and push to an existing branch
-
-- `flutree sync` on a workspace linked by `link-remote` now works when the only uncommitted change of a
-  repository is the managed block: the block is set aside during the update and restored (or regenerated
-  when upstream changed the `pubspec.yaml`); `sync --offline` also keeps the link refresh offline.
-- `flutree push` and `status` (`ready_to_push`) compare a branch that already exists on origin with
-  `origin/<branch>` itself, not with every origin ref: a ticket branch fast-forwarded to a newer
-  `origin/main` is pushed, and a branch that only lags behind its own remote branch is skipped as
-  "behind origin". **Who is affected:** nobody who relied on the old, wrong "up to date" answer.
-
 ### New: MCP version drift warning
 
 - Every MCP tool result adds `server_outdated: {running, installed, hint: "restart the MCP client to load
@@ -81,18 +67,6 @@ Each item states what changed, who is affected and what to do.
   for about 60 seconds. `flutree mcp doctor` adds `running_version`, `installed_version` and
   `server_outdated` (`--json`) and a `versions:` line. Nothing is restarted or killed. **Who is affected:**
   nobody: the fields are additive and absent when the versions match.
-
-### New: create --from-existing
-
-- `flutree create --from-existing` (MCP `from_existing` on `plan_create` and `create_workspace`) joins or
-  restores a ticket whose branches already exist. Per repository it uses the existing local or `origin`
-  branch (case-insensitive match, real name reported), creates it from the base branch only when neither
-  has it, fetches `origin` (never resets, rebases or forces), tracks `origin/<branch>`, fast-forwards a
-  local branch that is behind and keeps one that holds commits of its own. A branch that diverged from
-  `origin` refuses the create before anything is made (`precondition`, `details {repo, branch, ahead,
-  behind}`). `--json` / the plan add `branch_plan`; the result adds `linked`, `linked_files`,
-  `linked_as` and `warnings`. `--offline` (MCP `offline`) reads local refs. **Who is affected:** nobody:
-  the flags are new, plain `create` and `--reuse-existing-branch` behave as before.
 
 ### New: case-variant branches, --branch-for and --reuse-worktree
 
@@ -106,6 +80,34 @@ Each item states what changed, who is affected and what to do.
   reused with `--reuse-worktree` (MCP `reuse_worktree`). flutree never makes a second checkout of a branch.
   **Who is affected:** nobody who relied on git's own "already checked out" failure text; the new flags
   are additive and the refusal still exits non-zero with nothing created.
+
+### Deprecated
+
+- Nothing is renamed or removed by the options change above; no form is deprecated.
+
+## 2.4.0
+
+### Fixed: sync in linked workspaces and push to an existing branch
+
+- `flutree sync` on a workspace linked by `link-remote` now works when the only uncommitted change of a
+  repository is the managed block: the block is set aside during the update and restored (or regenerated
+  when upstream changed the `pubspec.yaml`); `sync --offline` also keeps the link refresh offline.
+- `flutree push` and `status` (`ready_to_push`) compare a branch that already exists on origin with
+  `origin/<branch>` itself, not with every origin ref: a ticket branch fast-forwarded to a newer
+  `origin/main` is pushed, and a branch that only lags behind its own remote branch is skipped as
+  "behind origin". **Who is affected:** nobody who relied on the old, wrong "up to date" answer.
+
+### New: create --from-existing
+
+- `flutree create --from-existing` (MCP `from_existing` on `plan_create` and `create_workspace`) joins or
+  restores a ticket whose branches already exist. Per repository it uses the existing local or `origin`
+  branch (case-insensitive match, real name reported), creates it from the base branch only when neither
+  has it, fetches `origin` (never resets, rebases or forces), tracks `origin/<branch>`, fast-forwards a
+  local branch that is behind and keeps one that holds commits of its own. A branch that diverged from
+  `origin` refuses the create before anything is made (`precondition`, `details {repo, branch, ahead,
+  behind}`). `--json` / the plan add `branch_plan`; the result adds `linked`, `linked_files`,
+  `linked_as` and `warnings`. `--offline` (MCP `offline`) reads local refs. **Who is affected:** nobody:
+  the flags are new, plain `create` and `--reuse-existing-branch` behave as before.
 
 ### New: sync
 
