@@ -396,7 +396,7 @@ Then:
 ```bash
 flutree list                       # workspaces of the current repo (global outside a repo)
 flutree pubget feature-login       # pub get across packages, root last
-flutree add-repo feature-login --repo analytics --non-interactive
+flutree add-repo feature-login --repo analytics --non-interactive --yes
 flutree complete feature-login --yes
 ```
 
@@ -559,8 +559,8 @@ On a workspace that `link-remote` linked, `add-repo` re-runs `link-remote` so th
 
 ```bash
 flutree add-repo feature-login
-flutree add-repo feature-login --repo core --sync-policy never --non-interactive
-flutree add-repo feature-login --repo hub:pkg_a --repo hub:pkg_b --package-base hub=main --non-interactive
+flutree add-repo feature-login --repo core --sync-policy never --non-interactive --yes
+flutree add-repo feature-login --repo hub:pkg_a --repo hub:pkg_b --package-base hub=main --non-interactive --yes
 ```
 
 ### remove-repo
@@ -596,7 +596,7 @@ Some repositories have no `pubspec.yaml` at their root: their packages live one 
 
 ```bash
 flutree create abc-1 --scope ~/code --root-repo app --package hub:pkg_a --package hub:pkg_b --package-base hub=main --yes --non-interactive
-flutree add-repo abc-1 --scope ~/code --repo hub:pkg_c --non-interactive      # joins the same hub worktree
+flutree add-repo abc-1 --scope ~/code --repo hub:pkg_c --non-interactive --yes  # joins the same hub worktree
 ```
 
 - **Selection never guesses.** In a terminal the wizards list every package as its own row (`hub:pkg_a`). With `--non-interactive`, `--json` or MCP, the bare repository name (`--package hub`) is an `input` error (exit `2`) that lists the candidates (`hub:pkg_a`, `hub:pkg_b`); discovery lists them too (`discover_repos`, `inspect_repo`). A root repository needs its own `pubspec.yaml`; the subpath form is for packages. `<repo>` is a name or a path, the subpath is relative to the repository root and may be deeper than one level when you name it yourself.
@@ -926,7 +926,7 @@ flutree verify-remote feature-login --analyze --json
 Opt-in. While a ticket spans several repositories you resolve packages locally through `pubspec_overrides.yaml`, but CI only sees the committed `pubspec.yaml`. `link-remote` writes temporary **git overrides** pointing at your ticket branches into the `pubspec.yaml` of every repository of the workspace, so CI resolves them too. **This is the one flutree command that edits `pubspec.yaml`**; `create`, `add-repo` and the rest never do.
 
 ```
-flutree link-remote <workspace> [--dry-run] [--on-conflict take-over|keep|abort] [--on-unpushed continue|abort] [--via-hub [--hub <package>]] [--root-only-graph] [--package-overrides graph|all|none] [--offline] [--non-interactive] [--json]
+flutree link-remote <workspace> [--dry-run] [--on-conflict take-over|keep|abort] [--on-unpushed continue|abort] [--via-hub [--hub <package>]] [--root-only-graph] [--package-overrides graph|all|none] [--offline] [--non-interactive] [--yes] [--json]
 ```
 
 | Flag | Type | Default | Description |
@@ -1294,10 +1294,11 @@ The VSCode workspace output is minimal and includes `folders` entries only (no `
 
 - `create` requires a final confirmation in interactive mode.
 - `create --yes` only auto-approves together with `--non-interactive`.
-- `create --non-interactive` without `--yes` fails fast by design, and it also requires `--root-repo`.
+- `create --non-interactive` without `--yes` prints the plan, changes nothing and exits `4` (`plan_only`), and it also requires `--root-repo`. `create --dry-run` prints the same plan and exits `0`.
 - `create --non-interactive` requires `--reuse-existing-branch` when the target branch already exists.
-- `complete` requires confirmation unless `--yes` is passed; `complete --non-interactive` without `--yes` fails fast.
-- `add-repo --non-interactive` never prompts and requires explicit `--repo` selectors.
+- `complete` requires confirmation unless `--yes` is passed; `complete --non-interactive` without `--yes` prints the plan and exits `4` (`plan_only`).
+- `add-repo --non-interactive` never prompts and requires explicit `--repo` selectors; without `--yes` it prints the plan and exits `4`.
+- Every command that can ask or write (`create`, `add-repo`, `remove-repo`, `link-remote`, `unlink-remote`, `sync`, `push`, `complete`, `prune`, `doctor --fix`) takes the same two flags: `--non-interactive` (never prompt) and `--yes` (accept the plan). `--non-interactive` without `--yes` prints the plan (text, or the plan document with `--json`), changes nothing and exits `4`.
 
 With `--json`, commands print machine-readable results on stdout and errors as an envelope on stderr:
 
@@ -1315,8 +1316,9 @@ A remote that cannot be reached while syncing (network, authentication, unknown 
 - `1`: every failure that is not an input error: `precondition` (for example `unlink-remote` on an edited block, `remove-repo` on dirty work, `push` of the base branch), `git`, `persistence`, `unexpected`, a failed `verify-remote` or `doctor`
 - `2`: input error or user-cancelled flow (including unknown commands)
 - `3`: only `sync`, when a repository was skipped (dirty, detached, mid-merge, no base) and nothing else failed
+- `4`: plan only, nothing done: a command that can write ran with `--non-interactive` and without `--yes`, printed its plan and changed nothing (error envelope `category: "plan_only"`, `code: 4`, the plan in `details.plan`). Re-run the same command with `--yes` to apply it
 
-The process exit code comes from the error category only: `input` is `2`, any other category is `1`. With `--json` the error envelope carries the `category` (for example `precondition`) and `code` equals the process exit code; scripts that need to tell a refusal from a failure read `category`, not the exit code. Only `sync` exits `3` (its dedicated partial-result path).
+The process exit code comes from the error category only: `input` is `2`, `plan_only` is `4`, any other category is `1`. With `--json` the error envelope carries the `category` (for example `precondition`) and `code` equals the process exit code; scripts that need to tell a refusal from a failure read `category`, not the exit code. Only `sync` exits `3` (its dedicated partial-result path).
 
 ## Registry
 

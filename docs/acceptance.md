@@ -59,7 +59,7 @@ These cases cannot be automated until the expected behavior is chosen.
 | INV-01 | untagged | covered | `TestCreateLinkAndCompleteLeaveEveryRepoCleanExceptTheManagedBlock` in `integration/clean_status_e2e_test.go`<br>`TestProfileCommandsNeverTouchTheProductRepositories` in `integration/clean_status_e2e_test.go` | Not asserted after every command. |
 | INV-02 | untagged | untested |  |  |
 | INV-03 | untagged | partial | `TestBugJSONErrorCodeMatchesExitCode` in `integration/bugs_e2e_test.go`<br>`TestE2EJSONOutputIsTheOnlyStdoutContent` in `integration/workflow_e2e_test.go` | Not asserted for every command. |
-| INV-04 | untagged | partial | `TestACC_MCP01_EveryMutatingToolNeedsConfirmationAndChangesNothingWithoutIt` in `integration/acceptance_lifecycle_test.go`<br>`TestPruneDryRunAndNoTerminalChangeNothing` in `integration/cleanup_e2e_test.go` | MCP and prune covered; CLI-wide table missing. |
+| INV-04 | untagged | covered | `TestACC_MCP01_EveryMutatingToolNeedsConfirmationAndChangesNothingWithoutIt` in `integration/acceptance_lifecycle_test.go`<br>`TestPruneDryRunAndNoTerminalChangeNothing` in `integration/cleanup_e2e_test.go`<br>`TestACC_PAR_EveryCommandAcceptsTheSameTwoFlagsAndIsPlanOnlyWithoutYes` in `integration/acceptance_noninteractive_test.go` | CLI-wide table: every writing command without `--yes` in non-interactive mode prints the plan, changes nothing and exits 4. |
 | INV-05 | untagged | partial | `TestLinkRemoteRelinkIsIdempotent` in `integration/link_remote_e2e_test.go` | `config show` on a fresh HOME writes a scaffold file. |
 | INV-06 | untagged | partial | `TestStateFetchFailureIsATypedErrorNamingTheRepoAndTheRemote` in `integration/state_e2e_test.go`<br>`TestVerifyRemoteReportsNetworkFailures` in `integration/verify_remote_e2e_test.go` | Not asserted for every network command. |
 | INV-07 | untagged | partial | `TestVerifyRemoteInterruptRemovesTheCopyAndLeavesTheWorkspaceUntouched` in `integration/verify_remote_e2e_test.go` | verify-remote only; create/link-remote SIGINT untested. |
@@ -113,7 +113,7 @@ These cases cannot be automated until the expected behavior is chosen.
 
 | ID | Tag | Status | Test(s) | Note |
 | --- | --- | --- | --- | --- |
-| CRT-01 | [2.3.0] | covered | `TestE2EMCPPlanCreateHasNoSideEffects` in `integration/mcp_server_e2e_test.go` |  |
+| CRT-01 | [2.3.0] | covered | `TestE2EMCPPlanCreateHasNoSideEffects` in `integration/mcp_server_e2e_test.go`<br>`TestACC_CRT01_CreateDryRunPrintsThePlanAndWritesNothing` in `integration/acceptance_noninteractive_test.go` | `create --dry-run` too: same plan as `--non-interactive`, exit 0, nothing written. |
 | CRT-02 | [2.3.0] | covered | `TestACC_CRT02_SingleRepoCreateMakesWorktreeBranchRegistryAndWorkspaceFileButNoOverrides` in `integration/acceptance_setup_test.go` |  |
 | CRT-03 | [2.3.0] | covered | `TestE2EPackageOverridesRealDartResolvesFromWorktrees` in `integration/package_overrides_e2e_test.go`<br>`TestE2ERealDartResolvesMultiRepoWorkspace` in `integration/overrides_e2e_test.go` |  |
 | CRT-04 | [2.3.0] | covered | `TestACC_CRT04_HubWorkspaceRootResolvesPackagesFromTheWorktreesThoughReachedViaTheHub` in `integration/acceptance_setup_test.go` |  |
@@ -361,15 +361,30 @@ These cases cannot be automated until the expected behavior is chosen.
 | PLAT-04 | untagged | untested |  | minimum supported git and latest: CI uses the runner git only. |
 | PLAT-05 | untagged | untested |  | `go test -race`: Not part of CI. |
 
+### 22 CLI parity of the non-interactive options [NEW]
+
+| ID | Tag | Status | Test(s) | Note |
+| --- | --- | --- | --- | --- |
+| PAR-01 | [NEW] | covered | `TestACC_PAR_EveryCommandAcceptsTheSameTwoFlagsAndIsPlanOnlyWithoutYes/create` in `integration/acceptance_noninteractive_test.go`<br>`TestACC_PAR_YesStillAppliesThePlan` in `integration/acceptance_noninteractive_test.go` | `create` accepts `--non-interactive` and `--yes`; without `--yes` it prints the plan (text and `--json`: `category: plan_only`, `code: 4`) and changes nothing. |
+| PAR-02 | [NEW] | covered | `TestACC_PAR_EveryCommandAcceptsTheSameTwoFlagsAndIsPlanOnlyWithoutYes/add-repo` in `integration/acceptance_noninteractive_test.go`<br>`TestACC_PAR_YesStillAppliesThePlan` in `integration/acceptance_noninteractive_test.go` | `add-repo` accepts `--non-interactive` and `--yes`; without `--yes` it prints the plan (text and `--json`: `category: plan_only`, `code: 4`) and changes nothing. |
+| PAR-03 | [NEW] | covered | `TestACC_PAR_EveryCommandAcceptsTheSameTwoFlagsAndIsPlanOnlyWithoutYes/remove-repo` in `integration/acceptance_noninteractive_test.go`<br>`TestACC_PAR_YesStillAppliesThePlan` in `integration/acceptance_noninteractive_test.go` | `remove-repo` accepts `--non-interactive` and `--yes`; without `--yes` it prints the plan (text and `--json`: `category: plan_only`, `code: 4`) and changes nothing. |
+| PAR-04 | [NEW] | covered | `TestACC_PAR_EveryCommandAcceptsTheSameTwoFlagsAndIsPlanOnlyWithoutYes/link-remote` in `integration/acceptance_noninteractive_test.go`<br>`TestACC_PAR_YesStillAppliesThePlan` in `integration/acceptance_noninteractive_test.go` | `link-remote` accepts `--non-interactive` and `--yes`; without `--yes` it prints the plan (text and `--json`: `category: plan_only`, `code: 4`) and changes nothing. |
+| PAR-05 | [NEW] | covered | `TestACC_PAR_EveryCommandAcceptsTheSameTwoFlagsAndIsPlanOnlyWithoutYes/unlink-remote` in `integration/acceptance_noninteractive_test.go`<br>`TestACC_PAR_YesStillAppliesThePlan` in `integration/acceptance_noninteractive_test.go` | `unlink-remote` accepts `--non-interactive` and `--yes`; without `--yes` it prints the plan (text and `--json`: `category: plan_only`, `code: 4`) and changes nothing. |
+| PAR-06 | [NEW] | covered | `TestACC_PAR_EveryCommandAcceptsTheSameTwoFlagsAndIsPlanOnlyWithoutYes/sync` in `integration/acceptance_noninteractive_test.go`<br>`TestACC_PAR_YesStillAppliesThePlan` in `integration/acceptance_noninteractive_test.go` | `sync` accepts `--non-interactive` and `--yes`; without `--yes` it prints the plan (text and `--json`: `category: plan_only`, `code: 4`) and changes nothing. |
+| PAR-07 | [NEW] | covered | `TestACC_PAR_EveryCommandAcceptsTheSameTwoFlagsAndIsPlanOnlyWithoutYes/push` in `integration/acceptance_noninteractive_test.go`<br>`TestACC_PAR_YesStillAppliesThePlan` in `integration/acceptance_noninteractive_test.go` | `push` accepts `--non-interactive` and `--yes`; without `--yes` it prints the plan (text and `--json`: `category: plan_only`, `code: 4`) and changes nothing. |
+| PAR-08 | [NEW] | covered | `TestACC_PAR_EveryCommandAcceptsTheSameTwoFlagsAndIsPlanOnlyWithoutYes/complete` in `integration/acceptance_noninteractive_test.go`<br>`TestACC_PAR_YesStillAppliesThePlan` in `integration/acceptance_noninteractive_test.go` | `complete` accepts `--non-interactive` and `--yes`; without `--yes` it prints the plan (text and `--json`: `category: plan_only`, `code: 4`) and changes nothing. |
+| PAR-09 | [NEW] | covered | `TestACC_PAR_EveryCommandAcceptsTheSameTwoFlagsAndIsPlanOnlyWithoutYes/prune` in `integration/acceptance_noninteractive_test.go`<br>`TestACC_PAR_YesStillAppliesThePlan` in `integration/acceptance_noninteractive_test.go` | `prune` accepts `--non-interactive` and `--yes`; without `--yes` it prints the plan (text and `--json`: `category: plan_only`, `code: 4`) and changes nothing. |
+| PAR-10 | [NEW] | covered | `TestACC_PAR_EveryCommandAcceptsTheSameTwoFlagsAndIsPlanOnlyWithoutYes/doctor_--fix` in `integration/acceptance_noninteractive_test.go`<br>`TestACC_PAR_YesStillAppliesThePlan` in `integration/acceptance_noninteractive_test.go` | `doctor --fix` accepts `--non-interactive` and `--yes`; without `--yes` it prints the plan (text and `--json`: `category: plan_only`, `code: 4`) and changes nothing. |
+
 ## Summary
 
 | Status | IDs |
 | --- | --- |
-| covered | 77 |
-| partial | 42 |
+| covered | 88 |
+| partial | 41 |
 | untested | 44 |
 | missing | 0 |
 | needs decision | 27 |
-| total | 190 |
+| total | 200 |
 
 `PLAT-01`..`PLAT-05` are the platform matrix rows of catalog section 21 and carry no catalog ID of their own.

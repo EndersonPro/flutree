@@ -305,7 +305,7 @@ flutree verify-remote auth-fix --analyze --json
 
 ## link-remote
 
-`flutree link-remote <workspace> [--dry-run] [--on-conflict take-over|keep|abort] [--on-unpushed continue|abort] [--via-hub [--hub <package>]] [--root-only-graph] [--package-overrides graph|all|none] [--offline] [--non-interactive] [--json]`
+`flutree link-remote <workspace> [--dry-run] [--on-conflict take-over|keep|abort] [--on-unpushed continue|abort] [--via-hub [--hub <package>]] [--root-only-graph] [--package-overrides graph|all|none] [--offline] [--non-interactive] [--yes] [--json]`
 
 Opt-in, and the one place where flutree edits `pubspec.yaml`. While a ticket spans several repositories you resolve packages locally through `pubspec_overrides.yaml`, but CI resolves the committed `pubspec.yaml`. `link-remote` writes git overrides into the `pubspec.yaml` files of the workspace:
 
@@ -510,15 +510,32 @@ git config --global core.hooksPath ~/.config/git/hooks
 
 Note that `core.hooksPath` replaces the per-repository `.git/hooks` for every repository, so merge it with hooks you already use. The hook checks the working tree, not the pushed commits.
 
+## Non-interactive use (`--non-interactive`, `--yes`, `--dry-run`)
+
+Every command that can ask or write takes the same two flags: `create`, `add-repo`, `remove-repo`, `link-remote`, `unlink-remote`, `sync`, `push`, `complete`, `prune` and `doctor --fix`.
+
+- `--non-interactive` never prompts.
+- `--yes` accepts the plan that was shown and applies it.
+- `--non-interactive` without `--yes` prints the plan (text, or JSON with `--json`), changes nothing and exits `4` with the error envelope `category: "plan_only"`, `code: 4` (the plan is on stdout and in `details.plan`). Re-run the same command with `--yes` to apply.
+- `create --dry-run` prints the same plan and exits `0`; `--json` prints the document `plan_create` returns.
+- Without `--non-interactive` nothing changes: a terminal asks, no terminal and no `--yes` refuses with exit `2` (`complete`, `remove-repo`, `sync`, `doctor --fix`) or stays a dry run (`push`, `prune`).
+
+```bash
+flutree create feature-login --root-repo app --no-package --dry-run
+flutree complete feature-login --non-interactive          # plan, exit 4
+flutree complete feature-login --non-interactive --yes    # applies
+```
+
 ## Exit and Error Behavior
 
 Exit code contract:
 - `0` success
 - `1` operational/precondition/process/git/update failure
-- `2` input/cancel errors (invalid args, declined confirmation, missing explicit non-interactive confirmation)
+- `2` input/cancel errors (invalid args, declined confirmation, no terminal and no `--yes`)
 - `3` only `sync`, when a repository was skipped and nothing else failed
+- `4` plan only, nothing done: `--non-interactive` without `--yes` on a command that can write (`create`, `add-repo`, `remove-repo`, `link-remote`, `unlink-remote`, `sync`, `push`, `complete`, `prune`, `doctor --fix`). The plan is printed (text, or the plan document with `--json`) and the error envelope has `category: "plan_only"`, `code: 4` and the plan in `details.plan`. Re-run with `--yes` to apply it. MCP equivalent: `confirm` omitted returns the plan.
 
-The exit code comes from the error category: `input` is `2`, every other category (`precondition`, `git`, `persistence`, `unexpected`) is `1`. Refusals such as `unlink-remote` on an edited block, `remove-repo` on dirty work or `push` of the base branch are `precondition` errors and exit `1`. With `--json` the error envelope has `category` and `code` (equal to the exit code); read `category` to tell a refusal from a failure.
+The exit code comes from the error category: `input` is `2`, `plan_only` is `4`, every other category (`precondition`, `git`, `persistence`, `unexpected`) is `1`. Refusals such as `unlink-remote` on an edited block, `remove-repo` on dirty work or `push` of the base branch are `precondition` errors and exit `1`. With `--json` the error envelope has `category` and `code` (equal to the exit code); read `category` to tell a refusal from a failure.
 
 Unexpected errors are reported as a concise `[unexpected] Command failed.` message.
 
@@ -581,8 +598,8 @@ Examples:
 
 ```bash
 flutree add-repo feature-login --scope ~/code --repo core-pkg
-flutree add-repo feature-login --scope ~/code --repo core-pkg --package-branch-source core-pkg=feature/core --package-base core-pkg=main --sync-policy always --non-interactive --reuse-existing-branch
-flutree add-repo feature-login --scope ~/code --repo core-pkg --sync-policy never --non-interactive
+flutree add-repo feature-login --scope ~/code --repo core-pkg --package-branch-source core-pkg=feature/core --package-base core-pkg=main --sync-policy always --non-interactive --yes --reuse-existing-branch
+flutree add-repo feature-login --scope ~/code --repo core-pkg --sync-policy never --non-interactive --yes
 ```
 
 ## remove-repo
