@@ -120,13 +120,6 @@ func (s *linkScenario) link(t *testing.T, extra ...string) domain.LinkRemoteResu
 	return out
 }
 
-func decodeJSONInto(t *testing.T, text string, into any) {
-	t.Helper()
-	if err := json.Unmarshal([]byte(text), into); err != nil {
-		t.Fatalf("not valid JSON: %v\n%s", err, text)
-	}
-}
-
 func repoResult(res domain.LinkRemoteResult, repo string) (domain.LinkRemoteRepo, bool) {
 	for _, r := range res.Repos {
 		if r.Repo == repo {

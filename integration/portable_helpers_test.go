@@ -1,6 +1,7 @@
 package integration_test
 
 import (
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -94,4 +95,11 @@ func flutreeBinaryName() string {
 		return "flutree.exe"
 	}
 	return "flutree"
+}
+
+func decodeJSONInto(t *testing.T, text string, into any) {
+	t.Helper()
+	if err := json.Unmarshal([]byte(text), into); err != nil {
+		t.Fatalf("not valid JSON: %v\n%s", err, text)
+	}
 }
