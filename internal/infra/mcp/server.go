@@ -102,6 +102,10 @@ type MCPServices struct {
 	// Push serves push_workspace. Optional: without it the tool answers with a
 	// precondition error.
 	Push pushRunner
+	// BinaryPath is the flutree binary the client config launches (the stable
+	// path). When set, every tool result carries server_outdated while that
+	// binary reports a newer version than this server runs. Optional.
+	BinaryPath string
 }
 
 // projectConfigReader reads a root repository's project section (nil when absent).
@@ -155,6 +159,7 @@ func BuildServer(version string, services MCPServices) (*mcpserver.MCPServer, er
 	}
 
 	s := mcpserver.NewMCPServer("flutree", version,
+		newVersionDrift(version, services.BinaryPath).middleware(),
 		mcpserver.WithInstructions(serverInstructions),
 		mcpserver.WithResourceCapabilities(false, false),
 		mcpserver.WithPromptCapabilities(false),

@@ -43,6 +43,15 @@ Each item states what changed, who is affected and what to do.
   `origin/main` is pushed, and a branch that only lags behind its own remote branch is skipped as
   "behind origin". **Who is affected:** nobody who relied on the old, wrong "up to date" answer.
 
+### New: MCP version drift warning
+
+- Every MCP tool result adds `server_outdated: {running, installed, hint: "restart the MCP client to load
+  the new tools"}` (structured content, the JSON text and a `WARNING server_outdated` text line) when the
+  flutree binary on disk is newer than the running server, checked with `<binary> --version` and cached
+  for about 60 seconds. `flutree mcp doctor` adds `running_version`, `installed_version` and
+  `server_outdated` (`--json`) and a `versions:` line. Nothing is restarted or killed. **Who is affected:**
+  nobody: the fields are additive and absent when the versions match.
+
 ### New: create --from-existing
 
 - `flutree create --from-existing` (MCP `from_existing` on `plan_create` and `create_workspace`) joins or

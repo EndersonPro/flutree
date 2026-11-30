@@ -194,6 +194,8 @@ flutree mcp doctor
 
 Restart the agent (or reload its MCP servers) so it picks up the new entry. See the per-client notes below.
 
+After upgrading flutree the same applies: a client keeps its running MCP server (and the old tool schemas) until it restarts. The server checks the installed binary on every tool call and, when it is newer, adds `server_outdated: {running, installed, hint}` plus a `WARNING server_outdated` text line to the result; the agent tells you to restart the client. `flutree mcp doctor` shows `running_version`, `installed_version` and `server_outdated` (`--json`). flutree never restarts or kills a client.
+
 ### Step 5: try it
 
 Ask your agent, in plain language:
