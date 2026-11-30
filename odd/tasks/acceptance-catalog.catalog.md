@@ -221,3 +221,24 @@ E2E-09 flutree upgraded between create and complete; registry migrates, every co
 
 21 Platform matrix and definition of done
 Linux, macOS (F-SYMLINK), Windows (backslash paths, CRLF, scoop shim), min supported git and latest, go test -race. Done = every case automated or explicitly manual with reason; zero failures on three platforms; flaky = failure; each case lives in the test named by its ID.
+
+Added by gaps-2-4 (2.4.0 hands-on run, odd/tasks/gaps-2-4.md); coverage in docs/acceptance.md.
+JON-07 [NEW] F-CASE, refs differing only by case at the same commit: treated as one branch, local reused, upstream set to the remote's real spelling, case_variants + resolution same_commit reported.
+JON-08 [NEW] case variants at different commits: refused, each ref listed with its commit and ahead/behind against the others.
+JON-09 [NEW] --branch-for <repo>=<exact ref> picks the ref for one repo; --branch applies to the others; following the refusal hint works.
+JON-10 [NEW] branch to reuse checked out in another worktree (inside or outside the registry): error names that worktree; --reuse-worktree for a registered one; never a second checkout.
+CFG-13 [NEW] branch_template with {ticket} (verbatim), {name}, {desc} (slugs): create --ticket ABC-123 --desc "refactor taxes" gives feature/ABC-123/refactor-taxes; folder stays lowercase.
+CFG-14 [NEW] branch_pattern (regexp) in profile/project config; profile round trip keeps it.
+CRT-21..CRT-24 [NEW] template expansion and missing-value errors; branch_pattern refusal in create, --from-existing and add-repo; mixed-case branch kept verbatim through create, link-remote refs and push --dry-run.
+STA-09 [NEW] status with an unreachable origin: "origin not checked: <typed reason>", on_origin null, remote_checked false, remote_error; never "branch not on origin"; exit 0; local-refs mode says "based on local refs from <time>, may be stale".
+STA-12 [NEW] status prints the hub release order when the root reaches packages through a hub.
+LNK-30 [NEW] delivery plan of link-remote includes the hub step when the hub is not a member (five steps, command or manual each).
+PSH-05 [NEW] hub as member: push order packages, then hub, then root; push --dry-run shows the release order.
+UNL-09 [NEW] unlink-remote --pin-dependency <package>=<ref> round trip: only the ref line changes, bytes outside it identical; diff shown; version: untouched; no tag created.
+UNL-10 [NEW] --pin-dependency with a tag missing on origin: refused, nothing written; unreachable origin is a typed network error.
+UNL-11 [NEW] --drop-covered removes only covered entries; unprovable coverage reported "unverified".
+LNK-34 [NEW] after create, link-remote and unlink-remote every pubspec_overrides.yaml is byte-identical to after create and to a fresh create (F-HUB, F-DIRECT).
+ADD-06 / RMV-06 / SYN-05 [NEW] add-repo, remove-repo and sync regenerate overrides through the same function: same bytes as a fresh create of the final selection.
+CHK-06 [NEW] dependency-free CI guard (sh, pwsh) and check-unlinked find the same files and lines and give the same pass/fail (nested packages, ignored dirs, begin without end); check-unlinked --print-ci-snippet prints the same snippets.
+MCP-06 [NEW] binary upgraded while an MCP server runs: the next tool call carries server_outdated{running, installed, hint}; mcp doctor reports both versions.
+PAR-01..PAR-10 [NEW] create, add-repo, remove-repo, link-remote, unlink-remote, sync, push, complete, prune, doctor --fix: each accepts --non-interactive and --yes; --non-interactive without --yes prints the plan and exits 4 (plan_only), text and --json.

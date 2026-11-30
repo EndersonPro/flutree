@@ -294,7 +294,7 @@ func buildCleanWorktreeTool() mcplib.Tool {
 	)
 }
 
-const projectKeysDescription = "packages, copy_root_files, base_branch, package_base.<selector>, sdk.manager, sync.update_local_base, branch_template"
+const projectKeysDescription = "packages, copy_root_files, base_branch, package_base.<selector>, sdk.manager, sync.update_local_base, branch_template, branch_pattern"
 
 const projectArgDescription = "Absolute path of a ROOT repository (an existing folder). When given, the call reads or changes that project's section of the user's local flutree config instead of the global config. Per-project keys: " + projectKeysDescription + ". Precedence when creating: explicit tool arguments > project section > global config > defaults."
 
@@ -312,7 +312,7 @@ func buildGetConfigTool() mcplib.Tool {
 func buildSetConfigTool() mcplib.Tool {
 	return mcplib.NewTool("set_config",
 		mcplib.WithDescription("Persist one flutree configuration value. Only change configuration when the user asks for it. scope.root must be an existing directory; workspace.generate takes true|false; sdk.manager takes auto|fvm|puro|none; cleanup.stale_days takes a positive whole number of days; sync.update_local_base takes ask|always|never. With project (a root repository path) the value is saved as a per-project default in the user's local config (never inside the repository) and applies only to that root, so a later plan_create/create_workspace for it needs fewer arguments; accepted keys: "+projectKeysDescription+" with exactly the validation of `flutree config set --project`. Returns {project, key, value} with the stored (normalized) value. Remove a project value with unset_config."),
-		mcplib.WithString("key", mcplib.Required(), mcplib.Description("Config key: scope.root, workspace.generate, sdk.manager, cleanup.stale_days or sync.update_local_base. With project also: "+projectKeysDescription+" (packages and copy_root_files take a comma-separated list; branch_template needs the {name} placeholder, e.g. feature/{name}).")),
+		mcplib.WithString("key", mcplib.Required(), mcplib.Description("Config key: scope.root, workspace.generate, sdk.manager, cleanup.stale_days or sync.update_local_base. With project also: "+projectKeysDescription+" (packages and copy_root_files take a comma-separated list; branch_template needs at least one of the placeholders {name} (slug of the workspace name), {ticket} (verbatim) or {desc} (slug of the description), e.g. feature/{ticket}/{desc}; branch_pattern is a Go regular expression that create, create --from-existing and add-repo require the branch to match).")),
 		mcplib.WithString("value", mcplib.Required(), mcplib.Description("New value to set.")),
 		mcplib.WithString("project", mcplib.Description(projectArgDescription)),
 	)

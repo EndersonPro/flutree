@@ -390,11 +390,11 @@ These cases cannot be automated until the expected behavior is chosen.
 
 | Status | IDs |
 | --- | --- |
-| covered | 88 |
-| partial | 41 |
-| untested | 44 |
+| covered | 137 |
+| partial | 32 |
+| untested | 32 |
 | missing | 0 |
-| needs decision | 27 |
-| total | 200 |
+| needs decision | 4 |
+| total | 205 |
 
 `PLAT-01`..`PLAT-05` are the platform matrix rows of catalog section 21 and carry no catalog ID of their own.
