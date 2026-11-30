@@ -1021,6 +1021,21 @@ flutree check-unlinked [path] [--json]
 
 flutree never installs hooks or files in your repositories. Copy-paste snippets for a shared CI template and a user-level global hook (`core.hooksPath`) are in [docs/usage.md](docs/usage.md#check-unlinked).
 
+**No flutree binary on the CI runner?** `flutree check-unlinked --print-ci-snippet <sh|pwsh|github-actions>` (MCP: `check_unlinked` with `ci_snippet`) prints a guard that needs only `git`. It fails when any tracked `pubspec.yaml` has a line `# flutree:managed-begin`, ignores `.dart_tool/`, `build/` and the pub cache, prints every file and line, and finds the same files and lines as `check-unlinked` (which also reads untracked files). POSIX shell version:
+
+```sh
+root=$(git rev-parse --show-toplevel) || exit 1
+rc=0
+git -C "$root" grep -n -E '^[[:space:]]*# flutree:managed-begin([[:space:]]*$| )' -- ':(glob)**/pubspec.yaml' ':(exclude,glob)**/.dart_tool/**' ':(exclude,glob)**/build/**' ':(exclude,glob)**/node_modules/**' ':(exclude,glob)**/.symlinks/**' ':(exclude,glob)**/.pub-cache/**' || rc=$?
+if [ "$rc" -eq 0 ]; then
+  echo "error: the pubspec.yaml lines above hold a flutree link-remote block; run 'flutree unlink-remote <workspace>' before merging" >&2
+  exit 1
+fi
+[ "$rc" -eq 1 ] || exit "$rc"
+```
+
+The PowerShell and GitHub Actions versions, and the "Managed block marker contract v1" (the exact begin and end lines; changing them is a breaking change), are in [docs/usage.md](docs/usage.md#ci-guard-with-no-flutree-binary).
+
 ```bash
 flutree check-unlinked
 flutree check-unlinked ~/code/my-app --json

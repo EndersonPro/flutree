@@ -10,6 +10,15 @@ Each item states what changed, who is affected and what to do.
 
 ## Next release (unreleased)
 
+### New: CI guard with no flutree binary, and the marker contract
+
+- `flutree check-unlinked --print-ci-snippet <sh|pwsh|github-actions>` prints a guard that needs only `git`
+  (tracked `pubspec.yaml` files; same files, lines and pass/fail as `check-unlinked`). MCP: `check_unlinked`
+  with `ci_snippet`. The value is required. Nothing changes for `check-unlinked` without the flag.
+- The managed block markers (`# flutree:managed-begin <workspace>` / `# flutree:managed-end`) are now a
+  documented, versioned contract (v1, docs/usage.md): changing them is a breaking change. **Who is affected:**
+  nobody; this only documents what already was.
+
 ### Fixed: sync in linked workspaces and push to an existing branch
 
 - `flutree sync` on a workspace linked by `link-remote` now works when the only uncommitted change of a

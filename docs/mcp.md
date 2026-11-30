@@ -236,7 +236,8 @@ Removes exactly the managed blocks `link_remote` wrote, gives back the manual en
 
 **Read-only.** Looks for flutree managed blocks in the `pubspec.yaml` files under a path; it is the same check as `flutree check-unlinked`, which CI and git hooks run to stop a temporary link from being merged.
 
-- Arguments: `path` (a folder searched recursively, or a `pubspec.yaml`; default the server's working directory).
+- Arguments: `path` (a folder searched recursively, or a `pubspec.yaml`; default the server's working directory); `ci_snippet` (optional: `sh`, `pwsh` or `github-actions`).
+- With `ci_snippet` nothing is checked: it returns `{schema: "flutree.ci_snippet/v1", kind, snippet}`, a copy-paste CI guard that needs only `git` (tracked `pubspec.yaml` files, same files and lines as the check; texts in [usage.md](usage.md#ci-guard-with-no-flutree-binary)). Show it to the user to add to their pipeline; flutree never writes it into their repositories. An unknown value is an `input` error.
 - It only reads files, needs no registry, skips `.git`, `.dart_tool`, `build` and `node_modules` and never follows symlinks.
 - Result: `{schema: "flutree.check_unlinked/v1", path, ok, checked, linked: [{file, workspace, line}]}`. `ok: false` is a normal result: show the files and tell the user to run `unlink_remote` with the workspace name.
 - Errors: `input` when the path does not exist.
