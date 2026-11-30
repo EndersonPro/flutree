@@ -8,7 +8,7 @@ here (see "Versioning and deprecation" in `CONTRIBUTING.md`).
 
 Each item states what changed, who is affected and what to do.
 
-## Next release (unreleased)
+## 2.4.0
 
 ### Changed: package overrides are the same whether or not the workspace was linked
 

@@ -2,6 +2,60 @@
 
 All notable changes to this project will be documented in this file.
 
+## [2.4.0](https://github.com/EndersonPro/flutree/compare/v2.3.0...v2.4.0) (2026-11-29)
+
+
+### Features
+
+* **add-repo:** relink a linked workspace and report link_refresh ([3c74c1b](https://github.com/EndersonPro/flutree/commit/3c74c1b6566cfd423fca79a3c70f7669c3d90c32))
+* **app:** add the sync service and its git capability ([c319827](https://github.com/EndersonPro/flutree/commit/c3198278ca3d75293b7ac7d21636cfe15c825f7e))
+* **cli:** add flutree sync with dry-run, strategies and flutree.sync/v1 ([fec9d70](https://github.com/EndersonPro/flutree/commit/fec9d7055b96b90874b5d37cbc37ca40211dddf8))
+* **complete:** delete proven squash merges, infer bases and list work at risk ([c01b77d](https://github.com/EndersonPro/flutree/commit/c01b77d415cb079887ba6dc6a92b34d089ebd9a6))
+* **create:** add --from-existing to join or restore an existing ticket ([6577450](https://github.com/EndersonPro/flutree/commit/6577450b8f8c82a694fa0ec57749692d5ebc834c))
+* **create:** select packages of a repository without a root pubspec as &lt;repo&gt;:<subpath> ([46a15f0](https://github.com/EndersonPro/flutree/commit/46a15f078e0424da95eb9d4b77ce1d583e6566fb))
+* **link-remote:** root rule, package overrides, nested blocks, origin check and offline ([c6cee92](https://github.com/EndersonPro/flutree/commit/c6cee92fbdf516b0d41b280bffeb0a947c588b37))
+* **mcp:** add sync_workspace and document sync for agents ([74ed3a1](https://github.com/EndersonPro/flutree/commit/74ed3a1f416072254d8116d80483a06e90fe1faf))
+* **mcp:** ask link_remote decisions through elicitation ([47a5e70](https://github.com/EndersonPro/flutree/commit/47a5e70088a68b5d44c06b0f2d7728b54b288224))
+* **mcp:** expose from_existing and offline on plan_create and create_workspace ([c500583](https://github.com/EndersonPro/flutree/commit/c5005835108cb12295911115e76a18c8a5ee60cc))
+* **mcp:** expose link_remote root rule, package overrides and offline to agents ([295a3fd](https://github.com/EndersonPro/flutree/commit/295a3fd06e761da1ebdcd27711e499bd22962580))
+* **mcp:** mention clean_worktree, get_version and create_worktree in the instructions and the guide ([519a4f0](https://github.com/EndersonPro/flutree/commit/519a4f0903689312faf881a5b3409e0985888e4c))
+* **push:** push the workspace branches in dependency order ([9c8ed1d](https://github.com/EndersonPro/flutree/commit/9c8ed1d9c42297c63746f406683da9ab5f07b63b))
+* **remove-repo:** remove one package repository from a workspace ([dadd03a](https://github.com/EndersonPro/flutree/commit/dadd03a6da57265593584ee09485d1c8fe4b48d0))
+* **status:** report what is ready to push ([4aed9f4](https://github.com/EndersonPro/flutree/commit/4aed9f41c74b90dd25095291dd848435a3fcd245))
+* **unlink-remote:** refuse edited blocks, check pinned tags on origin, flag stale overrides ([da0035c](https://github.com/EndersonPro/flutree/commit/da0035cc85784acf798d336d9327d59afa486d67))
+
+
+### Bug Fixes
+
+* **cleanup:** resolve orphan worktrees, report removals honestly and flag base ties ([3cfef91](https://github.com/EndersonPro/flutree/commit/3cfef91ad12a3c1238cca4f5276263b2ff35df0c))
+* **complete:** name a way that exists to resolve a tied base ([7e852a9](https://github.com/EndersonPro/flutree/commit/7e852a9ec6d8b14a039fa4bb99fa6ceacb42e24d))
+* **create:** keep a folder name with a colon as a path in package base keys, describe members in plan_create ([47fd39f](https://github.com/EndersonPro/flutree/commit/47fd39ffe09576f0c99b7ebf9019b06e77d1e294))
+* **doctor:** report base_source on inferred bases ([4e1511f](https://github.com/EndersonPro/flutree/commit/4e1511f3e3dc8164b726461b34a2ca8c83742a80))
+* **link-remote:** merge a take-over into a single managed block per file ([5a9266b](https://github.com/EndersonPro/flutree/commit/5a9266ba80d82d2e2479958e1551688b56f42eb2))
+* **link-remote:** override same-repository siblings declared by git URL, never link the root app in packages with --package-overrides all ([c54590e](https://github.com/EndersonPro/flutree/commit/c54590e4861cedc92b6a1c9e2870d7323bac224a))
+* **list:** count package repositories from the whole registry and add member_count for subfolder packages ([29862a4](https://github.com/EndersonPro/flutree/commit/29862a4bef693546919dd2e850623987de8d6fb0))
+* **mcp:** edit only the flutree command in place on repair ([2e37985](https://github.com/EndersonPro/flutree/commit/2e37985582c36ed4471802570c7a695f80a3afa0))
+* **mcp:** name tool arguments in link_remote error hints ([498b9ff](https://github.com/EndersonPro/flutree/commit/498b9ff8f062a6cc8ea0edd25fc682f027b384dd))
+* **mcp:** say that confirmation is required when mcp doctor --fix has no terminal ([c8dfa55](https://github.com/EndersonPro/flutree/commit/c8dfa55edd166f81535e5d9c5431d7d7b11d433a))
+* **prune:** keep the real unmerged_commits on an ambiguous base and mark it unverified through base_ambiguous ([709cf41](https://github.com/EndersonPro/flutree/commit/709cf41cc4c3d3ad6558f9b6d469294d22983f72))
+* **prune:** keep the registry entry and give a manual fix when git metadata removal fails ([965a643](https://github.com/EndersonPro/flutree/commit/965a643bd4ba6e0db5ec05734080996c053178d9))
+* **prune:** report base_source on unregistered entries ([3fa7288](https://github.com/EndersonPro/flutree/commit/3fa728883f3dbc90aad7c5eb6b74f57169326f0e))
+* **push:** compare an existing destination with its own remote branch ([2d9f050](https://github.com/EndersonPro/flutree/commit/2d9f050372a0ab141997ebd0de0e051a10c07043))
+* **push:** refuse the inferred base branch when none is recorded ([5a3617f](https://github.com/EndersonPro/flutree/commit/5a3617f9b8581dd230295d53bccddccca32ed7be))
+* **push:** stop the plan on a real dependency-order error ([cfdff43](https://github.com/EndersonPro/flutree/commit/cfdff438d607d370b298716e36d18064745ae26a))
+* **remove-repo:** delete the empty root pubspec_overrides.yaml when the last package leaves ([8802493](https://github.com/EndersonPro/flutree/commit/88024935c580ba79172e8d6922f3759d1cabed6f))
+* **status:** do not list zero-commit branches as missing on origin and document on_origin ([4b4992c](https://github.com/EndersonPro/flutree/commit/4b4992c89c5974490c5336ef0afc44e2caf33b05))
+* **sync:** give a failed fetch its own hint instead of create's stale-ref wording ([1484f7b](https://github.com/EndersonPro/flutree/commit/1484f7bdd6be4aca8bfa0c069e37e9d0db27914c))
+* **sync:** keep offline mode when relinking ([33981d5](https://github.com/EndersonPro/flutree/commit/33981d5b79bb8cf2fb63fb618ed8dab1dea032a2))
+* **sync:** set managed blocks aside while syncing a linked workspace ([4c479b1](https://github.com/EndersonPro/flutree/commit/4c479b13e130949d3aa631c14cd42c7d75dc352e))
+* **unlink-remote:** accept a branch or sha pin and report what was checked ([3354c9a](https://github.com/EndersonPro/flutree/commit/3354c9ac34cded1a32dfdc3dc1b74117d9c19917))
+* **unlink-remote:** report edited checksum lines as such instead of every block line ([b653368](https://github.com/EndersonPro/flutree/commit/b653368c8a5558409964b9775c1d67531c45673c))
+
+### Deprecated
+
+* `flutree mcp doctor --force` is deprecated and has no effect: `--fix` edits the `command` value in place and keeps comments. The flag is still accepted and prints a warning on stderr. Replacement: none, drop the flag. Removal: next major version.
+* `flutree mcp install --repair --force` is deprecated in that combination: it prints a warning on stderr and the repair is unchanged. Replacement: none, drop `--force`. `flutree mcp install --force` without `--repair` is not deprecated. Removal of the combination: next major version.
+
 ## [2.3.0](https://github.com/EndersonPro/flutree/compare/v2.2.0...v2.3.0) (2026-11-28)
 
 
