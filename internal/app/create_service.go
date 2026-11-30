@@ -229,6 +229,13 @@ func (s *CreateService) BuildDryPlan(input domain.CreateInput) (domain.CreateDry
 		if err != nil {
 			return domain.CreateDryPlan{}, err
 		}
+		// The real spelling of an existing branch may differ in case from the
+		// requested one: the pattern must hold for what will be used.
+		for _, target := range append([]domain.PlannedWorktree{rootPlan}, packagePlans...) {
+			if err := domain.CheckBranchPattern(settings.BranchPattern, settings.BranchPatternSource, target.Branch); err != nil {
+				return domain.CreateDryPlan{}, err
+			}
+		}
 	}
 
 	// Without packages there is nothing to override: the root pubspec's own
