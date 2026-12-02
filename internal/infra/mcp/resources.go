@@ -22,7 +22,7 @@ const (
 )
 
 // configKeys are the keys exposed by flutree://config.
-var configKeys = []string{"scope.root", "workspace.generate", "sdk.manager", "cleanup.stale_days", "sync.update_local_base", "profile.source"}
+var configKeys = []string{"scope.root", "workspace.generate", "sdk.manager", "cleanup.stale_days", "sync.update_local_base", "create.base_source", "profile.source"}
 
 // registerResources adds the read-only resources agents use to learn the model
 // and to look at the current state without calling a tool.

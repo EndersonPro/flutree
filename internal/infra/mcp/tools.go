@@ -79,6 +79,7 @@ func makeCreateWorktreeHandler(svc MCPServices) toolHandler {
 			_, rootFilesGiven := req.GetArguments()["copy_root_files"]
 			input := domain.CreateInput{
 				Name:              name,
+				SyncWithRemote:    req.GetBool("sync_with_remote", false),
 				RootSelector:      rootRepo,
 				ExecutionScope:    scope,
 				Branch:            req.GetString("branch", ""),

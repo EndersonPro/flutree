@@ -234,3 +234,78 @@ func TestGapsK2StatusWithAnUnbornHead(t *testing.T) {
 		t.Fatalf("doctor does not list the unborn HEAD with what to check:\n%s", o)
 	}
 }
+
+// gapsAdvanceOrigin pushes one commit to repo's origin/develop from another
+// clone and fetches it, so the local develop is 1 commit behind origin/develop.
+func gapsAdvanceOrigin(t *testing.T, repo string) {
+	t.Helper()
+	origin := strings.TrimSpace(runGit(t, repo, "remote", "get-url", "origin"))
+	clone := filepath.Join(t.TempDir(), "clone")
+	runGit(t, filepath.Dir(clone), "clone", "-q", "-b", "develop", origin, clone)
+	runGit(t, clone, "-c", "user.email=a@b.c", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "newer")
+	runGit(t, clone, "push", "-q", "origin", "develop")
+	runGit(t, repo, "fetch", "-q", "origin")
+}
+
+// K4: a local base behind origin/<base> (local refs) is warned about in the
+// plan with the two fixes; --sync-with-remote (which fixes it) does not warn.
+func TestGapsK4StaleLocalBaseIsWarned(t *testing.T) {
+	bin := buildCLI(t)
+	home, scope := gapsScope(t)
+	gapsAdvanceOrigin(t, filepath.Join(scope, "pkg"))
+	env := testEnv(home)
+	res := runCLI(t, bin, scope, env, "", "create", "k4", "--scope", scope, "--root-repo", "app", "--package", "pkg", "--dry-run")
+	out := res.stdout + res.stderr
+	if res.code != 0 {
+		t.Fatalf("exit %d:\n%s", res.code, out)
+	}
+	for _, want := range []string{"pkg: local develop is 1 commit(s) behind origin/develop", "--sync-with-remote", "flutree sync k4 --ff-only"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("plan does not warn %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "app: local develop is") {
+		t.Fatalf("an up-to-date repository is warned:\n%s", out)
+	}
+	res = runCLI(t, bin, scope, env, "", "create", "k4", "--scope", scope, "--root-repo", "app", "--package", "pkg", "--dry-run", "--sync-with-remote")
+	if o := res.stdout + res.stderr; res.code != 0 || strings.Contains(o, "behind origin/develop") {
+		t.Fatalf("--sync-with-remote: exit %d:\n%s", res.code, o)
+	}
+}
+
+// K4: with create.base_source=origin each worktree starts from
+// refs/remotes/origin/<base>, and the source repositories are never moved.
+func TestGapsK4BaseSourceOriginStartsFromOrigin(t *testing.T) {
+	bin := buildCLI(t)
+	home, scope := gapsScope(t)
+	pkg := filepath.Join(scope, "pkg")
+	gapsAdvanceOrigin(t, pkg)
+	env := testEnv(home)
+	localBefore := strings.TrimSpace(runGit(t, pkg, "rev-parse", "refs/heads/develop"))
+	originSHA := strings.TrimSpace(runGit(t, pkg, "rev-parse", "refs/remotes/origin/develop"))
+
+	if r := runCLI(t, bin, scope, env, "", "config", "set", "create.base_source", "nope"); r.code != 2 {
+		t.Fatalf("invalid value: exit %d:\n%s%s", r.code, r.stdout, r.stderr)
+	}
+	if r := runCLI(t, bin, scope, env, "", "config", "get", "create.base_source"); strings.TrimSpace(r.stdout) != "local" {
+		t.Fatalf("default = %q, want local", r.stdout)
+	}
+	if r := runCLI(t, bin, scope, env, "", "config", "set", "create.base_source", "origin"); r.code != 0 {
+		t.Fatalf("config set exit %d:\n%s%s", r.code, r.stdout, r.stderr)
+	}
+	plan := runCLI(t, bin, scope, env, "", "create", "k4o", "--scope", scope, "--root-repo", "app", "--package", "pkg", "--dry-run", "--json")
+	if plan.code != 0 || !strings.Contains(plan.stdout, `"start_ref": "refs/remotes/origin/develop"`) || strings.Contains(plan.stdout+plan.stderr, "behind origin/develop") {
+		t.Fatalf("plan exit %d:\n%s%s", plan.code, plan.stdout, plan.stderr)
+	}
+	res := runCLI(t, bin, scope, env, "", "create", "k4o", "--scope", scope, "--root-repo", "app", "--package", "pkg", "--non-interactive", "--yes")
+	if res.code != 0 {
+		t.Fatalf("create exit %d:\n%s%s", res.code, res.stdout, res.stderr)
+	}
+	wt := filepath.Join(home, "Documents", "worktrees", "k4o", "packages", "pkg")
+	if head := strings.TrimSpace(runGit(t, wt, "rev-parse", "HEAD")); head != originSHA {
+		t.Fatalf("package worktree starts at %s, want origin/develop %s", head, originSHA)
+	}
+	if after := strings.TrimSpace(runGit(t, pkg, "rev-parse", "refs/heads/develop")); after != localBefore {
+		t.Fatalf("the source repository's develop moved: %s -> %s", localBefore, after)
+	}
+}

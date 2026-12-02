@@ -389,6 +389,8 @@ type UserConfigDocument struct {
 	Cleanup *UserCleanupConfig `json:"cleanup,omitempty"`
 	// Sync is omitted from the file until a sync key is set.
 	Sync *UserSyncConfig `json:"sync,omitempty"`
+	// Create holds create.* settings; omitted until one is set.
+	Create *UserCreateConfig `json:"create,omitempty"`
 	// Projects holds the per-project sections, keyed by the canonical absolute
 	// path of the root repository. Omitted from the file until one is set.
 	Projects map[string]UserProjectConfig `json:"projects,omitempty"`
@@ -428,6 +430,19 @@ type UserProjectConfig struct {
 }
 
 // UserSyncConfig holds the persisted sync settings.
+// UserCreateConfig holds the create.* global settings.
+type UserCreateConfig struct {
+	// BaseSource is create.base_source: local (default) starts each worktree
+	// from the local <base>, origin from refs/remotes/origin/<base>.
+	BaseSource string `json:"base_source,omitempty"`
+}
+
+// create.base_source values.
+const (
+	CreateBaseStartLocal  = "local"
+	CreateBaseStartOrigin = "origin"
+)
+
 type UserSyncConfig struct {
 	// UpdateLocalBase is ask | always | never; empty means "not configured" (ask).
 	UpdateLocalBase string `json:"update_local_base,omitempty"`
@@ -695,8 +710,11 @@ type CleanResult struct {
 }
 
 type CreateInput struct {
-	Name   string
-	Branch string
+	Name string
+	// SyncWithRemote says the apply will fetch every base from origin
+	// (--sync-with-remote): the plan does not warn about a stale local base.
+	SyncWithRemote bool
+	Branch         string
 	// BranchTemplate is an explicit template (--branch-template); it ranks
 	// below Branch and above the project section and the profile.
 	BranchTemplate string
@@ -750,6 +768,9 @@ type PlannedWorktree struct {
 	// under --from-existing ("" when origin has none). It differs from Branch
 	// only when case variants were resolved as one branch.
 	Remote string
+	// StartRef is the full ref a new branch starts from when it is not the
+	// local base: refs/remotes/origin/<base> with create.base_source=origin.
+	StartRef string
 }
 
 // PackageOverridePlan is the pubspec_overrides.yaml a package worktree will get.

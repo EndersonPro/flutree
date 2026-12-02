@@ -19,6 +19,8 @@ type CreateService struct {
 	sdkPref  func() (domain.SDKManager, error)
 	// localBasePolicy reads sync.update_local_base; nil disables the update.
 	localBasePolicy func() (string, error)
+	// baseStart reads create.base_source; nil means local.
+	baseStart func() (string, error)
 	// resolver layers the project section of the local config between the flags and the global config;
 	// nil means "no project config" (the previous behavior).
 	resolver *ConfigResolver
@@ -35,6 +37,13 @@ func (s *CreateService) WithProjectConfig(resolver *ConfigResolver) *CreateServi
 // after a sync with origin. policy is read on every run.
 func (s *CreateService) WithLocalBasePolicy(policy func() (string, error)) *CreateService {
 	s.localBasePolicy = policy
+	return s
+}
+
+// WithBaseSource makes the service read create.base_source (local | origin) on
+// every plan.
+func (s *CreateService) WithBaseSource(read func() (string, error)) *CreateService {
+	s.baseStart = read
 	return s
 }
 
@@ -272,6 +281,11 @@ func (s *CreateService) BuildDryPlan(input domain.CreateInput) (domain.CreateDry
 		}
 	}
 
+	baseWarnings, err := s.planBaseStart(&rootPlan, packagePlans, input, normalizedName)
+	if err != nil {
+		return domain.CreateDryPlan{}, err
+	}
+	warnings = append(warnings, baseWarnings...)
 	caseWarnings, err := s.checkRefCaseCollisions(append([]domain.PlannedWorktree{rootPlan}, packagePlans...), input.Ticket)
 	if err != nil {
 		return domain.CreateDryPlan{}, err
@@ -596,6 +610,9 @@ func (s *CreateService) createPlannedWorktree(target domain.PlannedWorktree, opt
 // is new, so a rollback may delete it.
 func (s *CreateService) createWorktreeFromBase(target domain.PlannedWorktree, syncBase bool, synced *[]syncedBase) (bool, error) {
 	startPoint := target.BaseBranch
+	if target.StartRef != "" && !syncBase {
+		startPoint = target.StartRef
+	}
 	if syncBase {
 		var err error
 		startPoint, err = s.git.SyncBaseBranch(target.Repo.RepoRoot, target.BaseBranch)

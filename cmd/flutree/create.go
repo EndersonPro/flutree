@@ -30,6 +30,7 @@ type createOptions struct {
 	nonInteractive      bool
 	dryRun              bool
 	reuseExistingBranch bool
+	syncWithRemote      bool
 	fromExisting        bool
 	offline             bool
 	noPackage           bool
@@ -173,6 +174,7 @@ detected, is refused at plan time with the list of existing branches.`,
 	addNonInteractiveFlags(cmd, &opts.nonInteractive, &opts.yes)
 	f.BoolVar(&opts.dryRun, "dry-run", false, "Print the plan (text, or the plan_create document with --json) and exit 0; nothing is created")
 	f.BoolVar(&opts.reuseExistingBranch, "reuse-existing-branch", false, "Allow non-interactive reuse of existing branch")
+	f.BoolVar(&opts.syncWithRemote, "sync-with-remote", false, "Fetch each base branch from origin and start every worktree from origin/<base> (needs network); without it the local base is used and the plan warns when it is behind origin/<base>")
 	f.BoolVar(&opts.fromExisting, "from-existing", false, "Join or restore a ticket whose branches already exist: use each repository's existing local or origin branch (real name, case-insensitive), create it only when missing, track origin, refuse a diverged branch")
 	f.BoolVar(&opts.offline, "offline", false, "With --from-existing: read local refs instead of asking origin (warns that they may be stale)")
 	f.StringArrayVar(&opts.branchFor, "branch-for", nil, "With --from-existing: the exact ref to use for one repository, <repo>=<exact ref> (repeatable); --branch applies to every other repository. Use it when branches differ only by case at different commits")
@@ -263,9 +265,11 @@ func runCreate(cmd *cobra.Command, name string, opts *createOptions) error {
 	service := app.NewCreateService(gitGateway, registry.NewDefault(), promptAdapter).
 		WithSDK(&infraSDK.Gateway{}, configService.SDKManager).
 		WithLocalBasePolicy(configService.UpdateLocalBase).
+		WithBaseSource(configService.CreateBaseSource).
 		WithProjectConfig(resolver)
 
 	createInput := domain.CreateInput{
+		SyncWithRemote:    opts.syncWithRemote,
 		Name:              name,
 		Branch:            explicitBranch,
 		BranchTemplate:    strings.TrimSpace(opts.branchTemplate),
@@ -415,10 +419,10 @@ func runCreate(cmd *cobra.Command, name string, opts *createOptions) error {
 		return nil
 	}
 
-	syncWithRemote := false
+	syncWithRemote := opts.syncWithRemote
 	// --from-existing already shows where every branch lives in the plan and
 	// fetches by itself: no second question.
-	if !opts.nonInteractive && !opts.fromExisting {
+	if !syncWithRemote && !opts.nonInteractive && !opts.fromExisting {
 		confirmSync, err := promptAdapter.Confirm("Update local branches from origin before creating worktrees?", false, false)
 		if err != nil {
 			return err

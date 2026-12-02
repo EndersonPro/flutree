@@ -419,8 +419,12 @@ func (s *InspectService) worktreeStatus(v *worktreeValidator, rec domain.Registr
 	headBroken := false
 	if info, err := os.Stat(rec.Path); err == nil && info.IsDir() {
 		out.Exists = true
-		ok, ref := headResolves(s.git, rec.Path)
-		out.HeadOK = &ok
+		ok, ref := true, ""
+		// A worktree the validator already found broken keeps its reason.
+		if out.Status == domain.StatusActive {
+			ok, ref = headResolves(s.git, rec.Path)
+			out.HeadOK = &ok
+		}
 		if !ok {
 			// An unborn HEAD: git status would list every tracked file as
 			// added, so the worktree is never reported clean.

@@ -17,7 +17,10 @@ const (
 	staleDaysKey         = "cleanup.stale_days"
 )
 
-const supportedKeysHint = "Supported keys: scope.root, workspace.generate, sdk.manager, cleanup.stale_days, sync.update_local_base, profile.source."
+const supportedKeysHint = "Supported keys: scope.root, workspace.generate, sdk.manager, cleanup.stale_days, sync.update_local_base, create.base_source, profile.source."
+
+// createBaseSourceKey is create.base_source (local | origin).
+const createBaseSourceKey = "create.base_source"
 
 type ConfigService struct {
 	config ConfigPort
@@ -106,6 +109,26 @@ func (s *ConfigService) Set(key, value string) (string, error) {
 			return "", err
 		}
 		return policy, nil
+	case createBaseSourceKey:
+		v := strings.ToLower(strings.TrimSpace(value))
+		if v != domain.CreateBaseStartLocal && v != domain.CreateBaseStartOrigin {
+			return "", domain.NewError(domain.CategoryInput, 2, "Invalid value for create.base_source.", "Use local or origin.", nil)
+		}
+		doc, err := s.config.Load()
+		if err != nil {
+			return "", err
+		}
+		if doc.Version == 0 {
+			doc.Version = 1
+		}
+		if doc.Create == nil {
+			doc.Create = &domain.UserCreateConfig{}
+		}
+		doc.Create.BaseSource = v
+		if err := s.config.Save(doc); err != nil {
+			return "", err
+		}
+		return v, nil
 	case profileSourceKey:
 		if err := infraProfile.ValidateSource(value); err != nil {
 			return "", err
@@ -155,6 +178,8 @@ func (s *ConfigService) Get(key string) (string, error) {
 		return strconv.Itoa(days), nil
 	case updateLocalBaseKey:
 		return s.UpdateLocalBase()
+	case createBaseSourceKey:
+		return s.CreateBaseSource()
 	case profileSourceKey:
 		doc, err := s.config.Load()
 		if err != nil {
@@ -192,6 +217,8 @@ func (s *ConfigService) GetWithSource(key string) (string, domain.ConfigSource, 
 		set = doc.Cleanup != nil && doc.Cleanup.StaleDays > 0
 	case updateLocalBaseKey:
 		set = doc.Sync != nil && doc.Sync.UpdateLocalBase != ""
+	case createBaseSourceKey:
+		set = doc.Create != nil && doc.Create.BaseSource != ""
 	case profileSourceKey:
 		set = doc.ProfileSettings != nil && strings.TrimSpace(doc.ProfileSettings.Source) != ""
 	}
@@ -199,6 +226,19 @@ func (s *ConfigService) GetWithSource(key string) (string, domain.ConfigSource, 
 		return value, domain.ConfigSourceGlobal, nil
 	}
 	return value, domain.ConfigSourceDefault, nil
+}
+
+// CreateBaseSource returns create.base_source: where a new worktree starts
+// (local | origin, default local).
+func (s *ConfigService) CreateBaseSource() (string, error) {
+	doc, err := s.config.Load()
+	if err != nil {
+		return "", err
+	}
+	if doc.Create == nil || doc.Create.BaseSource == "" {
+		return domain.CreateBaseStartLocal, nil
+	}
+	return doc.Create.BaseSource, nil
 }
 
 // UpdateLocalBase returns sync.update_local_base: whether a sync with origin

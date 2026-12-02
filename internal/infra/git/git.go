@@ -1295,3 +1295,23 @@ func (g *Gateway) HeadResolves(worktreePath string) (bool, string) {
 	}
 	return g.refExists(worktreePath, "HEAD"), ref
 }
+
+// BaseDrift counts the commits refs/heads/<base> lacks versus
+// refs/remotes/origin/<base>, from local refs only (no fetch).
+func (g *Gateway) BaseDrift(repoRoot, base string) (behind int, local, remote bool) {
+	base = strings.TrimSpace(base)
+	if base == "" {
+		return 0, false, false
+	}
+	local = g.refExists(repoRoot, "refs/heads/"+base+"^{commit}")
+	remote = g.refExists(repoRoot, "refs/remotes/origin/"+base+"^{commit}")
+	if !local || !remote {
+		return 0, local, remote
+	}
+	out, err := g.run(repoRoot, "rev-list", "--count", "refs/heads/"+base+"..refs/remotes/origin/"+base)
+	if err != nil {
+		return 0, local, remote
+	}
+	n, _ := strconv.Atoi(strings.TrimSpace(out))
+	return n, local, remote
+}

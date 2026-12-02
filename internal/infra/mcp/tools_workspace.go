@@ -213,6 +213,9 @@ type plannedView struct {
 	// BaseSource: flag, project, global, profile:<name>, prompt,
 	// or detected (origin_head, local_default).
 	BaseSource string `json:"base_source,omitempty"`
+	// StartRef is the full ref a new branch starts from when it is not the
+	// local base (refs/remotes/origin/<base> with create.base_source=origin).
+	StartRef string `json:"start_ref,omitempty"`
 }
 
 func toPlannedView(p domain.PlannedWorktree) plannedView {
@@ -226,6 +229,7 @@ func toPlannedView(p domain.PlannedWorktree) plannedView {
 		Branch:      p.Branch,
 		BaseBranch:  p.BaseBranch,
 		BaseSource:  p.BaseSource,
+		StartRef:    p.StartRef,
 	}
 }
 
@@ -321,6 +325,7 @@ func buildCreateInput(svc MCPServices, req mcplib.CallToolRequest) (domain.Creat
 	}
 
 	return domain.CreateInput{
+		SyncWithRemote: req.GetBool("sync_with_remote", false),
 		Name:           name,
 		Branch:         req.GetString("branch", ""),
 		BranchTemplate: strings.TrimSpace(req.GetString("branch_template", "")),

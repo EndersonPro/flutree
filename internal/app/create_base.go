@@ -1,6 +1,7 @@
 package app
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/EndersonPro/flutree/internal/domain"
@@ -189,4 +190,58 @@ func existingTicketSpelling(ticket string, collisions []domain.RefCaseCollision)
 		}
 	}
 	return ""
+}
+
+// BaseDriftPort is the optional git capability that compares the local base
+// with origin/<base> from local refs (no fetch).
+type BaseDriftPort interface {
+	// BaseDrift counts the commits refs/heads/<base> lacks versus
+	// refs/remotes/origin/<base>; local and remote say which refs exist.
+	BaseDrift(repoRoot, base string) (behind int, local, remote bool)
+}
+
+// planBaseStart applies create.base_source and warns about stale local bases.
+// With origin every new branch starts from refs/remotes/origin/<base> (which
+// must exist locally); the source repositories are never moved. With local
+// (the default) a local <base> behind origin/<base> is warned about, unless
+// --sync-with-remote fetches the bases anyway.
+func (s *CreateService) planBaseStart(root *domain.PlannedWorktree, packages []domain.PlannedWorktree, input domain.CreateInput, workspace string) ([]string, error) {
+	mode := domain.CreateBaseStartLocal
+	if s.baseStart != nil {
+		if v, err := s.baseStart(); err == nil && v != "" {
+			mode = v
+		}
+	}
+	drift, ok := s.git.(BaseDriftPort)
+	if !ok {
+		return nil, nil
+	}
+	var warnings []string
+	targets := append([]*domain.PlannedWorktree{root}, ptrs(packages)...)
+	for _, t := range targets {
+		behind, local, remote := drift.BaseDrift(t.Repo.RepoRoot, t.BaseBranch)
+		if mode == domain.CreateBaseStartOrigin && !input.SyncWithRemote {
+			if !remote {
+				return nil, domain.NewError(domain.CategoryInput, 2,
+					"create.base_source is origin but "+t.Repo.Name+" has no refs/remotes/origin/"+t.BaseBranch+" in its local refs.",
+					"Fetch it with `git -C "+t.Repo.RepoRoot+" fetch origin "+t.BaseBranch+"`, pass --sync-with-remote, or set `flutree config set create.base_source local`.", nil)
+			}
+			t.StartRef = "refs/remotes/origin/" + t.BaseBranch
+			continue
+		}
+		if input.SyncWithRemote || !local || !remote || behind == 0 {
+			continue
+		}
+		warnings = append(warnings, fmt.Sprintf("%s: local %s is %d commit(s) behind origin/%s (local refs, not fetched); the worktree starts from the local %s. Pass --sync-with-remote, or run 'flutree sync %s --ff-only' right after creating (or set create.base_source origin).",
+			t.Repo.Name, t.BaseBranch, behind, t.BaseBranch, t.BaseBranch, workspace))
+	}
+	return warnings, nil
+}
+
+func ptrs(in []domain.PlannedWorktree) []*domain.PlannedWorktree {
+	out := make([]*domain.PlannedWorktree, len(in))
+	for i := range in {
+		out[i] = &in[i]
+	}
+	return out
 }
