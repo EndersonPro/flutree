@@ -8,6 +8,30 @@ here (see "Versioning and deprecation" in `CONTRIBUTING.md`).
 
 Each item states what changed, who is affected and what to do.
 
+## Next release (unreleased)
+
+### Changed: `create` refuses ref path case collisions and checks every new `HEAD`
+
+- `create` compares every directory of the new branch's ref path, ignoring case, with the existing local and remote-tracking refs (loose or packed). On a case-insensitive repository (`core.ignorecase=true`, the macOS and Windows default) `feature/ABC-1/x` next to an existing `feature/abc-1/*` is now refused at plan time (exit `2`, `details.collisions` and `details.suggested_branch`); on a case-sensitive one it is a plan warning. After each worktree is created, an unresolvable `HEAD` rolls the whole create back (git error, `details.rolled_back: true`).
+- **Who is affected:** scripts that create branches whose directories differ only by case from existing refs on macOS or Windows (they used to get a worktree with an unborn `HEAD`). **What to do:** use the existing spelling (`--ticket`, `--branch`).
+
+### Changed: `status` reports an unborn `HEAD` as broken
+
+- A worktree whose `HEAD` does not resolve is `broken` with reason `HEAD does not resolve (<ref>)` instead of `clean`, without ahead/behind. Every existing active worktree carries the additive fields `head_ok` and `head_ref`; `doctor` adds a `git_refs` check only when it finds something.
+- **Who is affected:** scripts that read `status` of such a worktree as clean. **What to do:** treat `head_ok: false` as broken.
+
+### Changed: bases are branch names resolved with full refs
+
+- A recorded base is always a branch name: a record written by 2.5.1 as `remotes/origin/<base>` or `origin/<base>` is read as `<base>`. Start points and comparisons use `refs/heads/<base>` and `refs/remotes/origin/<base>`, so a local branch literally named `origin/<x>` (now warned about by `create` and `doctor`, never deleted) no longer changes the result. Nothing to do.
+
+### Added
+
+- `create` warns per repository when the local `<base>` is behind `origin/<base>` (local refs), and has a `--sync-with-remote` flag (the CLI counterpart of MCP `sync_with_remote`, also accepted by `plan_create`). The optional global key `create.base_source` (`local` default, or `origin`) starts every worktree from `refs/remotes/origin/<base>` without moving the source repositories; the plan then carries `start_ref`.
+
+### Deprecated
+
+- None.
+
 ## 2.5.1
 
 ### Changed: `create` detects base branches, and `--dry-run` never prompts

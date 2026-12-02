@@ -314,7 +314,7 @@ func (g *Gateway) SyncBranchWithRemote(repoRoot, branch string) error {
 		return nil
 	}
 
-	if _, err := g.run(repoRoot, "branch", "-f", branch, "origin/"+branch); err != nil {
+	if _, err := g.run(repoRoot, "branch", "-f", branch, "refs/remotes/origin/"+branch); err != nil {
 		return domain.NewError(domain.CategoryGit, 1, "Failed to fast-forward local branch from origin before creating worktree.", "Branch: "+branch, err)
 	}
 	return nil
@@ -335,8 +335,10 @@ func (g *Gateway) SyncBaseBranch(repoRoot, baseBranch string) (string, error) {
 	if !found {
 		return "", domain.NewError(domain.CategoryGit, 1, "Failed to sync base branch from origin before creating worktree.", "Base branch: "+baseBranch+" | the branch does not exist on origin", nil)
 	}
-	startPoint := "origin/" + baseBranch
-	if _, err := g.run(repoRoot, "rev-parse", "--verify", "--quiet", "refs/remotes/"+startPoint); err != nil {
+	// A full ref: a local branch literally named origin/<base> would make the
+	// short name ambiguous.
+	startPoint := "refs/remotes/origin/" + baseBranch
+	if _, err := g.run(repoRoot, "rev-parse", "--verify", "--quiet", startPoint); err != nil {
 		return "", domain.NewError(domain.CategoryGit, 1, "Synced base branch reference was not found after fetch.", "Expected remote ref: "+startPoint, err)
 	}
 	return startPoint, nil
@@ -730,22 +732,40 @@ func (g *Gateway) BaseBranchExists(repoRoot, base string) (bool, error) {
 	return ok, nil
 }
 
-// resolveStartPoint returns the ref to start a worktree from: base itself
-// when it resolves to a commit, else origin/<base> when that remote-tracking
-// ref exists. BaseBranchExists and worktree creation share it, so a base
-// that passes the up-front check is always usable as a start point.
+// resolveStartPoint returns the full ref to start a worktree from: the local
+// branch refs/heads/<base> when it exists, else refs/remotes/origin/<base>,
+// else base itself when it resolves to a commit (a full ref, a tag or a
+// commit). Full names keep a local branch literally named origin/<base> from
+// making the choice ambiguous. BaseBranchExists and worktree creation share
+// it, so a base that passes the up-front check is always usable as a start
+// point.
 func (g *Gateway) resolveStartPoint(repoRoot, base string) (string, bool) {
 	if base == "" {
 		return base, false
 	}
-	if _, err := g.run(repoRoot, "rev-parse", "--verify", "--quiet", base+"^{commit}"); err == nil {
+	if !strings.HasPrefix(base, "refs/") {
+		for _, ref := range []string{"refs/heads/" + base, "refs/remotes/origin/" + base} {
+			if g.refExists(repoRoot, ref+"^{commit}") {
+				return ref, true
+			}
+		}
+	}
+	if g.refExists(repoRoot, base+"^{commit}") {
 		return base, true
 	}
-	remote := "origin/" + base
-	if _, err := g.run(repoRoot, "rev-parse", "--verify", "--quiet", "refs/remotes/"+remote+"^{commit}"); err == nil {
-		return remote, true
-	}
 	return base, false
+}
+
+// shortRef is the display name of a full ref: develop for refs/heads/develop,
+// origin/develop for refs/remotes/origin/develop.
+func shortRef(ref string) string {
+	if s, ok := strings.CutPrefix(ref, "refs/heads/"); ok {
+		return s
+	}
+	if s, ok := strings.CutPrefix(ref, "refs/remotes/"); ok {
+		return s
+	}
+	return ref
 }
 
 // AheadBehind counts how far the worktree HEAD is ahead of and behind base.
@@ -823,7 +843,7 @@ func (g *Gateway) CompareBase(worktreePath, base string) (domain.BaseComparison,
 	if err != nil {
 		return domain.BaseComparison{}, err
 	}
-	return domain.BaseComparison{ComparedTo: ref, Ahead: ahead, Behind: behind}, nil
+	return domain.BaseComparison{ComparedTo: shortRef(ref), Ahead: ahead, Behind: behind}, nil
 }
 
 // BranchMergedInto reports whether branch is merged into base, measured against
@@ -842,7 +862,7 @@ func (g *Gateway) BranchMergedInto(repoRoot, branch, base string) (bool, string,
 	if g.refExists(repoRoot, "refs/remotes/origin/"+base+"^{commit}") {
 		ref, compared = "refs/remotes/origin/"+base, "origin/"+base
 	} else if resolved, ok := g.resolveStartPoint(repoRoot, base); ok {
-		ref, compared = resolved, resolved
+		ref, compared = resolved, shortRef(resolved)
 	} else {
 		return false, "", domain.NewError(domain.CategoryGit, 1, "Base branch '"+base+"' does not resolve.", repoRoot, nil)
 	}
@@ -1064,12 +1084,14 @@ func (g *Gateway) PruneWorktrees(repoRoot string) error {
 // OriginDefaultBranch returns the default branch of the upstream as recorded in
 // refs/remotes/origin/HEAD ("main" for origin/main). It reads local refs only.
 func (g *Gateway) OriginDefaultBranch(repoRoot string) (string, bool) {
-	out, err := g.run(repoRoot, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD")
+	// The full name: --short prints remotes/origin/<base> when a local branch
+	// literally named origin/<base> makes origin/<base> ambiguous.
+	out, err := g.run(repoRoot, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD")
 	if err != nil {
 		return "", false
 	}
-	name := strings.TrimPrefix(strings.TrimSpace(out), "origin/")
-	return name, name != ""
+	name, ok := strings.CutPrefix(strings.TrimSpace(out), "refs/remotes/origin/")
+	return name, ok && name != ""
 }
 
 // baseRef resolves base to the ref merge checks compare against: the
@@ -1079,7 +1101,7 @@ func (g *Gateway) baseRef(repoRoot, base string) (ref, compared string, ok bool)
 		return "refs/remotes/origin/" + base, "origin/" + base, true
 	}
 	if resolved, found := g.resolveStartPoint(repoRoot, base); found {
-		return resolved, resolved, true
+		return resolved, shortRef(resolved), true
 	}
 	return "", "", false
 }
@@ -1262,4 +1284,34 @@ func mergedPRCoversTip(out []byte, tip string) (merged bool, known bool) {
 		}
 	}
 	return false, true
+}
+
+// HeadResolves runs rev-parse --verify HEAD in worktreePath. ref is the ref
+// HEAD points to (empty when HEAD is detached or unreadable).
+func (g *Gateway) HeadResolves(worktreePath string) (bool, string) {
+	ref := ""
+	if out, err := g.run(worktreePath, "symbolic-ref", "--quiet", "HEAD"); err == nil {
+		ref = strings.TrimSpace(out)
+	}
+	return g.refExists(worktreePath, "HEAD"), ref
+}
+
+// BaseDrift counts the commits refs/heads/<base> lacks versus
+// refs/remotes/origin/<base>, from local refs only (no fetch).
+func (g *Gateway) BaseDrift(repoRoot, base string) (behind int, local, remote bool) {
+	base = strings.TrimSpace(base)
+	if base == "" {
+		return 0, false, false
+	}
+	local = g.refExists(repoRoot, "refs/heads/"+base+"^{commit}")
+	remote = g.refExists(repoRoot, "refs/remotes/origin/"+base+"^{commit}")
+	if !local || !remote {
+		return 0, local, remote
+	}
+	out, err := g.run(repoRoot, "rev-list", "--count", "refs/heads/"+base+"..refs/remotes/origin/"+base)
+	if err != nil {
+		return 0, local, remote
+	}
+	n, _ := strconv.Atoi(strings.TrimSpace(out))
+	return n, local, remote
 }

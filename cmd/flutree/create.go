@@ -30,6 +30,7 @@ type createOptions struct {
 	nonInteractive      bool
 	dryRun              bool
 	reuseExistingBranch bool
+	syncWithRemote      bool
 	fromExisting        bool
 	offline             bool
 	noPackage           bool
@@ -134,7 +135,25 @@ applies it. Every command that can write takes these two flags.
 Base branches: without --base-branch / --package-base, a base comes from the
 project config or profile, else it is detected (origin/HEAD, then the local
 default branch: main, master or develop). A base that does not exist, or none
-detected, is refused at plan time with the list of existing branches.`,
+detected, is refused at plan time with the list of existing branches. A base is
+always recorded as a branch name and resolved with full ref names, so a stray
+local branch named origin/<x> (warned about, never deleted) cannot confuse it.
+
+Stale local base: each worktree starts from the local <base>. When it is behind
+origin/<base> (local refs, no fetch) the plan warns per repository; pass
+--sync-with-remote to fetch and start from origin/<base>, or run
+'flutree sync <workspace> --ff-only' right after creating. With
+'flutree config set create.base_source origin' every worktree starts from
+refs/remotes/origin/<base> instead, and the source repositories never move.
+
+Case collisions: every directory of the new branch's ref path is compared,
+ignoring case, with the existing local and remote-tracking refs (loose or
+packed): feature/ABC-1/x collides with feature/abc-1/*. On a case-insensitive
+repository (core.ignorecase=true) the plan is refused with exit 2, naming the
+refs and the existing spelling (--ticket abc-1, or --branch feature/abc-1/x);
+on a case-sensitive one it only warns. After each worktree is created flutree
+checks that its HEAD resolves; when it does not, the whole create is rolled
+back (worktrees and only the branches this run created).`,
 		Example: `  flutree create feature-login
   flutree create feature-login --scope ~/code --root-repo app --no-package --dry-run
   flutree create feature-login --scope ~/code --root-repo app --package core --non-interactive --yes
@@ -173,6 +192,7 @@ detected, is refused at plan time with the list of existing branches.`,
 	addNonInteractiveFlags(cmd, &opts.nonInteractive, &opts.yes)
 	f.BoolVar(&opts.dryRun, "dry-run", false, "Print the plan (text, or the plan_create document with --json) and exit 0; nothing is created")
 	f.BoolVar(&opts.reuseExistingBranch, "reuse-existing-branch", false, "Allow non-interactive reuse of existing branch")
+	f.BoolVar(&opts.syncWithRemote, "sync-with-remote", false, "Fetch each base branch from origin and start every worktree from origin/<base> (needs network); without it the local base is used and the plan warns when it is behind origin/<base>")
 	f.BoolVar(&opts.fromExisting, "from-existing", false, "Join or restore a ticket whose branches already exist: use each repository's existing local or origin branch (real name, case-insensitive), create it only when missing, track origin, refuse a diverged branch")
 	f.BoolVar(&opts.offline, "offline", false, "With --from-existing: read local refs instead of asking origin (warns that they may be stale)")
 	f.StringArrayVar(&opts.branchFor, "branch-for", nil, "With --from-existing: the exact ref to use for one repository, <repo>=<exact ref> (repeatable); --branch applies to every other repository. Use it when branches differ only by case at different commits")
@@ -263,9 +283,11 @@ func runCreate(cmd *cobra.Command, name string, opts *createOptions) error {
 	service := app.NewCreateService(gitGateway, registry.NewDefault(), promptAdapter).
 		WithSDK(&infraSDK.Gateway{}, configService.SDKManager).
 		WithLocalBasePolicy(configService.UpdateLocalBase).
+		WithBaseSource(configService.CreateBaseSource).
 		WithProjectConfig(resolver)
 
 	createInput := domain.CreateInput{
+		SyncWithRemote:    opts.syncWithRemote,
 		Name:              name,
 		Branch:            explicitBranch,
 		BranchTemplate:    strings.TrimSpace(opts.branchTemplate),
@@ -415,10 +437,10 @@ func runCreate(cmd *cobra.Command, name string, opts *createOptions) error {
 		return nil
 	}
 
-	syncWithRemote := false
+	syncWithRemote := opts.syncWithRemote
 	// --from-existing already shows where every branch lives in the plan and
 	// fetches by itself: no second question.
-	if !opts.nonInteractive && !opts.fromExisting {
+	if !syncWithRemote && !opts.nonInteractive && !opts.fromExisting {
 		confirmSync, err := promptAdapter.Confirm("Update local branches from origin before creating worktrees?", false, false)
 		if err != nil {
 			return err

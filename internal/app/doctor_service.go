@@ -101,6 +101,9 @@ func (s *DoctorService) DiagnoseWith(opts domain.DoctorOptions) (domain.DoctorRe
 	if linked := s.checkLinked(records); len(linked.Items) > 0 {
 		checks = append(checks, linked)
 	}
+	if items := s.refItems(records, states); len(items) > 0 {
+		checks = append(checks, finishCheck(domain.DoctorCheckRefs, "Git refs", items, ""))
+	}
 	if s.mcpRepair != nil {
 		fixes = append(fixes, s.mcpRepair.Plan()...)
 	}
@@ -704,4 +707,38 @@ func (s *DoctorService) managedRecordAt(path string) (domain.RegistryRecord, boo
 		}
 	}
 	return domain.RegistryRecord{}, false
+}
+
+// refItems reports worktrees whose HEAD does not resolve (an unborn HEAD,
+// for example after a case collision in the ref path) and source repositories
+// with a local branch literally named origin/<x>, which makes refs ambiguous.
+// It never deletes anything.
+func (s *DoctorService) refItems(records []domain.RegistryRecord, states map[string]worktreeState) []domain.DoctorItem {
+	var items []domain.DoctorItem
+	repos := map[string]bool{}
+	for _, rec := range records {
+		if states[rec.Name].Status == domain.StatusActive {
+			if ok, ref := headResolves(s.git, rec.Path); !ok {
+				items = append(items, domain.DoctorItem{
+					Status: domain.DoctorErr, Subject: rec.Name, Path: rec.Path,
+					Message: "HEAD does not resolve (" + ref + "). " + brokenHeadHint(rec.Path, rec.RepoRoot, ref),
+				})
+			}
+		}
+		if rec.RepoRoot == "" || repos[rec.RepoRoot] {
+			continue
+		}
+		repos[rec.RepoRoot] = true
+		local, _, err := s.git.ListBranches(rec.RepoRoot)
+		if err != nil {
+			continue
+		}
+		for _, b := range StrayOriginBranches(local) {
+			items = append(items, domain.DoctorItem{
+				Status: domain.DoctorWarn, Subject: filepath.Base(rec.RepoRoot), Path: rec.RepoRoot,
+				Message: StrayOriginWarning(filepath.Base(rec.RepoRoot), b),
+			})
+		}
+	}
+	return items
 }

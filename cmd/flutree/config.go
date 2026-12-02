@@ -31,6 +31,10 @@ Supported keys:
                        After a sync with origin (create with sync, add-repo --sync-policy,
                        MCP sync_with_remote), fast-forward the local base branch when that is
                        safe: ask|always|never (default ask; never rebases, resets or forces)
+  create.base_source   Where 'create' starts each worktree: local (default, the local <base>;
+                       the plan warns when it is behind origin/<base>) or origin
+                       (refs/remotes/origin/<base> from local refs; the source repositories
+                       are never moved)
 
 Per-project keys (--project <root>; stored in this local config, never in the repo):
   packages             Default packages for create (comma-separated selectors)

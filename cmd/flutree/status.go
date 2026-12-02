@@ -20,7 +20,9 @@ func newStatusCmd() *cobra.Command {
 			"Every worktree is checked, never assumed: the folder exists, git accepts it, the source repository " +
 			"exists and lists the worktree. The status is active, missing (folder gone), broken (with a reason: " +
 			"source_repo_missing, gitdir_missing or not_registered_in_source) or completed; the workspace takes the " +
-			"worst status of its worktrees.\n\n" +
+			"worst status of its worktrees. A worktree whose HEAD does not resolve (an unborn HEAD, for example after a " +
+			"case collision in the ref path) is \"broken: HEAD does not resolve (<ref>)\", never clean, with no ahead/behind; " +
+			"the JSON has head_ok (false) and head_ref for every existing active worktree.\n\n" +
 			"When origin/<base> exists, ahead/behind are measured against it and a warning says how far the local " +
 			"<base> is behind. Nothing is fetched: refs are used as they are.\n\n" +
 			"When the workspace is linked (link-remote), each managed-block override is compared with the branch actually checked out in the repository it points to: a mismatch is listed as a stale override (JSON: stale_overrides[{file, package, ref, branch}], always present, empty when none) and 'flutree link-remote <workspace>' refreshes it.\n\n" +

@@ -61,10 +61,10 @@ func RenderCreateDryPlan(plan domain.CreateDryPlan) {
 			b.WriteString(uiBodyStyle.Render(line))
 			b.WriteString("\n")
 		}
-		for _, w := range plan.Warnings {
-			b.WriteString(uiIconStyle.Render("⚠") + uiMutedStyle.Render(w))
-			b.WriteString("\n")
-		}
+	}
+	for _, w := range plan.Warnings {
+		b.WriteString(uiIconStyle.Render("⚠") + uiMutedStyle.Render(w))
+		b.WriteString("\n")
 	}
 	if line := baseSourcesLine(plan); line != "" {
 		b.WriteString(uiIconStyle.Render("🌱") + uiMutedStyle.Render(line))
@@ -575,6 +575,12 @@ func RenderWorkspaceStatus(status domain.WorkspaceStatus) {
 	var notes []string
 	for _, wt := range worktrees {
 		dirty := "clean"
+		if wt.HeadOK != nil && !*wt.HeadOK {
+			// Never clean: the state is the broken HEAD itself.
+			rows = append(rows, []string{wt.Role, wt.Name, "broken: " + wt.Reason, wt.Branch, "-", "-", wt.Path})
+			notes = append(notes, wt.Name+": "+wt.AheadBehindNote)
+			continue
+		}
 		if wt.DirtyError != "" {
 			dirty = "unknown"
 			notes = append(notes, wt.Name+": could not check for uncommitted changes: "+wt.DirtyError)

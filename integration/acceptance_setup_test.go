@@ -233,6 +233,7 @@ func TestACC_CFG01_ConfigShowOriginOnAFreshHomeReportsEveryKeyAsDefault(t *testi
 		"sdk.manager=auto (default)":           true,
 		"cleanup.stale_days=60 (default)":      true,
 		"sync.update_local_base=ask (default)": true,
+		"create.base_source=local (default)":   true,
 		"profile.source= (default)":            true,
 	}
 	if len(lines) != len(want) {

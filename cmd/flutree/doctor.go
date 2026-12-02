@@ -38,7 +38,9 @@ func newDoctorCmd() *cobra.Command {
 		Long: "Read-only health report: registry entries whose folder is gone and orphan worktree folders (a live worktree of a repository the registry does not know is resolved from its .git file and offered to `flutree prune --include-unregistered`), broken worktrees, " +
 			"prunable `git worktree list --porcelain` entries per source repository, workspaces whose source clone no longer " +
 			"exists, branches already merged into origin/<base> (the local base when there is no origin ref; also squash or rebase merges; a record without a recorded base gets an inferred one, marked base_inferred, and --base <branch> forces it; when several bases are equally close the item carries base_ambiguous and base_candidates and nothing is acted on), dirty worktrees, " +
-			"disk size per workspace and the health of the MCP binary.\n\n" +
+			"disk size per workspace and the health of the MCP binary. A git_refs check appears only when it finds something: " +
+			"a worktree whose HEAD does not resolve [ERR] (with what to check: symbolic-ref HEAD and a ref path spelled with other case) " +
+			"and a source repository with a local branch literally named origin/<x> [WARN], which makes refs ambiguous (never deleted).\n\n" +
 			"Output is grouped by check with [OK]/[WARN]/[ERR]; --json prints the stable document with schema \"flutree.doctor/v1\". " +
 			"Exit code 0 when there is no [ERR], 1 otherwise.\n\n" +
 			"--fix lists the safe actions (remove registry entries whose folder is gone; remove the git metadata of those flutree worktrees in their source repositories, never touching other worktrees)" +

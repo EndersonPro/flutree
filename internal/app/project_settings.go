@@ -259,7 +259,7 @@ func (s *ConfigService) ProjectRoots() ([]string, error) {
 
 // GlobalSettings lists every global key with its effective value and source.
 func (s *ConfigService) GlobalSettings() ([]ConfigEntry, error) {
-	keys := []string{scopeRootKey, workspaceGenerateKey, sdkManagerKey, staleDaysKey, updateLocalBaseKey}
+	keys := []string{scopeRootKey, workspaceGenerateKey, sdkManagerKey, staleDaysKey, updateLocalBaseKey, createBaseSourceKey}
 	out := make([]ConfigEntry, 0, len(keys))
 	for _, key := range keys {
 		value, source, err := s.GetWithSource(key)
