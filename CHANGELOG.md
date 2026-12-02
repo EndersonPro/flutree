@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [2.5.2](https://github.com/EndersonPro/flutree/compare/v2.5.1...v2.5.2) (2026-12-02)
+
+
+### Bug Fixes
+
+* **config:** list create.base_source and skip it for reused branches ([64cb5da](https://github.com/EndersonPro/flutree/commit/64cb5da3de267b543c7fb9f71e86db100e00a0f2))
+* **create:** refuse ref path case collisions and verify HEAD after create (K1) ([f7638d8](https://github.com/EndersonPro/flutree/commit/f7638d82a3b57d0e51e89efc9074d2637a9dc090))
+* **create:** warn about a stale local base and add create.base_source (K4) ([e35bd7e](https://github.com/EndersonPro/flutree/commit/e35bd7ee9be495b647165daf01f038cbe1f63d18))
+* **git:** record the base as a branch name and use full refs (K3) ([2123478](https://github.com/EndersonPro/flutree/commit/2123478b796458ad97dc7e3a3c9cc6ec8811c7c5))
+* **status:** report a worktree whose HEAD does not resolve as broken (K2) ([8369ee4](https://github.com/EndersonPro/flutree/commit/8369ee4463daad0c44a2661fa9d344b990fdc6b9))
+
 ## [2.5.1](https://github.com/EndersonPro/flutree/compare/v2.5.0...v2.5.1) (2026-12-02)
 
 
