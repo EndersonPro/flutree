@@ -20,6 +20,10 @@ func gapsDevelopOnlyRepo(t *testing.T, path, pkgName string) {
 	initRepoWithPackageName(t, path, pkgName)
 	gapsOnlyBranch(t, path, "develop")
 	runGit(t, path, "push", "-u", "origin", "develop")
+	// The bare origin's HEAD may name main (init.defaultBranch), and git
+	// refuses to delete the current branch: point it at develop first.
+	origin := strings.TrimSpace(runGit(t, path, "remote", "get-url", "origin"))
+	runGit(t, path, "--git-dir", origin, "symbolic-ref", "HEAD", "refs/heads/develop")
 	runGit(t, path, "push", "origin", "--delete", "main")
 	runGit(t, path, "remote", "set-head", "origin", "develop")
 	runGit(t, path, "update-ref", "-d", "refs/remotes/origin/main")
