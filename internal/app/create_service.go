@@ -272,6 +272,11 @@ func (s *CreateService) BuildDryPlan(input domain.CreateInput) (domain.CreateDry
 		}
 	}
 
+	caseWarnings, err := s.checkRefCaseCollisions(append([]domain.PlannedWorktree{rootPlan}, packagePlans...), input.Ticket)
+	if err != nil {
+		return domain.CreateDryPlan{}, err
+	}
+	warnings = append(warnings, caseWarnings...)
 	warnings = append(warnings, s.strayOriginWarnings(append([]domain.PlannedWorktree{rootPlan}, packagePlans...))...)
 
 	// Without packages there is nothing to override: the root pubspec's own
@@ -384,6 +389,10 @@ func (s *CreateService) Apply(plan domain.CreateDryPlan, options domain.CreateAp
 		return domain.CreateResult{}, err
 	}
 	created = append(created, plan.Root)
+	if err := s.verifyHead(plan.Root); err != nil {
+		rollback()
+		return domain.CreateResult{}, err
+	}
 	if err := copyRootFiles(plan.Root.Repo.RepoRoot, plan.Root.Path, plan.RootFiles); err != nil {
 		rollback()
 		return domain.CreateResult{}, domain.NewError(domain.CategoryPersistence, 5, "Failed to copy root files into root worktree.", plan.Root.Path, err)
@@ -403,6 +412,10 @@ func (s *CreateService) Apply(plan domain.CreateDryPlan, options domain.CreateAp
 			return domain.CreateResult{}, err
 		}
 		created = append(created, pkg)
+		if err := s.verifyHead(pkg); err != nil {
+			rollback()
+			return domain.CreateResult{}, err
+		}
 		if err := missingMembers(pkg.Path, pkg.Repo.Members); err != nil {
 			rollback()
 			return domain.CreateResult{}, err

@@ -114,3 +114,79 @@ func (s *CreateService) strayOriginWarnings(targets []domain.PlannedWorktree) []
 	}
 	return out
 }
+
+// caseInsensitivePort is the optional git capability that reads
+// core.ignorecase.
+type caseInsensitivePort interface {
+	CaseInsensitive(repoRoot string) bool
+}
+
+// checkRefCaseCollisions compares the ref path of every new branch with the
+// existing local and remote-tracking refs of its repository, ignoring case. On
+// a case-insensitive repository (core.ignorecase=true) a collision refuses the
+// plan with exit 2: git would store the ref under the existing directory and
+// leave the worktree HEAD unborn. On a case-sensitive one it only warns.
+func (s *CreateService) checkRefCaseCollisions(targets []domain.PlannedWorktree, ticket string) ([]string, error) {
+	var warnings []string
+	for _, t := range targets {
+		local, remote, err := s.git.ListBranches(t.Repo.RepoRoot)
+		if err != nil {
+			continue
+		}
+		exists := false
+		for _, l := range local {
+			if l == t.Branch {
+				exists = true
+			}
+		}
+		if exists {
+			continue // an existing branch is reused, no ref is created
+		}
+		collisions := domain.RefCaseCollisions(t.Branch, local, remote)
+		if len(collisions) == 0 {
+			continue
+		}
+		var parts, refs []string
+		for _, c := range collisions {
+			parts = append(parts, "'"+c.Prefix+"' vs existing '"+c.Existing+"'")
+			refs = append(refs, c.Refs...)
+		}
+		what := "Branch '" + t.Branch + "' collides by case with existing refs of " + t.Repo.Name + ": " + strings.Join(parts, ", ") + " (" + strings.Join(refs, ", ") + ")."
+		respelled := domain.RespellBranch(t.Branch, collisions)
+		ci, ok := s.git.(caseInsensitivePort)
+		if !ok || !ci.CaseInsensitive(t.Repo.RepoRoot) {
+			warnings = append(warnings, what+" This repository is case-sensitive, so it works here, but the spelling breaks on a case-insensitive file system (macOS, Windows); consider '"+respelled+"'.")
+			continue
+		}
+		hint := "Nothing was created. Use the existing spelling: "
+		if existing := existingTicketSpelling(ticket, collisions); existing != "" {
+			hint += "--ticket " + existing + " (MCP: ticket), or "
+		}
+		hint += "--branch " + respelled + " (MCP: branch)."
+		e := domain.NewError(domain.CategoryInput, 2,
+			what+" This repository is case-insensitive (core.ignorecase=true): git would store the ref under the existing directory and leave the worktree HEAD unborn.",
+			hint, nil)
+		e.Details = map[string]any{"repo": t.Repo.Name, "branch": t.Branch, "collisions": collisions, "suggested_branch": respelled}
+		return nil, e
+	}
+	return warnings, nil
+}
+
+// existingTicketSpelling returns the existing spelling of ticket when a
+// colliding directory differs from its existing spelling only in ticket.
+func existingTicketSpelling(ticket string, collisions []domain.RefCaseCollision) string {
+	if ticket == "" {
+		return ""
+	}
+	for _, c := range collisions {
+		mine, theirs := strings.Split(c.Prefix, "/"), strings.Split(c.Existing, "/")
+		for i := range mine {
+			if mine[i] != theirs[i] && strings.Contains(mine[i], ticket) {
+				if idx := strings.Index(mine[i], ticket); idx >= 0 && len(theirs[i]) == len(mine[i]) {
+					return theirs[i][idx : idx+len(ticket)]
+				}
+			}
+		}
+	}
+	return ""
+}

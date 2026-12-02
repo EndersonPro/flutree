@@ -89,3 +89,97 @@ func TestGapsK3RecordedRemoteBaseIsNormalized(t *testing.T) {
 		t.Fatalf("sync exit %d:\n%s", r.code, o)
 	}
 }
+
+// gapsCaseRepo is a develop-only root repository holding feature/abc-1/old,
+// packed or loose, with core.ignorecase set to ignoreCase.
+func gapsCaseRepo(t *testing.T, packed, ignoreCase bool) (home, scope, app string) {
+	t.Helper()
+	home, scope = t.TempDir(), filepath.Join(t.TempDir(), "workspace")
+	app = filepath.Join(scope, "app")
+	gapsDevelopOnlyRepo(t, app, "app")
+	runGit(t, app, "branch", "feature/abc-1/old")
+	if packed {
+		runGit(t, app, "pack-refs", "--all")
+		if _, err := os.Stat(filepath.Join(app, ".git", "refs", "heads", "feature")); err == nil {
+			t.Fatal("fixture: the ref is still loose")
+		}
+	}
+	runGit(t, app, "config", "core.ignorecase", map[bool]string{true: "true", false: "false"}[ignoreCase])
+	return home, scope, app
+}
+
+// K1: on a case-insensitive repository a new branch whose ref path directory
+// collides by case with existing refs is refused at plan time, packed or
+// loose, naming the refs and the existing spelling; nothing is created.
+func TestGapsK1RefPathCaseCollisionRefusedAtPlanTime(t *testing.T) {
+	bin := buildCLI(t)
+	for _, packed := range []bool{true, false} {
+		home, scope, app := gapsCaseRepo(t, packed, true)
+		env := testEnv(home)
+		res := runCLI(t, bin, scope, env, "", "create", "k1", "--scope", scope, "--root-repo", "app", "--no-package",
+			"--ticket", "ABC-1", "--desc", "new", "--branch-template", "feature/{ticket}/{desc}", "--non-interactive", "--yes")
+		out := res.stdout + res.stderr
+		if res.code != 2 {
+			t.Fatalf("packed=%v: exit %d, want 2:\n%s", packed, res.code, out)
+		}
+		for _, want := range []string{"feature/ABC-1/new", "feature/abc-1/old", "--ticket abc-1", "--branch feature/abc-1/new"} {
+			if !strings.Contains(out, want) {
+				t.Fatalf("packed=%v: refusal does not name %q:\n%s", packed, want, out)
+			}
+		}
+		if b := strings.TrimSpace(runGit(t, app, "for-each-ref", "--format=%(refname)", "refs/heads/feature")); b != "refs/heads/feature/abc-1/old" {
+			t.Fatalf("packed=%v: refs changed: %s", packed, b)
+		}
+		if _, err := os.Stat(filepath.Join(home, "Documents", "worktrees", "k1")); err == nil {
+			t.Fatalf("packed=%v: the workspace folder was created", packed)
+		}
+	}
+}
+
+// K1: on a case-sensitive repository the same plan only warns.
+func TestGapsK1RefPathCaseCollisionWarnsWhenCaseSensitive(t *testing.T) {
+	bin := buildCLI(t)
+	home, scope, _ := gapsCaseRepo(t, true, false)
+	res := runCLI(t, bin, scope, testEnv(home), "", "create", "k1", "--scope", scope, "--root-repo", "app", "--no-package",
+		"--branch", "feature/ABC-1/new", "--dry-run")
+	out := res.stdout + res.stderr
+	if res.code != 0 || !strings.Contains(out, "feature/abc-1/old") || !strings.Contains(out, "case") {
+		t.Fatalf("exit %d, want 0 with a case warning:\n%s", res.code, out)
+	}
+}
+
+// caseInsensitiveDir reports whether dir lives on a case-insensitive volume.
+func caseInsensitiveDir(t *testing.T, dir string) bool {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, "probe-case"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err := os.Stat(filepath.Join(dir, "PROBE-CASE"))
+	return err == nil
+}
+
+// K1: on a case-insensitive volume, a collision forced past the plan check
+// (core.ignorecase=false) never leaves a worktree with an unborn HEAD: either
+// HEAD resolves, or the post-create check rolls the workspace back.
+func TestGapsK1ForcedCollisionNeverLeavesAnUnbornHead(t *testing.T) {
+	bin := buildCLI(t)
+	for _, packed := range []bool{true, false} {
+		home, scope, app := gapsCaseRepo(t, packed, false)
+		if !caseInsensitiveDir(t, app) {
+			t.Skip("needs a case-insensitive volume (macOS, Windows)")
+		}
+		res := runCLI(t, bin, scope, testEnv(home), "", "create", "k1f", "--scope", scope, "--root-repo", "app", "--no-package",
+			"--branch", "feature/ABC-1/new", "--non-interactive", "--yes")
+		wt := filepath.Join(home, "Documents", "worktrees", "k1f", "root", "app")
+		if res.code == 0 {
+			runGit(t, wt, "rev-parse", "--verify", "HEAD")
+			continue
+		}
+		if !strings.Contains(res.stdout+res.stderr, "HEAD does not resolve") {
+			t.Fatalf("packed=%v: exit %d:\n%s%s", packed, res.code, res.stdout, res.stderr)
+		}
+		if _, err := os.Stat(wt); err == nil {
+			t.Fatalf("packed=%v: the worktree with an unborn HEAD was left behind", packed)
+		}
+	}
+}
