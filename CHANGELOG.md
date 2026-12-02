@@ -13,6 +13,10 @@ All notable changes to this project will be documented in this file.
 * **git:** record the base as a branch name and use full refs (K3) ([2123478](https://github.com/EndersonPro/flutree/commit/2123478b796458ad97dc7e3a3c9cc6ec8811c7c5))
 * **status:** report a worktree whose HEAD does not resolve as broken (K2) ([8369ee4](https://github.com/EndersonPro/flutree/commit/8369ee4463daad0c44a2661fa9d344b990fdc6b9))
 
+### Deprecated
+
+None.
+
 ## [2.5.1](https://github.com/EndersonPro/flutree/compare/v2.5.0...v2.5.1) (2026-12-02)
 
 
