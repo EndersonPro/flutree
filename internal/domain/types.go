@@ -288,6 +288,12 @@ type WorktreeStatus struct {
 	// explains a non-zero value.
 	LocalBaseBehind *int   `json:"local_base_behind,omitempty"`
 	BaseWarning     string `json:"base_warning,omitempty"`
+	// HeadOK is whether git rev-parse --verify HEAD succeeds in the worktree;
+	// present when the folder exists. false means an unborn or broken HEAD
+	// (HeadRef names the ref it points to): status is broken, dirty is not
+	// checked and ahead/behind are not computed.
+	HeadOK  *bool  `json:"head_ok,omitempty"`
+	HeadRef string `json:"head_ref,omitempty"`
 }
 
 // MemberStatus is one package of a worktree that holds several packages.

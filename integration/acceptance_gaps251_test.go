@@ -3,6 +3,7 @@
 package integration_test
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -181,5 +182,55 @@ func TestGapsK1ForcedCollisionNeverLeavesAnUnbornHead(t *testing.T) {
 		if _, err := os.Stat(wt); err == nil {
 			t.Fatalf("packed=%v: the worktree with an unborn HEAD was left behind", packed)
 		}
+	}
+}
+
+// K2: a worktree whose HEAD does not resolve is broken in status (text and
+// JSON head_ok: false), never clean, with no ahead/behind, and doctor lists it.
+func TestGapsK2StatusWithAnUnbornHead(t *testing.T) {
+	bin := buildCLI(t)
+	home, scope := gapsScope(t)
+	env := testEnv(home)
+	if res := runCLI(t, bin, scope, env, "", "create", "k2", "--scope", scope, "--root-repo", "app", "--package", "pkg", "--non-interactive", "--yes"); res.code != 0 {
+		t.Fatalf("create exit %d:\n%s%s", res.code, res.stdout, res.stderr)
+	}
+	wt := filepath.Join(home, "Documents", "worktrees", "k2", "root", "app")
+	runGit(t, wt, "symbolic-ref", "HEAD", "refs/heads/feature/K2-GONE/x")
+
+	text := runCLI(t, bin, scope, env, "", "status", "k2")
+	out := text.stdout + text.stderr
+	if !strings.Contains(out, "broken: HEAD does not resolve (refs/heads/feature/K2-GONE/x)") {
+		t.Fatalf("status text does not report the unborn HEAD:\n%s", out)
+	}
+	for _, line := range strings.Split(out, "\n") {
+		if strings.Contains(line, "K2-GONE") && (strings.Contains(line, "clean") || strings.Contains(line, "+0/")) {
+			t.Fatalf("broken row reads clean or has ahead/behind: %s", line)
+		}
+	}
+
+	js := runCLI(t, bin, scope, env, "", "status", "k2", "--json")
+	var doc struct {
+		Root struct {
+			HeadOK *bool  `json:"head_ok"`
+			Status string `json:"status"`
+			Ahead  *int   `json:"ahead"`
+		} `json:"root"`
+		Packages []struct {
+			HeadOK *bool `json:"head_ok"`
+		} `json:"packages"`
+	}
+	if err := json.Unmarshal([]byte(js.stdout), &doc); err != nil {
+		t.Fatalf("json: %v\n%s", err, js.stdout)
+	}
+	if doc.Root.HeadOK == nil || *doc.Root.HeadOK || doc.Root.Status != "broken" || doc.Root.Ahead != nil {
+		t.Fatalf("root = %+v, want head_ok false, broken, no ahead", doc.Root)
+	}
+	if len(doc.Packages) != 1 || doc.Packages[0].HeadOK == nil || !*doc.Packages[0].HeadOK {
+		t.Fatalf("package head_ok = %+v, want true", doc.Packages)
+	}
+
+	doc2 := runCLI(t, bin, scope, env, "", "doctor")
+	if o := doc2.stdout + doc2.stderr; !strings.Contains(o, "HEAD does not resolve") || !strings.Contains(o, "symbolic-ref HEAD") {
+		t.Fatalf("doctor does not list the unborn HEAD with what to check:\n%s", o)
 	}
 }

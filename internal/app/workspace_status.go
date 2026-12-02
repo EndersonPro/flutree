@@ -416,16 +416,31 @@ func (s *InspectService) worktreeStatus(v *worktreeValidator, rec domain.Registr
 	sort.Slice(out.Members, func(i, j int) bool { return out.Members[i].Subpath < out.Members[j].Subpath })
 	state := v.Validate(rec)
 	out.Status, out.Reason = state.Status, state.Reason
+	headBroken := false
 	if info, err := os.Stat(rec.Path); err == nil && info.IsDir() {
 		out.Exists = true
-		dirty, dirtyErr := s.git.IsDirty(rec.Path)
-		out.Dirty = dirty
-		if dirtyErr != nil {
-			out.DirtyError = dirtyErr.Error()
+		ok, ref := headResolves(s.git, rec.Path)
+		out.HeadOK = &ok
+		if !ok {
+			// An unborn HEAD: git status would list every tracked file as
+			// added, so the worktree is never reported clean.
+			headBroken = true
+			out.HeadRef = ref
+			out.Status, out.Reason = domain.StatusBroken, "HEAD does not resolve ("+ref+")"
+			out.DirtyError = out.Reason
+		} else {
+			dirty, dirtyErr := s.git.IsDirty(rec.Path)
+			out.Dirty = dirty
+			if dirtyErr != nil {
+				out.DirtyError = dirtyErr.Error()
+			}
 		}
 	}
 	base := strings.TrimSpace(rec.BaseBranch)
 	switch {
+	case headBroken:
+		out.BaseBranch = base
+		out.AheadBehindNote = "HEAD does not resolve (" + out.HeadRef + "), so ahead/behind is not available. " + brokenHeadHint(rec.Path, rec.RepoRoot, out.HeadRef)
 	case base == "":
 		out.AheadBehindNote = "No base branch is recorded for this worktree (created before flutree stored it), so ahead/behind is not available."
 	case !out.Exists:
