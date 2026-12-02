@@ -309,3 +309,39 @@ func TestGapsK4BaseSourceOriginStartsFromOrigin(t *testing.T) {
 		t.Fatalf("the source repository's develop moved: %s -> %s", localBefore, after)
 	}
 }
+
+// K4 (review): create.base_source appears in config list and config show.
+func TestGapsK4BaseSourceInEffectiveConfigViews(t *testing.T) {
+	bin := buildCLI(t)
+	home, scope := gapsScope(t)
+	env := testEnv(home)
+	if r := runCLI(t, bin, scope, env, "", "config", "set", "create.base_source", "origin"); r.code != 0 {
+		t.Fatalf("config set exit %d:\n%s%s", r.code, r.stdout, r.stderr)
+	}
+	for _, args := range [][]string{{"config", "list", "--json"}, {"config", "show", "--json"}} {
+		r := runCLI(t, bin, scope, env, "", args...)
+		if r.code != 0 || !strings.Contains(r.stdout, "create.base_source") || !strings.Contains(r.stdout, `"origin"`) {
+			t.Fatalf("%v exit %d:\n%s%s", args, r.code, r.stdout, r.stderr)
+		}
+	}
+}
+
+// K4 (review): with create.base_source=origin a reused branch needs no
+// origin base: --from-existing --offline on a repository without origin/develop.
+func TestGapsK4BaseSourceOriginSkipsReusedBranches(t *testing.T) {
+	bin := buildCLI(t)
+	home, scope := t.TempDir(), filepath.Join(t.TempDir(), "workspace")
+	app := filepath.Join(scope, "app")
+	gapsDevelopOnlyRepo(t, app, "app")
+	runGit(t, app, "remote", "remove", "origin")
+	runGit(t, app, "branch", "feature/existing")
+	env := testEnv(home)
+	if r := runCLI(t, bin, scope, env, "", "config", "set", "create.base_source", "origin"); r.code != 0 {
+		t.Fatalf("config set exit %d:\n%s%s", r.code, r.stdout, r.stderr)
+	}
+	r := runCLI(t, bin, scope, env, "", "create", "k4r", "--scope", scope, "--root-repo", "app", "--no-package",
+		"--from-existing", "--offline", "--branch", "feature/existing", "--base-branch", "develop", "--non-interactive", "--yes")
+	if r.code != 0 {
+		t.Fatalf("exit %d:\n%s%s", r.code, r.stdout, r.stderr)
+	}
+}

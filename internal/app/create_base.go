@@ -205,7 +205,7 @@ type BaseDriftPort interface {
 // must exist locally); the source repositories are never moved. With local
 // (the default) a local <base> behind origin/<base> is warned about, unless
 // --sync-with-remote fetches the bases anyway.
-func (s *CreateService) planBaseStart(root *domain.PlannedWorktree, packages []domain.PlannedWorktree, input domain.CreateInput, workspace string) ([]string, error) {
+func (s *CreateService) planBaseStart(root *domain.PlannedWorktree, packages []domain.PlannedWorktree, input domain.CreateInput, workspace string, branchPlan []domain.BranchPlanEntry) ([]string, error) {
 	mode := domain.CreateBaseStartLocal
 	if s.baseStart != nil {
 		if v, err := s.baseStart(); err == nil && v != "" {
@@ -219,6 +219,10 @@ func (s *CreateService) planBaseStart(root *domain.PlannedWorktree, packages []d
 	var warnings []string
 	targets := append([]*domain.PlannedWorktree{root}, ptrs(packages)...)
 	for _, t := range targets {
+		// A branch that already exists is reused: its base is never read.
+		if !s.needsNewBranch(*t, input.FromExisting, branchPlan) {
+			continue
+		}
 		behind, local, remote := drift.BaseDrift(t.Repo.RepoRoot, t.BaseBranch)
 		if mode == domain.CreateBaseStartOrigin && !input.SyncWithRemote {
 			if !remote {
@@ -244,4 +248,20 @@ func ptrs(in []domain.PlannedWorktree) []*domain.PlannedWorktree {
 		out[i] = &in[i]
 	}
 	return out
+}
+
+// needsNewBranch reports whether create makes target's branch from its base:
+// under --from-existing when the branch plan says new, otherwise when the
+// branch does not exist locally.
+func (s *CreateService) needsNewBranch(t domain.PlannedWorktree, fromExisting bool, branchPlan []domain.BranchPlanEntry) bool {
+	if fromExisting {
+		for _, e := range branchPlan {
+			if e.Repo == t.Repo.Name {
+				return e.Source == domain.BranchSourceNew
+			}
+		}
+		return true
+	}
+	exists, err := s.git.BranchExists(t.Repo.RepoRoot, t.Branch)
+	return err != nil || !exists
 }

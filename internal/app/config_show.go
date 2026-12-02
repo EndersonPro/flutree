@@ -8,7 +8,7 @@ import (
 	"github.com/EndersonPro/flutree/internal/domain"
 )
 
-var globalShowKeys = []string{scopeRootKey, workspaceGenerateKey, sdkManagerKey, staleDaysKey, updateLocalBaseKey, profileSourceKey}
+var globalShowKeys = []string{scopeRootKey, workspaceGenerateKey, sdkManagerKey, staleDaysKey, updateLocalBaseKey, createBaseSourceKey, profileSourceKey}
 
 // Show returns every effective value with its source. Without root only the
 // global keys appear; with a root the project section and the matching team

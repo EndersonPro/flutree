@@ -281,7 +281,7 @@ func (s *CreateService) BuildDryPlan(input domain.CreateInput) (domain.CreateDry
 		}
 	}
 
-	baseWarnings, err := s.planBaseStart(&rootPlan, packagePlans, input, normalizedName)
+	baseWarnings, err := s.planBaseStart(&rootPlan, packagePlans, input, normalizedName, branchPlan)
 	if err != nil {
 		return domain.CreateDryPlan{}, err
 	}
