@@ -41,17 +41,19 @@ flutree never commits. --json prints the flutree.unlink_remote/v1 document.`,
 				return err
 			}
 			if planOnlyRequested(nonInteractive, yes, false) {
+				options := map[string]any{"pin": pin, "pin_dependency": pinDep, "drop_covered": dropCovered, "force": force}
+				if len(pinDep) > 0 {
+					// Only what --pin-dependency does, with the exact diff.
+					return pinDependencyPlan(cmd, args[0], pinDep, dropCovered, force, offline, options)
+				}
 				actions := []string{"remove the flutree managed block from the pubspec.yaml of every repository of the workspace and regenerate pubspec_overrides.yaml"}
 				if len(pin) > 0 {
 					actions = append(actions, fmt.Sprintf("pin %d package(s) outside the block (--pin)", len(pin)))
 				}
-				if len(pinDep) > 0 {
-					actions = append(actions, fmt.Sprintf("edit the ref of %d git dependenc(ies) of the root pubspec.yaml and do not unlink (--pin-dependency)", len(pinDep)))
-				}
 				if force {
 					actions = append(actions, "--force: blocks edited by hand are removed and the edits are lost")
 				}
-				plan, err := buildWorkspacePlan("unlink-remote", args[0], actions, map[string]any{"pin": pin, "pin_dependency": pinDep, "drop_covered": dropCovered, "force": force})
+				plan, err := buildWorkspacePlan("unlink-remote", args[0], actions, options)
 				if err != nil {
 					return err
 				}
@@ -81,6 +83,35 @@ flutree never commits. --json prints the flutree.unlink_remote/v1 document.`,
 	cmd.Flags().BoolVar(&force, "force", false, "Remove a managed block even when its content was edited by hand (the edits are lost)")
 	addNonInteractiveFlags(cmd, &nonInteractive, &yes)
 	return cmd
+}
+
+// pinDependencyPlan is the plan-only form of --pin-dependency: it lists only
+// what will happen (edit the ref, report coverage, optionally drop the covered
+// overrides) with the exact one-line diff and checked state of every pin.
+func pinDependencyPlan(cmd *cobra.Command, workspace string, pinDep map[string]string, dropCovered, force, offline bool, options map[string]any) error {
+	preview, err := newLinkRemoteService().Unlink(domain.UnlinkRemoteInput{Name: workspace, PinDependency: pinDep, DropCovered: dropCovered,
+		Force: force, Offline: offline, NonInteractive: true, DryRun: true})
+	if err != nil {
+		return err
+	}
+	actions := []string{}
+	for _, p := range preview.PinnedDependencies {
+		from := p.FromRef
+		if from == "" {
+			from = "(no ref)"
+		}
+		actions = append(actions, fmt.Sprintf("edit the ref of %s in the root pubspec.yaml: %s -> %s (only that line changes)", p.Package, from, p.ToRef))
+	}
+	actions = append(actions, "report which managed overrides of the root the pinned ref covers")
+	if dropCovered {
+		actions = append(actions, "remove exactly the covered overrides from the managed block (--drop-covered)")
+	}
+	plan, err := buildWorkspacePlan("unlink-remote", workspace, actions, options)
+	if err != nil {
+		return err
+	}
+	plan.PinnedDependencies, plan.Covered, plan.Warnings = preview.PinnedDependencies, preview.Covered, preview.Warnings
+	return planOnly(cmd, "unlink-remote", plan, func(w io.Writer) { renderGenericPlan(w, plan) })
 }
 
 // renderPinDependency prints the report of `unlink-remote --pin-dependency`:

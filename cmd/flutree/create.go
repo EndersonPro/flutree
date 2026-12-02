@@ -124,9 +124,17 @@ that workspace: keep working in it (flutree status <workspace>; flutree add-repo
 <workspace> --repo <repo> to grow it) or complete it first.
 
 Plan and apply: --dry-run prints the plan (text, or the plan_create document with
---json) and exits 0; nothing is created. --non-interactive without --yes prints
+--json) and exits 0; nothing is created. --dry-run never prompts: it implies
+--non-interactive, uses detected defaults (marked "(detected)" in the plan) and
+exits 2 naming the missing flag when a value cannot be detected.
+--non-interactive without --yes prints
 the same plan and exits 4 (category plan_only: nothing done); with --yes it
-applies it. Every command that can write takes these two flags.`,
+applies it. Every command that can write takes these two flags.
+
+Base branches: without --base-branch / --package-base, a base comes from the
+project config or profile, else it is detected (origin/HEAD, then the local
+default branch: main, master or develop). A base that does not exist, or none
+detected, is refused at plan time with the list of existing branches.`,
 		Example: `  flutree create feature-login
   flutree create feature-login --scope ~/code --root-repo app --no-package --dry-run
   flutree create feature-login --scope ~/code --root-repo app --package core --non-interactive --yes
@@ -157,7 +165,7 @@ applies it. Every command that can write takes these two flags.`,
 	f.StringVar(&opts.branchTemplate, "branch-template", "", "Branch name template for this run, e.g. feature/{ticket}/{desc}; placeholders {name} (slug of the name), {ticket} (verbatim, case kept) and {desc} (slug of --desc); wins over the project and profile branch_template, --branch wins over it")
 	f.StringVar(&opts.ticket, "ticket", "", "Ticket id for the {ticket} placeholder, used verbatim (case kept), e.g. ABC-123; without <name> it also names the workspace")
 	f.StringVar(&opts.desc, "desc", "", "Description for the {desc} placeholder (slugified), e.g. \"refactor taxes\"; without <name> it also names the workspace")
-	f.StringVar(&opts.baseBranch, "base-branch", "main", "Base branch for worktree creation")
+	f.StringVar(&opts.baseBranch, "base-branch", "", "Base branch of the root worktree (default: config or profile base_branch, else detected: origin/HEAD, then the local default branch main, master or develop; the plan shows where it came from)")
 	f.StringVar(&opts.scope, "scope", ".", "Directory scope for Flutter repo discovery")
 	f.StringVar(&opts.rootRepo, "root-repo", "", "Root repository selector: name, package name or path to a Flutter repo (may be outside --scope)")
 	f.BoolVar(&opts.workspace, "workspace", true, "Generate VSCode workspace file (default from config workspace.generate)")
@@ -172,7 +180,7 @@ applies it. Every command that can write takes these two flags.`,
 	f.StringArrayVar(&opts.copyRootFiles, "copy-root-file", nil, "Extra root file/pattern to copy (repeatable)")
 	f.StringArrayVar(&opts.packages, "package", nil, "Package repository selector: name, package name or path to a Flutter repo, or <repo>:<subpath> for a package of a repository with no pubspec.yaml at its root (repeatable)")
 	f.StringArrayVar(&opts.repos, "repo", nil, "Alias of --package: <repo>:<subpath> selects a package of a repository with no pubspec.yaml at its root (repeatable)")
-	f.StringArrayVar(&opts.packageBase, "package-base", nil, "Override package base branch as <selector>=<branch> (repeatable)")
+	f.StringArrayVar(&opts.packageBase, "package-base", nil, "Override package base branch as <selector>=<branch> (repeatable; default: config or profile, else detected like --base-branch)")
 	return cmd
 }
 
@@ -192,6 +200,11 @@ func runCreate(cmd *cobra.Command, name string, opts *createOptions) error {
 	}
 	if len(opts.branchFor) > 0 && !opts.fromExisting {
 		return domain.NewError(domain.CategoryInput, 2, "Flag --branch-for requires --from-existing.", "Add --from-existing, or remove --branch-for.", nil)
+	}
+	// --dry-run never asks: it implies --non-interactive for every question,
+	// using detected defaults and failing with a typed input error otherwise.
+	if opts.dryRun {
+		opts.nonInteractive = true
 	}
 	if opts.nonInteractive && strings.TrimSpace(opts.rootRepo) == "" {
 		return domain.NewError(domain.CategoryInput, 2, "Non-interactive mode requires explicit root repository selection.", "Pass --root-repo with a discovered repository name or path.", nil)

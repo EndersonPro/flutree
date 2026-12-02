@@ -17,11 +17,11 @@ func RenderCreateDryPlan(plan domain.CreateDryPlan) {
 		plan.Root.Repo.Name,
 		plan.Root.Repo.PackageName,
 		plan.Root.Branch,
-		plan.Root.BaseBranch,
+		baseColumn(plan.Root),
 		plan.Root.Path,
 	}}
 	for _, pkg := range plan.Packages {
-		rows = append(rows, []string{"package", pkg.Repo.Name, packageColumn(pkg.Repo), pkg.Branch, pkg.BaseBranch, pkg.Path})
+		rows = append(rows, []string{"package", pkg.Repo.Name, packageColumn(pkg.Repo), pkg.Branch, baseColumn(pkg), pkg.Path})
 	}
 	worktreeTable := renderTable([]string{"Role", "Repository", "Package", "Branch", "Base Branch", "Path"}, rows)
 
@@ -66,6 +66,10 @@ func RenderCreateDryPlan(plan domain.CreateDryPlan) {
 			b.WriteString("\n")
 		}
 	}
+	if line := baseSourcesLine(plan); line != "" {
+		b.WriteString(uiIconStyle.Render("🌱") + uiMutedStyle.Render(line))
+		b.WriteString("\n")
+	}
 	if plan.Profile != "" {
 		b.WriteString(uiIconStyle.Render("👥") + uiMutedStyle.Render("Team profile applied: "+plan.Profile+" (profile:"+plan.Profile+")"))
 		b.WriteString("\n")
@@ -76,6 +80,48 @@ func RenderCreateDryPlan(plan domain.CreateDryPlan) {
 	}
 	b.WriteString(safetyMsg)
 	fmt.Println(b.String())
+}
+
+// baseColumn is the base branch of a planned worktree, marked "(detected)"
+// when neither a flag, the config nor the user gave it.
+func baseColumn(p domain.PlannedWorktree) string {
+	if p.BaseSource == "origin_head" || p.BaseSource == "local_default" {
+		return p.BaseBranch + " (detected)"
+	}
+	return p.BaseBranch
+}
+
+// baseSourcesLine says where every base branch came from.
+func baseSourcesLine(plan domain.CreateDryPlan) string {
+	parts := []string{}
+	for _, p := range append([]domain.PlannedWorktree{plan.Root}, plan.Packages...) {
+		if p.BaseSource == "" {
+			continue
+		}
+		parts = append(parts, p.Repo.Name+"="+p.BaseBranch+" from "+baseSourceLabel(p.BaseSource))
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return "Base branches: " + strings.Join(parts, ", ")
+}
+
+func baseSourceLabel(source string) string {
+	switch source {
+	case "origin_head":
+		return "origin/HEAD"
+	case "local_default":
+		return "the local default branch"
+	case "flag":
+		return "flags"
+	case "project":
+		return "project config"
+	case "global":
+		return "global config"
+	case "prompt":
+		return "your answer"
+	}
+	return source
 }
 
 // branchPlanLines renders one line per repository of a --from-existing plan:
@@ -567,8 +613,42 @@ func ReadyToPushSummary(r domain.ReadyToPush) string {
 	if r.TotalUnpushed > 0 {
 		parts = append(parts, fmt.Sprintf("%d unpushed commit(s)", r.TotalUnpushed))
 	}
-	if len(r.MissingOnOrigin) > 0 {
-		parts = append(parts, "branch not on origin: "+strings.Join(r.MissingOnOrigin, ", "))
+	// A branch is "not on origin" only when origin itself answered; from local
+	// refs it is only "not seen on origin".
+	when := "an unknown time"
+	if r.LocalRefsFetchedAt != "" {
+		when = r.LocalRefsFetchedAt
+	}
+	byName := map[string]domain.ReadyToPushRepo{}
+	for _, repo := range r.Repos {
+		byName[repo.Repo] = repo
+	}
+	var notOnOrigin, notSeen []string
+	seenAt, seenAtKnown := "", true
+	for _, name := range r.MissingOnOrigin {
+		repo := byName[name]
+		if repo.RemoteChecked {
+			notOnOrigin = append(notOnOrigin, name)
+			continue
+		}
+		notSeen = append(notSeen, name)
+		// The oldest fetch time of the repositories named (RFC 3339 UTC sorts).
+		switch {
+		case repo.LocalRefsFetchedAt == "":
+			seenAtKnown = false
+		case seenAt == "" || repo.LocalRefsFetchedAt < seenAt:
+			seenAt = repo.LocalRefsFetchedAt
+		}
+	}
+	seenWhen := "an unknown time"
+	if seenAtKnown && seenAt != "" {
+		seenWhen = seenAt
+	}
+	if len(notOnOrigin) > 0 {
+		parts = append(parts, "branch not on origin: "+strings.Join(notOnOrigin, ", "))
+	}
+	if len(notSeen) > 0 {
+		parts = append(parts, "not seen on origin: "+strings.Join(notSeen, ", ")+" (local refs from "+seenWhen+", may be stale)")
 	}
 	if unchecked := r.NotChecked(); len(unchecked) > 0 {
 		items := make([]string, 0, len(unchecked))
@@ -581,11 +661,7 @@ func ReadyToPushSummary(r domain.ReadyToPush) string {
 	if nothing {
 		parts = append(parts, "nothing to push")
 	}
-	if r.UsesLocalRefs() {
-		when := "an unknown time"
-		if r.LocalRefsFetchedAt != "" {
-			when = r.LocalRefsFetchedAt
-		}
+	if r.UsesLocalRefs() && len(notSeen) == 0 {
 		parts = append(parts, "based on local refs from "+when+", may be stale")
 	}
 	if nothing {

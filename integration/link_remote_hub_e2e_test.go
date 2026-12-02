@@ -298,7 +298,8 @@ func TestLinkRemotePushOrderCoversPackagesLeafFirst(t *testing.T) {
 		t.Fatalf("the plan carries the delivery consequences: %v", res.Delivery)
 	}
 	joined := strings.Join(res.Delivery, "\n")
-	for _, want := range []string{"pushed", "unlink-remote", "--pin", "check-unlinked"} {
+	// J5: the CI note names both options, the binary and the guard that needs none.
+	for _, want := range []string{"pushed", "unlink-remote", "--pin", "check-unlinked", "flutree check-unlinked --print-ci-snippet sh|pwsh|github-actions", "needs no binary"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("delivery notes lack %q:\n%s", want, joined)
 		}

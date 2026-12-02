@@ -348,6 +348,16 @@ func (s *InspectService) readyToPush(members []readyMember, remote bool) (domain
 		if entry.NewBranch && (entry.UnpushedCommits > 0 || !unpushedKnown) {
 			out.MissingOnOrigin = append(out.MissingOnOrigin, repoName)
 		}
+		// Origin was not checked: on_origin stays null and the local refs'
+		// answer moves to on_origin_local, never presented as origin's.
+		if !entry.RemoteChecked {
+			if entry.RemoteError == nil {
+				local := entry.OnOrigin
+				entry.OnOriginLocal = &local
+			}
+			entry.OnOrigin = domain.OnOriginNotChecked
+			entry.RefsFetchedAt = entry.LocalRefsFetchedAt
+		}
 		out.Repos = append(out.Repos, entry)
 	}
 	switch {

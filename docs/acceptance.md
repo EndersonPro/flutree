@@ -139,6 +139,8 @@ These cases cannot be automated until the expected behavior is chosen.
 | CRT-22 | [2.5.0] | covered | `TestACC_CRT22_PatternRefusesANonMatchingBranchInFromExisting` in `integration/acceptance_branch_template_test.go` | Same refusal for `create --from-existing`. I4. |
 | CRT-23 | [2.5.0] | covered | `TestACC_CRT23_PatternRefusesANonMatchingBranchInAddRepo` in `integration/acceptance_branch_template_test.go` | Same refusal for `add-repo`. I4. |
 | CRT-24 | [2.5.0] | covered | `TestACC_CRT24_MixedCaseBranchSurvivesCreateLinkRemoteAndPushDryRun` in `integration/acceptance_branch_template_test.go` | A mixed-case branch is used verbatim by `create`, in `link-remote` block refs and in `push --dry-run`. I4. |
+| CRT-25 | [NEW] | covered | `TestGapsJ1DryRunNeverPrompts` in `integration/acceptance_gaps25_create_test.go`<br>`TestGapsJ1DryRunMissingValueNamesFlag` in `integration/acceptance_gaps25_create_test.go` | `create --dry-run` never prompts; detected defaults are marked; nothing detectable is exit 2 naming the flag. J1. |
+| CRT-26 | [NEW] | covered | `TestGapsJ2RootBaseDetected` in `integration/acceptance_gaps25_create_test.go`<br>`TestGapsJ2RootBaseRefusedAtPlanTime` in `integration/acceptance_gaps25_create_test.go` | Root base detected like package bases; refused at plan time when missing. J2. |
 
 ### 5 Join or restore existing ticket [NEW]
 
@@ -191,6 +193,7 @@ These cases cannot be automated until the expected behavior is chosen.
 | STA-08 | untagged | untested |  |  |
 | STA-09 | [NEW] | covered | `TestACC_STA09_StatusWithAnUnreachableOriginSaysOriginWasNotChecked` in `integration/acceptance_status_remote_test.go`<br>`TestACC_STA09_AnOriginThatIsNotARepositoryIsTypedAndNeverFatal` in `integration/acceptance_status_remote_test.go`<br>`TestACC_STA09_LocalRefsModeSaysItMayBeStale` in `integration/acceptance_status_remote_test.go` | Gaps 2.4 I5: status with an unreachable origin degrades (exit 0): `on_origin: null`, `remote_checked: false`, `remote_error`, text "origin not checked: ...", excluded from `missing_on_origin`; local-refs mode says "based on local refs from <time>, may be stale" (`remote_source`, `local_refs_fetched_at`). Supersedes the typed-error behavior of STA-06 `--remote`. |
 | STA-12 | untagged | covered | `TestACC_STA12_StatusShowsTheReleaseOrderWhenTheRootReachesPackagesThroughAHub` in `integration/acceptance_hub_release_test.go` | `status` (and MCP `workspace_status`) carry `release_plan` only with a hub. |
+| STA-13 | [NEW] | covered | `TestACC_STA06_NotSeenOnOriginWhenOriginWasNotChecked` in `integration/acceptance_status_remote_test.go` | Origin not checked: "not seen on origin", on_origin null with on_origin_local. J3. |
 
 ### 9 Sync base into workspace [NEW]
 
@@ -237,6 +240,7 @@ These cases cannot be automated until the expected behavior is chosen.
 | LNK-29 | [2.3.0] | covered | `TestLinkRemoteNeedsConfirmationAndShowsThePlan` in `internal/infra/mcp/tools_link_test.go`<br>`TestLinkRemoteMCPToolsEndToEnd` in `integration/link_remote_e2e_test.go` |  |
 | LNK-30 | untagged | covered | `TestACC_LNK30_LinkRemotePrintsTheReleaseOrderWithTheHubStepWhenTheHubIsNotAMember` in `integration/acceptance_hub_release_test.go`<br>`TestACC_LNK30_WithoutAHubTheDeliveryIsUnchanged` in `integration/acceptance_hub_release_test.go` | The delivery section prints the five-step release order when the hub is not a member; without a hub the output is unchanged. |
 | LNK-34 | untagged | covered | `TestACC_LNK34_OverridesAreIdenticalWhetherOrNotTheWorkspaceWasLinkedFHub` and `TestACC_LNK34_OverridesAreIdenticalWhetherOrNotTheWorkspaceWasLinkedFDirect` in `integration/acceptance_overrides_identity_test.go` | I7: after create, link-remote and unlink-remote every `pubspec_overrides.yaml` (root and packages) is byte-identical to the one right after create and to a fresh create of the same workspace; F-HUB (a package reaching a sibling only through the hub) and F-DIRECT. |
+| LNK-35 | [NEW] | covered | `TestLinkRemotePushOrderCoversPackagesLeafFirst` in `integration/link_remote_hub_e2e_test.go` | Delivery notes name the no-binary CI guard. J5. |
 
 ### 11 unlink-remote and pin
 
@@ -253,6 +257,7 @@ These cases cannot be automated until the expected behavior is chosen.
 | UNL-09 | untagged | covered | `TestACC_UNL09_PinDependencyRoundTripKeepsEveryByteOutsideTheEditedLine` in `integration/acceptance_hub_release_test.go`<br>`TestACC_UNL09_UnlinkWithoutPinDependencyKeepsItsJSON` in `integration/acceptance_hub_release_test.go` | `--pin-dependency` round trip: byte-identical YAML outside the edited line; plain unlink keeps its JSON. |
 | UNL-10 | untagged | covered | `TestACC_UNL10_PinDependencyRefusesATagThatIsMissingOnOrigin` in `integration/acceptance_hub_release_test.go`<br>`TestACC_UNL10_PinDependencyOriginThatCannotBeAskedIsATypedError` in `integration/acceptance_hub_release_test.go` | A missing tag on origin is refused (exit 2, nothing written, tag never created); an unreachable origin is the typed error; `--offline` skips with a warning. |
 | UNL-11 | untagged | covered | `TestACC_UNL11_DropCoveredRemovesOnlyTheCoveredEntries` in `integration/acceptance_hub_release_test.go`<br>`TestACC_UNL11_McpPinDependencyAndDropCovered` in `integration/acceptance_hub_release_test.go` | `--drop-covered` removes only the covered entries; offline everything is `unverified` and nothing is dropped. |
+| UNL-12 | [NEW] | covered | `TestACC_UNL09_PinDependencyPlanShowsTheDiffAndNeverUnlinking` in `integration/acceptance_hub_release_test.go`<br>`TestACC_UNL11_McpPinDependencyAndDropCovered` in `integration/acceptance_hub_release_test.go` | Plan-only `--pin-dependency`: only its actions, exact diff and checked state. J4. |
 
 ### 12 check-unlinked
 

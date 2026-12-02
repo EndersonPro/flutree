@@ -318,6 +318,11 @@ func (s *LinkRemoteService) pinDependencies(input domain.UnlinkRemoteInput, ws s
 			result.Warnings = append(result.Warnings, "This git adapter cannot ask origin: the ref '"+ref+"' of "+name+" was not checked.")
 		default:
 			kind, err := port.RemoteRefKindAt(change.url, ref)
+			if err != nil && input.DryRun {
+				// A plan still shows the diff: the ref is reported unchecked.
+				result.Warnings = append(result.Warnings, "Could not check ref '"+ref+"' of "+name+" on origin: "+err.Error()+". The apply checks it again and stops if origin cannot be asked.")
+				break
+			}
 			if err != nil {
 				return originLookupError("ref '"+ref+"' of "+name, name, err,
 					"Nothing was changed. Fix the network or the credentials and run again, or pass --offline to pin without checking origin.")
@@ -346,6 +351,9 @@ func (s *LinkRemoteService) pinDependencies(input domain.UnlinkRemoteInput, ws s
 		}
 	}
 
+	if input.DryRun {
+		return nil
+	}
 	interactive := !input.NonInteractive && s.prompt != nil
 	if interactive {
 		var diffs []string

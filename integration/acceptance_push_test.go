@@ -22,6 +22,8 @@ type accPshReady struct {
 		Branch          string `json:"branch"`
 		UnpushedCommits int    `json:"unpushed_commits"`
 		OnOrigin        any    `json:"on_origin"`
+		OnOriginLocal   any    `json:"on_origin_local"`
+		RemoteChecked   bool   `json:"remote_checked"`
 		NewBranch       bool   `json:"new_branch"`
 	} `json:"repos"`
 	TotalUnpushed   int      `json:"total_unpushed"`
@@ -46,6 +48,14 @@ func (r accPshReady) repo(t *testing.T, name string) (unpushed int, onOrigin any
 	t.Helper()
 	for _, x := range r.Repos {
 		if x.Repo == name {
+			// J3: when origin was not checked on_origin is null and the
+			// local refs answer in on_origin_local.
+			if !x.RemoteChecked {
+				if x.OnOrigin != nil {
+					t.Errorf("%s: on_origin=%v, want null when origin was not checked", name, x.OnOrigin)
+				}
+				return x.UnpushedCommits, x.OnOriginLocal, x.NewBranch
+			}
 			return x.UnpushedCommits, x.OnOrigin, x.NewBranch
 		}
 	}

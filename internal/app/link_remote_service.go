@@ -551,7 +551,7 @@ func deliveryNotes(ws string, cycles [][]string) []string {
 	return append(notes,
 		"Every repository that got a managed block, packages included and not only the root, must run 'flutree unlink-remote "+ws+"' before merging into its base branch.",
 		"To keep a package pinned to its released tag instead of removing the override, run 'flutree unlink-remote "+ws+" --pin <package>=<tag>' (--pin) before merging.",
-		"Add 'flutree check-unlinked' to the CI of every repository, packages included, so a managed block cannot be merged by mistake.",
+		"Add 'flutree check-unlinked' to the CI of every repository, packages included, so a managed block cannot be merged by mistake; when the CI cannot install flutree, use the guard from 'flutree check-unlinked --print-ci-snippet sh|pwsh|github-actions', which needs no binary.",
 	)
 }
 

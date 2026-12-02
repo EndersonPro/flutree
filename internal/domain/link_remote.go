@@ -238,6 +238,9 @@ type UnlinkRemoteInput struct {
 	// NonInteractive forbids prompts (the diff confirmation and the offer to
 	// drop covered overrides).
 	NonInteractive bool
+	// DryRun computes the --pin-dependency diff, its checked state and the
+	// coverage, asks nothing and writes nothing (the plan-only mode).
+	DryRun bool
 }
 
 // UnlinkRemoteFile is one pubspec.yaml unlink-remote handled.

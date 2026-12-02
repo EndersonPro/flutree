@@ -736,6 +736,10 @@ type PlannedWorktree struct {
 	Path       string
 	Branch     string
 	BaseBranch string
+	// BaseSource says where BaseBranch came from: flag, project, global,
+	// profile:<name>, prompt, or a detected origin_head or
+	// local_default ("" when unknown).
+	BaseSource string
 	// Remote is the real spelling of the origin branch the local Branch tracks
 	// under --from-existing ("" when origin has none). It differs from Branch
 	// only when case variants were resolved as one branch.

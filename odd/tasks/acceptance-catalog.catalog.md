@@ -242,3 +242,10 @@ ADD-06 / RMV-06 / SYN-05 [NEW] add-repo, remove-repo and sync regenerate overrid
 CHK-06 [NEW] dependency-free CI guard (sh, pwsh) and check-unlinked find the same files and lines and give the same pass/fail (nested packages, ignored dirs, begin without end); check-unlinked --print-ci-snippet prints the same snippets.
 MCP-06 [NEW] binary upgraded while an MCP server runs: the next tool call carries server_outdated{running, installed, hint}; mcp doctor reports both versions.
 PAR-01..PAR-10 [NEW] create, add-repo, remove-repo, link-remote, unlink-remote, sync, push, complete, prune, doctor --fix: each accepts --non-interactive and --yes; --non-interactive without --yes prints the plan and exits 4 (plan_only), text and --json.
+
+Added by gaps-2-5 (2.5.0 hands-on run, odd/tasks/gaps-2-5.md); coverage in docs/acceptance.md.
+CRT-25 [NEW] create --dry-run never prompts (stdin closed, text and JSON, no --package-base): detected defaults marked "(detected)"; nothing detectable is exit 2 naming the missing flag.
+CRT-26 [NEW] root base without --base-branch: config/profile, origin/HEAD, local default branch; a develop-only repository creates a workspace; a base that does not exist or none detected is refused at plan time listing the branches.
+STA-13 [NEW] (STA-06 wording) origin not checked: "not seen on origin (local refs from <time>, may be stale)", never "branch not on origin"; JSON on_origin null, on_origin_local, refs_fetched_at; checked origin keeps the current wording and values.
+UNL-12 [NEW] unlink-remote --pin-dependency plan-only: lists only edit ref, coverage, optional drop; never mentions unlinking; exact one-line diff and checked state in text, JSON and MCP needs_user_input.
+LNK-35 [NEW] link-remote delivery notes name flutree check-unlinked and the guard from check-unlinked --print-ci-snippet sh|pwsh|github-actions that needs no binary.

@@ -106,7 +106,27 @@ func (s *CreateService) BuildDryPlan(input domain.CreateInput) (domain.CreateDry
 			return domain.CreateDryPlan{}, err
 		}
 	}
-	baseBranch := normalizeBranchName(settings.BaseBranch)
+	// Root base: flag or config, else detected like the package bases; a base
+	// that does not exist is refused here, never at `git worktree add`.
+	baseBranch, baseSource := strings.TrimSpace(settings.BaseBranch), string(settings.Sources[domain.SettingBaseBranch])
+	if baseBranch != "" && (baseSource == "" || baseSource == string(domain.ConfigSourceDefault)) {
+		baseSource = string(domain.ConfigSourceFlag)
+	}
+	if baseBranch == "" {
+		detected, source, branches, ok := s.detectBase(rootRepo.RepoRoot)
+		if !ok {
+			return domain.CreateDryPlan{}, missingBaseError("the root repository", rootRepo.Name, "--base-branch <branch> (MCP: base_branch)", branches)
+		}
+		baseBranch, baseSource = detected, source
+	}
+	if ok, err := s.git.BaseBranchExists(rootRepo.RepoRoot, baseBranch); err != nil {
+		return domain.CreateDryPlan{}, err
+	} else if !ok {
+		local, _, _ := s.git.ListBranches(rootRepo.RepoRoot)
+		return domain.CreateDryPlan{}, domain.NewError(domain.CategoryInput, 2,
+			"Base branch '"+baseBranch+"' does not exist in "+rootRepo.Name+".",
+			"Pass --base-branch <branch> (MCP: base_branch). "+existingBranchesHint(local), nil)
+	}
 
 	// The project's default packages apply only without an explicit selection.
 	if len(packageSelectors) == 0 && !input.NoPackage && len(settings.PackageSelectors) > 0 {
@@ -150,20 +170,24 @@ func (s *CreateService) BuildDryPlan(input domain.CreateInput) (domain.CreateDry
 		Path:       filepath.Join(container, "root", rootRepo.Name),
 		Branch:     rootBranch,
 		BaseBranch: baseBranch,
+		BaseSource: baseSource,
 	}
 
 	packagePlans := make([]domain.PlannedWorktree, 0, len(packages))
 	for _, pkg := range packages {
 		branch := rootBranch
+		pkgSource := string(domain.ConfigSourceFlag)
 		pkgBase, ok := packageBase[pkg.Name]
 		if !ok {
 			pkgBase, ok = packageBase[pkg.RepoRoot]
 		}
 		if !ok {
 			pkgBase, ok = lookupPackageBase(filePackageBase, pkg)
+			pkgSource = string(domain.ConfigSourceProject)
 		}
 		if !ok {
 			pkgBase, ok = lookupPackageBase(profilePackageBase, pkg)
+			pkgSource = domain.ConfigSourceProfilePrefix + settings.Profile
 		}
 		if !ok && input.RequirePackageBase {
 			return domain.CreateDryPlan{}, domain.NewError(domain.CategoryInput, 2,
@@ -171,13 +195,22 @@ func (s *CreateService) BuildDryPlan(input domain.CreateInput) (domain.CreateDry
 				"Ask the user for the base branch of '"+pkg.Name+"' and pass it in package_base as {\""+pkg.Name+"\": \"<branch>\"}.", nil)
 		}
 		if !ok {
-			pkgBase, err = s.prompt.AskText(
-				"Base branch for package '"+pkg.Name+"'",
-				"develop",
-				input.NonInteractive,
-			)
-			if err != nil {
-				return domain.CreateDryPlan{}, err
+			// Detected like the root base; asked only in an interactive run.
+			detected, source, branches, found := s.detectBase(pkg.RepoRoot)
+			switch {
+			case input.NonInteractive && !found:
+				return domain.CreateDryPlan{}, missingBaseError("package", pkg.Name, "--package-base "+pkg.Name+"=<branch> (MCP: package_base)", branches)
+			case input.NonInteractive:
+				pkgBase, pkgSource = detected, source
+			default:
+				if !found {
+					detected = "develop"
+				}
+				pkgBase, err = s.prompt.AskText("Base branch for package '"+pkg.Name+"'", detected, false)
+				if err != nil {
+					return domain.CreateDryPlan{}, err
+				}
+				pkgSource = CreateBaseSourcePrompt
 			}
 		}
 		packagePlans = append(packagePlans, domain.PlannedWorktree{
@@ -186,6 +219,7 @@ func (s *CreateService) BuildDryPlan(input domain.CreateInput) (domain.CreateDry
 			Path:       filepath.Join(container, "packages", pkg.Name),
 			Branch:     branch,
 			BaseBranch: normalizeBranchName(pkgBase),
+			BaseSource: pkgSource,
 		})
 	}
 	sort.Slice(packagePlans, func(i, j int) bool { return packagePlans[i].Repo.Name < packagePlans[j].Repo.Name })

@@ -5,6 +5,7 @@
 package integration_test
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -515,6 +516,15 @@ func TestACC_UNL11_McpPinDependencyAndDropCovered(t *testing.T) {
 	if !isErr {
 		t.Fatal("a tag missing on origin must fail through MCP")
 	}
+	// J4: without confirm, needs_user_input carries the exact diff and checked state.
+	_, pending := c.callTool("unlink_remote", map[string]any{"name": s.name, "pin_dependency": map[string]any{"hub_pkg": "hub-v1"}})
+	pins, _ := pending["pinned_dependencies"].([]any)
+	if len(pins) != 1 {
+		t.Fatalf("needs_user_input lacks pinned_dependencies: %v", pending)
+	}
+	if pin, _ := pins[0].(map[string]any); pin["checked"] != true || !strings.Contains(fmt.Sprint(pin["diff"]), "+      ref: hub-v1") {
+		t.Errorf("pending pin = %v", pin)
+	}
 	isErr, out := c.callTool("unlink_remote", map[string]any{"name": s.name, "confirm": true, "drop_covered": true, "pin_dependency": map[string]any{"hub_pkg": "hub-v1"}})
 	if isErr {
 		t.Fatalf("pin_dependency failed: %v", out)
@@ -544,5 +554,45 @@ func TestACC_UNL09_PinDependencyKeepsTheRestOfAFlowStyleGitMapping(t *testing.T)
 	want := strings.Replace(before, "ref: main, path: hubsub}", "ref: hub-v1, path: hubsub}", 1)
 	if got := hrRead(t, rootFile); got != want {
 		t.Errorf("only the ref value changes\n--- want\n%s\n--- got\n%s", want, got)
+	}
+}
+
+// J4: the plan-only form of --pin-dependency (--non-interactive without --yes)
+// lists only what it does, never unlinking, with the exact one-line diff and
+// the checked state, in text and JSON; nothing is written.
+func TestACC_UNL09_PinDependencyPlanShowsTheDiffAndNeverUnlinking(t *testing.T) {
+	s := hrScenario(t)
+	rootFile := filepath.Join(s.wt["root-app"], "pubspec.yaml")
+	before := hrRead(t, rootFile)
+
+	text := s.run(t, "unlink-remote", s.name, "--pin-dependency", "hub_pkg=hub-v1", "--non-interactive")
+	text.requireCode(t, 4)
+	out := text.stdout + text.stderr
+	for _, banned := range []string{"do not unlink", "unlinking", "remove the flutree managed block"} {
+		if strings.Contains(out, banned) {
+			t.Errorf("the plan mentions %q:\n%s", banned, out)
+		}
+	}
+	for _, want := range []string{"edit the ref of hub_pkg in the root pubspec.yaml: main -> hub-v1", "report which managed overrides of the root the pinned ref covers", "diff of hub_pkg (checked on origin)", "-      ref: main", "+      ref: hub-v1"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the plan lacks %q:\n%s", want, out)
+		}
+	}
+
+	js := s.run(t, "unlink-remote", s.name, "--pin-dependency", "hub_pkg=hub-v1", "--drop-covered", "--non-interactive", "--json")
+	js.requireCode(t, 4)
+	var plan struct {
+		Actions            []string                              `json:"actions"`
+		PinnedDependencies []domain.UnlinkRemotePinnedDependency `json:"pinned_dependencies"`
+	}
+	decodeJSONInto(t, js.stdout, &plan)
+	if len(plan.PinnedDependencies) != 1 || !plan.PinnedDependencies[0].Checked || !strings.Contains(plan.PinnedDependencies[0].Diff, "+      ref: hub-v1") {
+		t.Errorf("pinned_dependencies = %+v", plan.PinnedDependencies)
+	}
+	if !strings.Contains(strings.Join(plan.Actions, "\n"), "remove exactly the covered overrides from the managed block (--drop-covered)") {
+		t.Errorf("actions = %v", plan.Actions)
+	}
+	if hrRead(t, rootFile) != before {
+		t.Error("a plan writes nothing")
 	}
 }
