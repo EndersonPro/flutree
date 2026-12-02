@@ -74,3 +74,43 @@ func missingBaseError(what, repo, flag string, branches []string) error {
 		"No base branch for "+what+" '"+repo+"': none was given and none could be detected (origin/HEAD, local main, master or develop).",
 		"Pass "+flag+". "+existingBranchesHint(branches), nil)
 }
+
+// StrayOriginBranches lists the local branches literally named origin/<x>:
+// each makes the short name origin/<x> ambiguous with the remote-tracking
+// branch. flutree uses full ref names and never deletes them; it warns.
+func StrayOriginBranches(local []string) []string {
+	var out []string
+	for _, b := range local {
+		if strings.HasPrefix(b, "origin/") {
+			out = append(out, b)
+		}
+	}
+	return out
+}
+
+// StrayOriginWarning is the warning create and doctor give for a stray local
+// origin/<x> branch of repo.
+func StrayOriginWarning(repo, branch string) string {
+	return repo + ": local branch '" + branch + "' makes '" + branch + "' ambiguous with the remote-tracking branch. flutree uses full ref names and leaves it alone; plain git commands may pick the local branch. Rename or delete it with git if it is a mistake."
+}
+
+// strayOriginWarnings warns once per repository of targets about its stray
+// local origin/<x> branches.
+func (s *CreateService) strayOriginWarnings(targets []domain.PlannedWorktree) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, t := range targets {
+		if seen[t.Repo.RepoRoot] {
+			continue
+		}
+		seen[t.Repo.RepoRoot] = true
+		local, _, err := s.git.ListBranches(t.Repo.RepoRoot)
+		if err != nil {
+			continue
+		}
+		for _, b := range StrayOriginBranches(local) {
+			out = append(out, StrayOriginWarning(t.Repo.Name, b))
+		}
+	}
+	return out
+}

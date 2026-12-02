@@ -61,10 +61,10 @@ func RenderCreateDryPlan(plan domain.CreateDryPlan) {
 			b.WriteString(uiBodyStyle.Render(line))
 			b.WriteString("\n")
 		}
-		for _, w := range plan.Warnings {
-			b.WriteString(uiIconStyle.Render("⚠") + uiMutedStyle.Render(w))
-			b.WriteString("\n")
-		}
+	}
+	for _, w := range plan.Warnings {
+		b.WriteString(uiIconStyle.Render("⚠") + uiMutedStyle.Render(w))
+		b.WriteString("\n")
 	}
 	if line := baseSourcesLine(plan); line != "" {
 		b.WriteString(uiIconStyle.Render("🌱") + uiMutedStyle.Render(line))

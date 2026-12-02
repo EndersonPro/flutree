@@ -963,6 +963,9 @@ const (
 	DoctorCheckLinked = "linked_overrides"
 	DoctorCheckDisk   = "disk_usage"
 	DoctorCheckMCP    = "mcp_binary"
+	// DoctorCheckRefs appears only when a worktree HEAD does not resolve or a
+	// source repository has a local branch literally named origin/<x>.
+	DoctorCheckRefs = "git_refs"
 )
 
 // Doctor fix actions.

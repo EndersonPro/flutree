@@ -50,6 +50,9 @@ func (r *Repository) load() (domain.RegistryDocument, error) {
 	if doc.Records == nil {
 		doc.Records = []domain.RegistryRecord{}
 	}
+	for i := range doc.Records {
+		doc.Records[i].BaseBranch = domain.NormalizeBaseBranch(doc.Records[i].BaseBranch)
+	}
 	if err := validate(doc); err != nil {
 		return domain.RegistryDocument{}, err
 	}

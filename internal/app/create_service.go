@@ -272,6 +272,8 @@ func (s *CreateService) BuildDryPlan(input domain.CreateInput) (domain.CreateDry
 		}
 	}
 
+	warnings = append(warnings, s.strayOriginWarnings(append([]domain.PlannedWorktree{rootPlan}, packagePlans...))...)
+
 	// Without packages there is nothing to override: the root pubspec's own
 	// dependency_overrides already apply, so no pubspec_overrides.yaml is written.
 	overridePath, overrideContent := "", ""
