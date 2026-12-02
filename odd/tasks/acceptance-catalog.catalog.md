@@ -249,3 +249,10 @@ CRT-26 [NEW] root base without --base-branch: config/profile, origin/HEAD, local
 STA-13 [NEW] (STA-06 wording) origin not checked: "not seen on origin (local refs from <time>, may be stale)", never "branch not on origin"; JSON on_origin null, on_origin_local, refs_fetched_at; checked origin keeps the current wording and values.
 UNL-12 [NEW] unlink-remote --pin-dependency plan-only: lists only edit ref, coverage, optional drop; never mentions unlinking; exact one-line diff and checked state in text, JSON and MCP needs_user_input.
 LNK-35 [NEW] link-remote delivery notes name flutree check-unlinked and the guard from check-unlinked --print-ci-snippet sh|pwsh|github-actions that needs no binary.
+
+Added by gaps-2-5-1 (2.5.1 real run on macOS, odd/tasks/gaps-2-5-1.md); coverage in docs/acceptance.md.
+CRT-27 [NEW] ref path case collisions: every directory of the new branch compared case-insensitively with loose, packed, local and remote-tracking refs; exit 2 on core.ignorecase=true naming the refs and the existing spelling (--ticket, --branch), warning on a case-sensitive repository; after create, rev-parse --verify HEAD fails -> rollback, typed error.
+CRT-28 [NEW] stray local branch origin/<base>: base recorded as <base>, full refs internally; create and doctor warn, never delete; recorded remotes/origin/<base> or origin/<base> normalized on read; create, sync, status and push --dry-run work.
+CRT-29 [NEW] local <base> behind origin/<base> (local refs): plan warns per repository suggesting --sync-with-remote or flutree sync <ws> --ff-only; create.base_source=local|origin (default local), origin starts from refs/remotes/origin/<base> and never moves the source repositories.
+STA-14 [NEW] status with an unborn HEAD: "broken: HEAD does not resolve (<ref>)", never clean, no ahead/behind, JSON head_ok false; doctor lists it with what to check.
+DOC-06 [NEW] doctor git_refs check (only when it finds something): unborn HEAD [ERR], stray local origin/<x> branch [WARN].

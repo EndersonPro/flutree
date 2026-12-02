@@ -135,7 +135,25 @@ applies it. Every command that can write takes these two flags.
 Base branches: without --base-branch / --package-base, a base comes from the
 project config or profile, else it is detected (origin/HEAD, then the local
 default branch: main, master or develop). A base that does not exist, or none
-detected, is refused at plan time with the list of existing branches.`,
+detected, is refused at plan time with the list of existing branches. A base is
+always recorded as a branch name and resolved with full ref names, so a stray
+local branch named origin/<x> (warned about, never deleted) cannot confuse it.
+
+Stale local base: each worktree starts from the local <base>. When it is behind
+origin/<base> (local refs, no fetch) the plan warns per repository; pass
+--sync-with-remote to fetch and start from origin/<base>, or run
+'flutree sync <workspace> --ff-only' right after creating. With
+'flutree config set create.base_source origin' every worktree starts from
+refs/remotes/origin/<base> instead, and the source repositories never move.
+
+Case collisions: every directory of the new branch's ref path is compared,
+ignoring case, with the existing local and remote-tracking refs (loose or
+packed): feature/ABC-1/x collides with feature/abc-1/*. On a case-insensitive
+repository (core.ignorecase=true) the plan is refused with exit 2, naming the
+refs and the existing spelling (--ticket abc-1, or --branch feature/abc-1/x);
+on a case-sensitive one it only warns. After each worktree is created flutree
+checks that its HEAD resolves; when it does not, the whole create is rolled
+back (worktrees and only the branches this run created).`,
 		Example: `  flutree create feature-login
   flutree create feature-login --scope ~/code --root-repo app --no-package --dry-run
   flutree create feature-login --scope ~/code --root-repo app --package core --non-interactive --yes
