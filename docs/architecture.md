@@ -39,7 +39,7 @@ CLI -> `CreateInput` -> `CreateService` -> `GitGateway` + `RegistryRepository` -
 `CreateService` flow details:
 - Discover Flutter repositories from the execution scope, independent of current working directory.
 - Resolve exactly one root repository plus zero-or-more package repositories.
-- Resolve per-package base branch values (default `develop`).
+- Resolve per-package and root base branch values (flag, config or profile, else detected: `origin/HEAD`, then the local default branch).
 - Build a complete dry plan first (paths, branches, commands, files) with zero side effects.
 - Execute only after explicit final confirmation token gate.
 - Create worktrees in deterministic order: root -> packages.

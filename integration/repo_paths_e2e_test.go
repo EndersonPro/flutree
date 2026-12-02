@@ -92,7 +92,7 @@ func TestRepoPathMissingPackageBaseFailsBeforeAnySideEffect(t *testing.T) {
 	initRepoWithPackageName(t, pkgRepo, "pkg_x")
 
 	res := runE2E(t, scope, testEnv(home), "create", "feature-nobase", "--scope", scope,
-		"--root-repo", "root-app", "--package", "pkg-x", "--non-interactive", "--yes")
+		"--root-repo", "root-app", "--package", "pkg-x", "--package-base", "pkg-x=develop", "--non-interactive", "--yes")
 	res.requireCode(t, 2)
 	if !strings.Contains(res.stderr, "Base branch 'develop' does not exist in pkg-x.") {
 		t.Fatalf("unexpected stderr: %s", res.stderr)

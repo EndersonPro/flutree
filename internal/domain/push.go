@@ -109,6 +109,14 @@ type ReadyToPushRepo struct {
 	LocalRefsFetchedAt string `json:"local_refs_fetched_at,omitempty"`
 	// RemoteError is set when origin was asked and could not be queried.
 	RemoteError *RemoteError `json:"remote_error,omitempty"`
+	// OnOriginLocal is what the local remote-tracking refs say when origin
+	// was not checked (remote_checked false; on_origin is then null): true,
+	// false, or "unknown" when there is no origin ref at all. Absent when
+	// origin answered.
+	OnOriginLocal *OnOrigin `json:"on_origin_local,omitempty"`
+	// RefsFetchedAt is local_refs_fetched_at under the name that goes with
+	// on_origin_local; absent when unknown or when origin answered.
+	RefsFetchedAt string `json:"refs_fetched_at,omitempty"`
 }
 
 // ReadyToPush summarizes what a workspace still has to push. It is computed

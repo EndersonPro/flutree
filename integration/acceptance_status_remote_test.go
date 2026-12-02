@@ -15,6 +15,8 @@ import (
 type accStaRepo struct {
 	Repo               string `json:"repo"`
 	OnOrigin           any    `json:"on_origin"`
+	OnOriginLocal      any    `json:"on_origin_local"`
+	RefsFetchedAt      string `json:"refs_fetched_at"`
 	NewBranch          bool   `json:"new_branch"`
 	RemoteChecked      bool   `json:"remote_checked"`
 	RemoteSource       string `json:"remote_source"`
@@ -140,8 +142,10 @@ func TestACC_STA09_LocalRefsModeSaysItMayBeStale(t *testing.T) {
 		t.Errorf("remote_source=%q remote_checked=%v, want local_refs/false", ready.RemoteSource, ready.RemoteChecked)
 	}
 	r := ready.repo(t, "pkg-a")
-	if r.OnOrigin != true || r.RemoteSource != "local_refs" || r.RemoteError != nil {
-		t.Errorf("local-refs mode keeps the existing on_origin value: %+v", r)
+	// J3: origin was not checked, so on_origin is null and the local answer
+	// is on_origin_local.
+	if r.OnOrigin != nil || r.OnOriginLocal != true || r.RemoteSource != "local_refs" || r.RemoteError != nil {
+		t.Errorf("local-refs mode: want on_origin null and on_origin_local true: %+v", r)
 	}
 
 	// Pin the fetch time: FETCH_HEAD mtime.
@@ -161,5 +165,48 @@ func TestACC_STA09_LocalRefsModeSaysItMayBeStale(t *testing.T) {
 	again := accStaDecode(t, s.run(t, "status", s.name, "--json").stdout)
 	if got := again.repo(t, "pkg-a").LocalRefsFetchedAt; got != "2026-01-02T03:04:05Z" {
 		t.Errorf("local_refs_fetched_at = %q, want the FETCH_HEAD mtime 2026-01-02T03:04:05Z", got)
+	}
+}
+
+// J3 (STA-06): a branch the local refs do not show on origin is "not seen on
+// origin (local refs from <time>, may be stale)", never "branch not on
+// origin"; JSON on_origin is null with on_origin_local false and
+// refs_fetched_at. When origin really answered, the wording and values stay.
+func TestACC_STA06_NotSeenOnOriginWhenOriginWasNotChecked(t *testing.T) {
+	s := newLinkScenario(t)
+	accPshCommit(t, s.wt["pkg-a"], "own.txt")
+	fetchHead := filepath.Join(strings.TrimSpace(runGit(t, s.wt["pkg-a"], "rev-parse", "--path-format=absolute", "--git-common-dir")), "FETCH_HEAD")
+	if err := os.WriteFile(fetchHead, []byte(""), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	when := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	if err := os.Chtimes(fetchHead, when, when); err != nil {
+		t.Fatal(err)
+	}
+
+	res := s.run(t, "status", s.name, "--json")
+	res.requireCode(t, 0)
+	r := accStaDecode(t, res.stdout).repo(t, "pkg-a")
+	if r.OnOrigin != nil || r.OnOriginLocal != false || r.RemoteChecked || r.RefsFetchedAt != "2026-01-02T03:04:05Z" {
+		t.Fatalf("pkg-a: want on_origin null, on_origin_local false, refs_fetched_at set: %+v", r)
+	}
+
+	text := s.run(t, "status", s.name)
+	text.requireCode(t, 0)
+	if strings.Contains(text.stdout, "branch not on origin") {
+		t.Errorf("unchecked origin must never say 'branch not on origin':\n%s", text.stdout)
+	}
+	if !strings.Contains(text.stdout, "not seen on origin: pkg-a") || !strings.Contains(text.stdout, "(local refs from 2026-01-02T03:04:05Z, may be stale)") {
+		t.Errorf("text must say 'not seen on origin (local refs from <time>, may be stale)':\n%s", text.stdout)
+	}
+
+	checked := s.run(t, "status", s.name, "--json", "--remote")
+	checked.requireCode(t, 0)
+	c := accStaDecode(t, checked.stdout).repo(t, "pkg-a")
+	if c.OnOrigin != false || !c.RemoteChecked || c.OnOriginLocal != nil {
+		t.Errorf("checked origin keeps on_origin false: %+v", c)
+	}
+	if out := s.run(t, "status", s.name, "--remote").stdout; !strings.Contains(out, "branch not on origin: pkg-a") {
+		t.Errorf("checked origin keeps the current wording:\n%s", out)
 	}
 }

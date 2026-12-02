@@ -1026,7 +1026,7 @@ func TestBuildDryPlanFailsWhenPackageBaseBranchIsMissing(t *testing.T) {
 
 	_, err := svc.BuildDryPlan(domain.CreateInput{
 		Name: "nobase", BaseBranch: "main", ExecutionScope: root, RootSelector: "root-app",
-		PackageSelectors: []string{"core"}, NonInteractive: true,
+		PackageSelectors: []string{"core"}, PackageBaseBranch: map[string]string{"core": "develop"}, NonInteractive: true,
 	})
 	var flutreeErr *domain.AppError
 	if !errors.As(err, &flutreeErr) || flutreeErr.Code != 2 {

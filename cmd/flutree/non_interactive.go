@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	"github.com/EndersonPro/flutree/internal/app"
 	"github.com/EndersonPro/flutree/internal/domain"
@@ -99,6 +100,13 @@ type genericPlan struct {
 	Actions   []string          `json:"actions"`
 	Worktrees []plannedWorktree `json:"worktrees,omitempty"`
 	Options   map[string]any    `json:"options,omitempty"`
+	// PinnedDependencies is the exact diff and checked state of every
+	// unlink-remote --pin-dependency edit (nothing is written).
+	PinnedDependencies []domain.UnlinkRemotePinnedDependency `json:"pinned_dependencies,omitempty"`
+	// Covered is what the pinned refs cover (unlink-remote --pin-dependency).
+	Covered []domain.UnlinkRemoteCovered `json:"covered,omitempty"`
+	// Warnings are notes of the plan, for example a ref not checked on origin.
+	Warnings []string `json:"warnings,omitempty"`
 }
 
 // buildWorkspacePlan reads the validated status of a workspace and lists its
@@ -129,6 +137,22 @@ func renderGenericPlan(w io.Writer, plan genericPlan) {
 			dirty = " [uncommitted changes]"
 		}
 		fmt.Fprintf(w, "  %s %s (branch %s)%s\n", wt.Role, wt.Path, wt.Branch, dirty)
+	}
+	for _, pin := range plan.PinnedDependencies {
+		checked := "not checked on origin"
+		if pin.Checked {
+			checked = "checked on origin"
+		}
+		fmt.Fprintf(w, "  diff of %s (%s):\n", pin.Package, checked)
+		for _, line := range strings.Split(strings.TrimRight(pin.Diff, "\n"), "\n") {
+			fmt.Fprintf(w, "    %s\n", line)
+		}
+	}
+	for _, c := range plan.Covered {
+		fmt.Fprintf(w, "  [%s] %s: %s\n", c.Status, c.Package, c.Reason)
+	}
+	for _, warning := range plan.Warnings {
+		fmt.Fprintf(w, "  [WARN] %s\n", warning)
 	}
 	fmt.Fprintln(w, "Nothing was changed. Re-run with --yes to apply this plan.")
 }

@@ -8,6 +8,28 @@ here (see "Versioning and deprecation" in `CONTRIBUTING.md`).
 
 Each item states what changed, who is affected and what to do.
 
+## Next release (unreleased)
+
+### Changed: `create` detects base branches, and `--dry-run` never prompts
+
+- Without `--base-branch`, the root base is no longer the literal `main`: it comes from the project config or profile, else `origin/HEAD` (local refs), else the local default branch (`main`, `master` or `develop`: the checked-out one, or the only one that exists). Package bases without `--package-base` are detected the same way (the non-interactive default used to be the literal `develop`). The plan marks a detected base `(detected)` and prints where every base came from; `plan_create` / `create --json` carry the additive field `base_source` per worktree. A base that does not exist, or none detected, is refused at plan time (exit `2`, the hint lists the existing branches) instead of failing at `git worktree add`.
+- `create --dry-run` now implies `--non-interactive`: it never prompts, and a value that cannot be detected is an input error (exit `2`) naming the flag. `create --dry-run` without `--root-repo` therefore exits `2` instead of opening the wizard.
+- **Who is affected:** scripts that relied on the implicit `main` root base or `develop` package base in repositories whose default branch differs; interactive users of `create --dry-run` without `--root-repo`. **What to do:** pass `--base-branch` / `--package-base` explicitly when the detected base is not the one you want; pass `--root-repo` with `--dry-run`. The explicit flags behave as before.
+
+### Changed: `ready_to_push.on_origin` is `null` when origin was not checked
+
+- In the default local-refs mode of `status` / `workspace_status` (`remote_checked: false`), `on_origin` is now `null`; the local answer moved to the new field `on_origin_local` (`true`, `false` or `"unknown"`) with `refs_fetched_at`. The text says "not seen on origin: <repos> (local refs from <time>, may be stale)" instead of "branch not on origin". With `--remote` (origin really checked) the values and wording are unchanged. `new_branch` and `missing_on_origin` are unchanged.
+- **Who is affected:** scripts and agents reading `on_origin` without `--remote`. **What to do:** read `on_origin_local` when `remote_checked` is `false`, or pass `--remote` (MCP `remote=true`) to ask origin.
+
+### Changed: `unlink-remote --pin-dependency` plan
+
+- The plan-only form (`--non-interactive` without `--yes`, text or `--json`) lists only what `--pin-dependency` does (edit the ref, report coverage, optionally drop the covered overrides) and carries the exact one-line diff and checked state in `pinned_dependencies[]` (with `covered[]` and `warnings[]`). MCP `unlink_remote` adds the same `pinned_dependencies` and `covered` to its confirmation / `needs_user_input` result. Additive.
+- The `link-remote` delivery note about CI now also names the guard that needs no binary: `flutree check-unlinked --print-ci-snippet sh|pwsh|github-actions`.
+
+### Deprecated
+
+- None.
+
 ## 2.5.0
 
 ### Changed: package overrides are the same whether or not the workspace was linked
