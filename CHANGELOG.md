@@ -9,6 +9,10 @@ All notable changes to this project will be documented in this file.
 
 * close 2.5.0 hands-on gaps J1-J5 ([703ada5](https://github.com/EndersonPro/flutree/commit/703ada5045f0ab16eb6b913c1f54c4a4d277a32d))
 
+### Deprecated
+
+None.
+
 ## [2.5.0](https://github.com/EndersonPro/flutree/compare/v2.4.0...v2.5.0) (2026-11-30)
 
 
