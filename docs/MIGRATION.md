@@ -8,7 +8,7 @@ here (see "Versioning and deprecation" in `CONTRIBUTING.md`).
 
 Each item states what changed, who is affected and what to do.
 
-## Next release (unreleased)
+## 2.5.2
 
 ### Changed: `create` refuses ref path case collisions and checks every new `HEAD`
 
