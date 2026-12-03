@@ -549,6 +549,7 @@ flutree create --ticket ABC-123 --desc "refactor taxes" --root-repo app --non-in
 - A placeholder the template uses whose value is missing is an input error (exit `2`) naming the flag, for example `Branch template 'feature/{ticket}/{desc}' needs --ticket.` An explicit `--branch` needs none of them. Unknown placeholders are input errors; old `{name}` templates keep working.
 - `branch_pattern` (profile, project config, `flutree config set --project <root> branch_pattern <regexp>`) is an optional Go regular expression, matched case-sensitively and unanchored (use `^...$` for the whole name). `create`, `create --from-existing` and `add-repo` refuse a branch that does not match (input error, exit `2`, the pattern is shown, nothing is created). Default: no pattern.
 - The branch is used with its exact case in every repository, in `link-remote` refs and in every report (`push --dry-run`, `status`); only folders are lowercased.
+- Case-collision checks for new branches use only local refs (loose or packed). A tracking ref like `origin/Feature/old/x` does not block `feature/new/y`. On a case-insensitive volume, a local collision is refused with the existing local spelling and up to five example refs.
 - MCP: `plan_create` and `create_workspace` take `ticket`, `desc` and `branch_template`; `name` stays required there. Agents ask the user for the ticket and description when the template needs them.
 
 ### add-repo
