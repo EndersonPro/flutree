@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## [2.5.3](https://github.com/EndersonPro/flutree/compare/v2.5.2...v2.5.3) (2026-12-03)
+
+
+### Bug Fixes
+
+* **create:** ignore remote-tracking refs in local case checks ([8cefdf2](https://github.com/EndersonPro/flutree/commit/8cefdf2609e63c35a3617d04e034ee4445988c97))
+
 ## [2.5.2](https://github.com/EndersonPro/flutree/compare/v2.5.1...v2.5.2) (2026-12-02)
 
 
