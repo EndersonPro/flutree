@@ -146,12 +146,13 @@ origin/<base> (local refs, no fetch) the plan warns per repository; pass
 'flutree config set create.base_source origin' every worktree starts from
 refs/remotes/origin/<base> instead, and the source repositories never move.
 
-Case collisions: every directory of the new branch's ref path is compared,
-ignoring case, with the existing local and remote-tracking refs (loose or
-packed): feature/ABC-1/x collides with feature/abc-1/*. On a case-insensitive
-repository (core.ignorecase=true) the plan is refused with exit 2, naming the
-refs and the existing spelling (--ticket abc-1, or --branch feature/abc-1/x);
-on a case-sensitive one it only warns. After each worktree is created flutree
+Case collisions: new branches are checked against local refs only (loose or
+packed under refs/heads). An exact local directory spelling takes precedence;
+remote-tracking refs never block the plan. On a case-insensitive repository
+(core.ignorecase=true), feature/ABC-1/x colliding with feature/abc-1/* is
+refused with exit 2, up to five example refs, and a local spelling to use
+(--ticket abc-1, or --branch feature/abc-1/x); on a case-sensitive one it only
+warns. After each worktree is created flutree
 checks that its HEAD resolves; when it does not, the whole create is rolled
 back (worktrees and only the branches this run created).`,
 		Example: `  flutree create feature-login

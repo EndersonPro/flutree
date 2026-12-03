@@ -27,7 +27,7 @@ RECOMMENDED FLOW
 1. Understand: read flutree://guide if you need details; call list_worktrees to see existing workspaces and get_config for scope.root.
 2. Discover: discover_repos(scope) lists Flutter repos in a folder (a repo whose packages live in subfolders appears once per package with its selector "<repo>:<subpath>"). inspect_repo(path) shows one repo (branch, SDK pin, path dependencies). list_branches(repo_path) lists local and origin/* branches.
 3. ASK THE USER, never guess: the workspace name, which repo is the root, which repos are packages, and the base branch of the root and of EVERY package. Offer the branches from list_branches.
-4. Plan: plan_create with those answers. It changes nothing and returns worktree paths, branches, the pubspec_overrides.yaml content and the workspace file. Read its warnings[] to the user: a local base behind origin/<base> (offer sync_with_remote=true on both plan_create and create_workspace, or sync with ff_only right after), a stray local branch named origin/<x> (ambiguous refs; flutree never deletes it) and a branch whose ref path collides by case with existing refs. On a case-insensitive repository that collision is refused (input error, details.collisions and details.suggested_branch): ask the user which spelling to use, never pick one.
+4. Plan: plan_create with those answers. It changes nothing and returns worktree paths, branches, the pubspec_overrides.yaml content and the workspace file. Read its warnings[] to the user: a local base behind origin/<base> (offer sync_with_remote=true on both plan_create and create_workspace, or sync with ff_only right after), a stray local branch named origin/<x> (ambiguous refs; flutree never deletes it) and a new branch whose ref path collides by case with local refs. Only refs/heads is checked; remote-tracking refs never block a new branch. On a case-insensitive repository a local collision is refused (input error, details.collisions has up to five refs, details.omitted_refs counts any more, and details.suggested_branch gives a local spelling): ask the user which spelling to use, never pick one.
 5. Show the plan to the user and get an explicit yes.
 6. Create: create_workspace with the same arguments plus confirm=true. Without confirm=true nothing is created and the plan is returned again. This is the rule of every mutating tool and mirrors the CLI: confirm=true is --yes, dry_run=true is --dry-run, and a call without confirm is "plan only, nothing done" (CLI: --non-interactive without --yes, exit 4, category plan_only).
 7. Verify and prepare: workspace_status(name) for paths, branches, dirty state, head_ok (false = HEAD does not resolve: broken, tell the user, never call it clean) and overrides; pubget(name) to run pub get (packages first, then root).
@@ -338,7 +338,11 @@ The result of ` + "`create_workspace`" + ` (and ` + "`add_repo`" + `) has ` + "`
 1. ` + "`get_config`" + ` / ` + "`list_worktrees`" + ` to see defaults and existing workspaces.
 2. ` + "`discover_repos`" + ` (scope) then ` + "`inspect_repo`" + ` and ` + "`list_branches`" + ` for candidates.
 3. **Ask the user**: name, root repo, packages, base branch of the root and of each package.
-4. ` + "`plan_create`" + ` (no side effects). Show the plan.
+4. ` + "`plan_create`" + ` (no side effects). Show the plan. New branches are checked against local refs
+   under refs/heads (loose or packed), never against remote-tracking refs. If the local collision
+   is refused on a case-insensitive volume, ask the user whether to use the spelling from
+   details.suggested_branch. The diagnostics show up to five local refs and count any others
+   in details.omitted_refs.
 5. After an explicit yes: ` + "`create_workspace`" + ` with ` + "`confirm: true`" + `. Then tell the user where the workspace is (` + "`container_path`" + `) and the directory to open the agent from (` + "`agent_dir`" + `).
 6. ` + "`workspace_status`" + ` and ` + "`pubget`" + `. ` + "`verify_remote`" + ` checks (read-only, but it uses the network) that the workspace resolves without the local overrides, as CI will. ` + "`doctor`" + ` checks the overall health (read-only unless ` + "`fix: true`" + ` and the user confirms).
 7. ` + "`add_repo`" + ` to attach more repositories later.

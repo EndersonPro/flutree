@@ -1,7 +1,7 @@
 package domain
 
 import (
-	"sort"
+	"slices"
 	"strings"
 )
 
@@ -15,64 +15,70 @@ type RefCaseCollision struct {
 	Refs     []string `json:"refs"`
 }
 
-// RefCaseCollisions compares every directory of branch's ref path (and the
-// full name) case-insensitively with the existing branch names. existing are
-// local branch names (feature/abc-1/old) and remote-tracking names
-// (origin/feature/abc-1/old); the remote name is dropped from the latter for
-// the comparison and kept in Refs. On a case-insensitive file system git
-// stores a loose ref under the existing directory, so feature/ABC-1/new would
-// land in feature/abc-1/ and HEAD would not resolve.
-func RefCaseCollisions(branch string, local, remote []string) []RefCaseCollision {
+const refCaseSampleLimit = 5
+
+// RefCaseCollisions compares ref path components under the same parent in
+// refs/heads (loose or packed). An exact local spelling takes precedence over
+// a case variant. It reports the first blocking component, with up to five
+// example refs across its spellings and the count of refs left out.
+func RefCaseCollisions(branch string, local []string) (collisions []RefCaseCollision, omitted int) {
+	// Keep the samples and the suggested spelling deterministic without
+	// modifying the caller's refs. Git normally returns them sorted already.
+	if !slices.IsSorted(local) {
+		local = slices.Clone(local)
+		slices.Sort(local)
+	}
 	parts := strings.Split(branch, "/")
-	byPrefix := map[string]*RefCaseCollision{}
-	check := func(name, display string) {
-		other := strings.Split(name, "/")
-		for k := 1; k <= len(parts) && k <= len(other); k++ {
-			// A directory of branch against a directory of name, or the full
-			// name against the full name.
-			if (k < len(parts)) != (k < len(other)) {
+	type level struct {
+		exact   bool
+		count   int
+		samples []RefCaseCollision
+	}
+	levels := make([]level, len(parts))
+	for _, name := range local {
+		rest := name
+		for i, part := range parts {
+			component, tail, directory := strings.Cut(rest, "/")
+			if directory != (i < len(parts)-1) || !strings.EqualFold(part, component) {
 				break
 			}
-			mine, theirs := strings.Join(parts[:k], "/"), strings.Join(other[:k], "/")
-			if !strings.EqualFold(mine, theirs) {
-				break
-			}
-			if mine == theirs {
+			current := &levels[i]
+			if part == component {
+				current.exact = true
+				rest = tail
 				continue
 			}
-			c := byPrefix[mine+"\x00"+theirs]
-			if c == nil {
-				c = &RefCaseCollision{Prefix: mine, Existing: theirs}
-				byPrefix[mine+"\x00"+theirs] = c
+			// All earlier components matched exactly. Do not inspect children
+			// of this differently spelled path as if they were under ours.
+			current.count++
+			if current.count <= refCaseSampleLimit {
+				parentLen := len(name) - len(rest)
+				existing := name[:parentLen+len(component)]
+				last := len(current.samples) - 1
+				if last < 0 || current.samples[last].Existing != existing {
+					current.samples = append(current.samples, RefCaseCollision{
+						Prefix: branch[:parentLen+len(part)], Existing: existing,
+					})
+					last++
+				}
+				current.samples[last].Refs = append(current.samples[last].Refs, name)
 			}
-			c.Refs = append(c.Refs, display)
 			break
 		}
 	}
-	for _, name := range local {
-		check(name, name)
-	}
-	for _, name := range remote {
-		if _, rest, ok := strings.Cut(name, "/"); ok {
-			check(rest, name)
+	for _, current := range levels {
+		if !current.exact && current.count != 0 {
+			return current.samples, max(0, current.count-refCaseSampleLimit)
 		}
 	}
-	out := make([]RefCaseCollision, 0, len(byPrefix))
-	for _, c := range byPrefix {
-		sort.Strings(c.Refs)
-		out = append(out, *c)
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Prefix+out[i].Existing < out[j].Prefix+out[j].Existing })
-	return out
+	return nil, 0
 }
 
-// RespellBranch returns branch with every colliding prefix spelled like the
-// existing refs.
+// RespellBranch uses the first existing spelling for the colliding prefix.
 func RespellBranch(branch string, collisions []RefCaseCollision) string {
-	for _, c := range collisions {
-		if strings.HasPrefix(branch, c.Prefix) {
-			branch = c.Existing + branch[len(c.Prefix):]
-		}
+	if len(collisions) > 0 {
+		c := collisions[0]
+		return c.Existing + strings.TrimPrefix(branch, c.Prefix)
 	}
 	return branch
 }

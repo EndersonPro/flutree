@@ -8,6 +8,17 @@ here (see "Versioning and deprecation" in `CONTRIBUTING.md`).
 
 Each item states what changed, who is affected and what to do.
 
+## Next release (unreleased)
+
+### Fixed: remote-tracking refs no longer block new local branches
+
+- On case-insensitive volumes, a tracking ref such as `origin/Feature/old/x` no longer blocks a new local branch such as `feature/new/y`. Local collisions still fail at plan time with up to five example refs and a suggested local spelling. JSON and MCP errors include `details.omitted_refs` when there are more examples.
+- **Who is affected:** users and agents whose repositories have legacy remote branch prefixes. **What to do:** retry the plan with the team's original branch spelling.
+
+### Deprecated
+
+None.
+
 ## 2.5.2
 
 ### Changed: `create` refuses ref path case collisions and checks every new `HEAD`

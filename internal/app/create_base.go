@@ -123,14 +123,14 @@ type caseInsensitivePort interface {
 }
 
 // checkRefCaseCollisions compares the ref path of every new branch with the
-// existing local and remote-tracking refs of its repository, ignoring case. On
-// a case-insensitive repository (core.ignorecase=true) a collision refuses the
+// existing local refs in refs/heads, ignoring case. On a case-insensitive
+// repository (core.ignorecase=true) a collision refuses the
 // plan with exit 2: git would store the ref under the existing directory and
 // leave the worktree HEAD unborn. On a case-sensitive one it only warns.
 func (s *CreateService) checkRefCaseCollisions(targets []domain.PlannedWorktree, ticket string) ([]string, error) {
 	var warnings []string
 	for _, t := range targets {
-		local, remote, err := s.git.ListBranches(t.Repo.RepoRoot)
+		local, _, err := s.git.ListBranches(t.Repo.RepoRoot)
 		if err != nil {
 			continue
 		}
@@ -143,7 +143,7 @@ func (s *CreateService) checkRefCaseCollisions(targets []domain.PlannedWorktree,
 		if exists {
 			continue // an existing branch is reused, no ref is created
 		}
-		collisions := domain.RefCaseCollisions(t.Branch, local, remote)
+		collisions, omitted := domain.RefCaseCollisions(t.Branch, local)
 		if len(collisions) == 0 {
 			continue
 		}
@@ -152,7 +152,11 @@ func (s *CreateService) checkRefCaseCollisions(targets []domain.PlannedWorktree,
 			parts = append(parts, "'"+c.Prefix+"' vs existing '"+c.Existing+"'")
 			refs = append(refs, c.Refs...)
 		}
-		what := "Branch '" + t.Branch + "' collides by case with existing refs of " + t.Repo.Name + ": " + strings.Join(parts, ", ") + " (" + strings.Join(refs, ", ") + ")."
+		refList := strings.Join(refs, ", ")
+		if omitted > 0 {
+			refList += fmt.Sprintf(", and %d more", omitted)
+		}
+		what := "Branch '" + t.Branch + "' collides by case with existing refs of " + t.Repo.Name + ": " + strings.Join(parts, ", ") + " (" + refList + ")."
 		respelled := domain.RespellBranch(t.Branch, collisions)
 		ci, ok := s.git.(caseInsensitivePort)
 		if !ok || !ci.CaseInsensitive(t.Repo.RepoRoot) {
@@ -167,7 +171,11 @@ func (s *CreateService) checkRefCaseCollisions(targets []domain.PlannedWorktree,
 		e := domain.NewError(domain.CategoryInput, 2,
 			what+" This repository is case-insensitive (core.ignorecase=true): git would store the ref under the existing directory and leave the worktree HEAD unborn.",
 			hint, nil)
-		e.Details = map[string]any{"repo": t.Repo.Name, "branch": t.Branch, "collisions": collisions, "suggested_branch": respelled}
+		details := map[string]any{"repo": t.Repo.Name, "branch": t.Branch, "collisions": collisions, "suggested_branch": respelled}
+		if omitted > 0 {
+			details["omitted_refs"] = omitted
+		}
+		e.Details = details
 		return nil, e
 	}
 	return warnings, nil
